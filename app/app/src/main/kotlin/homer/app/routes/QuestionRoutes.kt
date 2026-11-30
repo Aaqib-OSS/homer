@@ -60,7 +60,10 @@ private fun Route.questionListRoute(deps: QuestionRouteDeps) {
             val dispatches = dispatchService.findByQuestionIds(page.items.map { it.id })
             call.respond(
                 QuestionsListResponse(
-                    questions = page.items.map { it.toResponse(dispatches[it.id]?.toSummary()) },
+                    questions =
+                        page.items.map {
+                            it.toResponse(dispatchService.maskedAnswer(it, dispatches[it.id]), dispatches[it.id]?.toSummary())
+                        },
                     total = page.total,
                     offset = offset,
                     limit = limit,
@@ -100,7 +103,8 @@ private fun Route.questionAnswerRoute(deps: QuestionRouteDeps) {
                     logger.warn("Dispatch fire failed for answered question {}: {}", id, e.message)
                     null
                 }
-            call.respond(answered.toResponse(dispatch?.toSummary()))
+            // The caller supplied this answer, so it is echoed unmasked; ADR-0052 masks the read outlets.
+            call.respond(answered.toResponse(answered.answer, dispatch?.toSummary()))
         }
     }
 }

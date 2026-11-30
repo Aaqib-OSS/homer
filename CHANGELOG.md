@@ -4,6 +4,7 @@
 
 ### Homer
 
+- **Security: a dispatch-bound answer is masked wherever it is read back** — An answer that becomes a secret target input under the dispatch's `answerParam` now comes back as `***` from the questions list, the asking run's callback poll and the question MCP tools, not only from the target run's status and the dispatch's params (CWE-200, CWE-212, CWE-522). See [ADR-0052](docs/adr/0052-redaction-metadata-is-captured-with-the-run.md).
 - **Security: run and step failure messages are redacted before spans, logs and the status API** — A failure whose message quotes a declared secret, an `@SYSENV`-backed value or the callback token now has it masked wherever the reason is served or exported (CWE-532, CWE-209). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Security: the ssh runner's sync-down is bounded at 1 GiB, 500,000 entries, 64 levels and one hour** — A download past any of them is abandoned and logged like any sync-down failure, and a `MIRROR` download is not pruned (CWE-400, CWE-770). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Security: `homer-runner` stops packing a download at 1 GiB** — A workspace whose archive, symlink repeats included, would exceed it fails the download and its temporary archive is deleted, instead of being built and sent for Homer to refuse (CWE-400, CWE-405). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).

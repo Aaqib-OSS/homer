@@ -342,6 +342,13 @@ class SecretRedactionCanaryTest {
             app
                 .get<DispatchService>()
                 .create(watched, "Pick?", emptyList(), CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null)
+        // A dispatch-bound answer that becomes the target's `secret: true` input: the questions list must
+        // serve it masked, or the canary reaches the sweep through this row (ADR-0052).
+        val answered =
+            app
+                .get<DispatchService>()
+                .create(watched, "Which token?", emptyList(), CANARY_AGENT, "canary", emptyMap(), null)
+        questions.answer(answered.questionId, secretCanary)
         val watchedToo = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))
         val continuation =
             app

@@ -8,7 +8,9 @@ import homer.app.exceptions.DispatchGroupTooLargeException
 import homer.app.exceptions.QuestionsClosedForProcessException
 import homer.app.exceptions.TooManyPendingDispatchesException
 import homer.app.exceptions.ValidationException
+import homer.app.fixtures.DispatchAnswerFixture
 import homer.app.fixtures.PersistenceTestSupport
+import homer.app.fixtures.SECRET_ANSWER
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.mountCallbackRoutes
 import homer.app.infra.ArtifactTooLargeException
@@ -206,6 +208,46 @@ class CallbackRoutesTest {
                 }
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
+        }
+
+    @Test
+    fun `check masks a dispatch-bound answer whose answerParam is secret for the target`() =
+        testApplication {
+            val f = DispatchAnswerFixture()
+            mountCallbackRoutes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+
+            val response =
+                client.get("/api/v1/callback/questions/${f.questionId}") {
+                    header(HttpHeaders.Authorization, "Bearer ${f.callbackToken}")
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            val body = apiJson.decodeFromString<QuestionResponse>(response.bodyAsText())
+            assertEquals("ANSWERED", body.status)
+            assertEquals("***", body.answer)
+            assertTrue(SECRET_ANSWER !in response.bodyAsText(), response.bodyAsText())
+        }
+
+    @Test
+    fun `check serves a dispatch-bound answer whose answerParam is not secret unchanged`() =
+        testApplication {
+            val f = DispatchAnswerFixture(secretAtRegistration = false, secretNow = false)
+            mountCallbackRoutes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+
+            val response =
+                client.get("/api/v1/callback/questions/${f.questionId}") {
+                    header(HttpHeaders.Authorization, "Bearer ${f.callbackToken}")
+                }
+
+            assertEquals(SECRET_ANSWER, apiJson.decodeFromString<QuestionResponse>(response.bodyAsText()).answer)
         }
 
     @Test
