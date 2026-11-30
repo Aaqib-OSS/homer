@@ -7,6 +7,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -384,6 +386,29 @@ class ComposeImageSourceTest {
         assertTrue(index >= 0, "$file no longer defines a `$name` service.")
         val environment = childKey(lines, index, "environment")
         return if (environment < 0) emptyList() else nestedBlock(lines, environment).map { it.trim().removePrefix("- ") }
+    }
+
+    @Test
+    fun `the compose stack hands the subscription token to ask_claude alone`() {
+        assertTrue(
+            "CLAUDE_CODE_OAUTH_TOKEN=\${CLAUDE_CODE_OAUTH_TOKEN:-}" in environmentOf("backend"),
+            "docker-compose.yml: the `backend` environment lost `CLAUDE_CODE_OAUTH_TOKEN=\${CLAUDE_CODE_OAUTH_TOKEN:-}`, " +
+                "so the ask_claude example fails to load (an unset @SYSENV) or never gets the token.",
+        )
+        val reference = "\"@SYSENV:CLAUDE_CODE_OAUTH_TOKEN\""
+        val readers =
+            File(repoRoot, "example/agents")
+                .walk()
+                .filter { it.isFile && reference in it.readText() }
+                .map { it.parentFile.name }
+                .toList()
+        assertEquals(listOf("ask_claude"), readers, "example agents whose env reads the subscription token")
+        for (name in listOf("config.json", "config-local.json", "config-custom.json")) {
+            assertFalse(
+                "@SYSENV:CLAUDE_CODE_OAUTH_TOKEN" in File(repoRoot, "example/config/$name").readText(),
+                "example/config/$name: a globalEnv or runner env reference hands the token to every agent",
+            )
+        }
     }
 
     @Test
