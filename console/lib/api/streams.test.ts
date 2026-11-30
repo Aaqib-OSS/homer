@@ -765,6 +765,12 @@ describe('useLlmEventStream', () => {
     rerender({ enabled: false });
     expect(closeMock).toHaveBeenCalled();
   });
+
+  it('subscribes to the llm-events stream URL for the given process and cmd', () => {
+    renderHook(() => useLlmEventStream(7, 0, true));
+
+    expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes/7/llm-events?cmd=0');
+  });
 });
 
 describe('boundedStringSize', () => {
