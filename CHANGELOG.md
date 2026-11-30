@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Security: the ssh runner's sync-down is bounded at 1 GiB, 500,000 entries, 64 levels and one hour** — A download past any of them is abandoned and logged like any sync-down failure, and a `MIRROR` download is not pruned (CWE-400, CWE-770). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ## [1.45.0] - 2026-11-27
 
 ### Homer

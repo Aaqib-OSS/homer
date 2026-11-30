@@ -1,6 +1,7 @@
 package homer.app.runners.ssh
 
 import homer.app.infra.PathSafety
+import homer.app.runners.BoundedPathSet
 import homer.app.runners.DownloadMode
 import homer.app.runners.TarStreams
 import org.apache.sshd.client.session.ClientSession
@@ -23,25 +24,35 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.TimeSource
 
 /**
- * Recursive SFTP transfer over an authenticated [session], on a fresh SftpClient per operation: uploads before
- * a run, downloads after, removes the remote project root on cleanup. Every blocking round trip, the client's
- * close included, is bounded by [transferTimeout] against a peer that stalls SFTP data (CWE-400, ADR-0064).
+ * Recursive SFTP transfer over an authenticated [session], on a fresh SftpClient per operation: uploads before a run,
+ * downloads after, removes the remote project root on cleanup. Round trips are bounded by [transferTimeout], one
+ * sync-down by [maxDownloadBytes], [maxDownloadEntries], [maxDownloadDuration] and the nesting cap (ADR-0064, ADR-0047).
  */
 class WorkspaceSync(
     session: ClientSession,
     transferTimeout: Duration,
     private val maxDirEntries: Int = DEFAULT_MAX_DIR_ENTRIES,
+    private val maxDownloadBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+    private val maxDownloadEntries: Int = TarStreams.MAX_EXTRACTED_ENTRIES,
+    private val maxDownloadDuration: Duration = DEFAULT_MAX_DOWNLOAD_DURATION,
     // Test seam: runs after a file's link checks and before its open, so a test can
     // swap the file for a symlink inside that window deterministically.
     internal val beforeLocalOpen: (Path) -> Unit = {},
     // Test seam: MINA's close only enqueues its packet, so no peer can stall the release; an injected
     // client is how a test proves the release is under the deadline.
     internal val openSftp: (ClientSession) -> SftpClient = { SftpClientFactory.instance().createSftpClient(it) },
+    // Test seam: the sync-down's overall deadline is measured on this clock.
+    internal val downloadTimeSource: TimeSource = TimeSource.Monotonic,
 ) {
     companion object {
         const val DEFAULT_MAX_DIR_ENTRIES = 100_000
+
+        /** Overall wall clock of one sync-down: per-file deadlines cannot bound a walk of many files. */
+        val DEFAULT_MAX_DOWNLOAD_DURATION: Duration = 1.hours
 
         private val NOFOLLOW_WRITE = PathSafety.NOFOLLOW_WRITE.toTypedArray()
 
@@ -272,11 +283,12 @@ class WorkspaceSync(
         localDir: Path,
         mode: DownloadMode,
     ) = withSftp { sftp ->
+        val budget = downloadBudget()
         if (!withTransferTimeout { remoteExists(sftp, remoteDir) }) return@withSftp
-        val materialized = if (mode == DownloadMode.MIRROR) mutableSetOf<Path>() else null
-        downloadDirInto(sftp, remoteDir, localDir, mode, localDir, materialized)
-        // Prune only after the SFTP walk completes without error — never on a partial/failed
-        // transfer or a missing remote dir (the early return above skips this entirely). ADR-0055.
+        val materialized = if (mode == DownloadMode.MIRROR) BoundedPathSet(maxDownloadEntries) else null
+        downloadDirInto(sftp, remoteDir, localDir, mode, localDir, materialized, budget, 0)
+        // Prune only after the SFTP walk completes without error — never on a partial/failed transfer,
+        // a missing remote dir (the early return above) or a bound trip, which throws out of the walk. ADR-0055.
         if (materialized != null) TarStreams.prune(localDir, materialized)
     }
 
@@ -289,23 +301,31 @@ class WorkspaceSync(
         local: Path,
         mode: DownloadMode,
     ) = withSftp { sftp ->
+        val budget = downloadBudget()
         if (!withTransferTimeout { remoteExists(sftp, remote) }) return@withSftp
         if (withTransferTimeout { sftp.stat(remote) }.isDirectory) {
-            val materialized = if (mode == DownloadMode.MIRROR) mutableSetOf<Path>() else null
-            downloadDirInto(sftp, remote, local, mode, local, materialized)
+            val materialized = if (mode == DownloadMode.MIRROR) BoundedPathSet(maxDownloadEntries) else null
+            downloadDirInto(sftp, remote, local, mode, local, materialized, budget, 0)
             if (materialized != null) TarStreams.prune(local, materialized)
         } else {
             if (mode == DownloadMode.OVERLAY && Files.exists(local)) return@withSftp
-            downloadFile(sftp, remote, local)
+            downloadFile(sftp, remote, local, budget)
         }
     }
+
+    // One budget per sync-down: the byte, entry, depth and wall-clock bounds are cumulative over the whole
+    // download, where the per-round-trip deadline is not (ADR-0047 rule 4).
+    private fun downloadBudget() =
+        SftpDownloadBudget(maxDownloadBytes, maxDownloadEntries, TarStreams.MAX_UPLOAD_DEPTH, maxDownloadDuration, downloadTimeSource)
 
     /** Streams [remote] to the file [local], refusing a symlink there, live, dangling or swapped in before the open. */
     private suspend fun downloadFile(
         sftp: SftpClient,
         remote: String,
         local: Path,
+        budget: SftpDownloadBudget,
     ) {
+        budget.checkDeadline(remote)
         local
             .toAbsolutePath()
             .normalize()
@@ -313,8 +333,13 @@ class WorkspaceSync(
             ?.let { Files.createDirectories(it) }
         PathSafety.assertSingleFileTarget(local)
         beforeLocalOpen(local)
-        // CWE-400: bound the transfer so a stalling peer cannot hold resources indefinitely.
-        withTransferTimeout { sftp.read(remote).use { input -> Files.newOutputStream(local, *NOFOLLOW_WRITE).use { input.copyTo(it) } } }
+        // CWE-400: bound the transfer so a stalling peer cannot hold resources indefinitely, and the
+        // sync-down so one file cannot outrun its byte ceiling (ADR-0047 rule 4).
+        withTransferTimeout {
+            sftp.read(remote).use { input ->
+                Files.newOutputStream(local, *NOFOLLOW_WRITE).use { budget.copy(input, it, remote) }
+            }
+        }
     }
 
     private suspend fun downloadDirInto(
@@ -324,7 +349,10 @@ class WorkspaceSync(
         mode: DownloadMode,
         root: Path,
         materialized: MutableSet<Path>?,
+        budget: SftpDownloadBudget,
+        depth: Int,
     ) {
+        budget.checkDeadline(remoteDir)
         if (!withTransferTimeout { remoteExists(sftp, remoteDir) }) return
         Files.createDirectories(localDir)
         // CWE-400: cap the listing to prevent heap exhaustion from a hostile peer.
@@ -339,6 +367,10 @@ class WorkspaceSync(
             val fn = entry.filename
             if (fn == "." || fn == "..") continue
             val remoteChild = "$remoteDir/$fn"
+            // CWE-400, CWE-770: the walk's cumulative bounds are checked before the entry is opened or
+            // recorded, so a hostile tree is abandoned rather than half-copied (ADR-0047 rule 4).
+            budget.checkDeadline(remoteChild)
+            budget.countEntry(remoteChild)
             // CWE-22, CWE-59: containedChild is lexical, so PathSafety adds a realpath check, used only as a check:
             // the walk, its writes and `materialized` stay lexical, like prune() (ADR-0055).
             val localChild = containedChild(localDir, fn)
@@ -347,7 +379,9 @@ class WorkspaceSync(
             PathSafety.assertDanglingLinkContained(root, localChild)
             materialized?.add(root.toAbsolutePath().normalize().relativize(localChild.toAbsolutePath().normalize()))
             if (entry.attributes.isDirectory) {
-                downloadDirInto(sftp, remoteChild, localChild, mode, root, materialized)
+                // CWE-674: nesting stops where the upload walk stops, so no remote tree can grow the stack.
+                budget.checkDepth(depth, remoteChild)
+                downloadDirInto(sftp, remoteChild, localChild, mode, root, materialized, budget, depth + 1)
             } else {
                 if (mode == DownloadMode.OVERLAY && Files.exists(localChild)) {
                     // OVERLAY: keep locally-streamed files (e.g. cmd_N.out); only
@@ -357,7 +391,7 @@ class WorkspaceSync(
                 // CWE-400: bound the transfer so a stalling peer cannot hold resources indefinitely.
                 withTransferTimeout {
                     sftp.read(remoteChild).use { input ->
-                        Files.newOutputStream(localChild).use { input.copyTo(it) }
+                        Files.newOutputStream(localChild).use { budget.copy(input, it, remoteChild) }
                     }
                 }
             }

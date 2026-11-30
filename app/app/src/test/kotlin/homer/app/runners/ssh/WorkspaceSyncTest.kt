@@ -1,6 +1,8 @@
 package homer.app.runners.ssh
 
+import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.runners.DownloadMode
+import homer.app.runners.TarStreams
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -31,6 +33,7 @@ import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 private val TEST_TRANSFER_TIMEOUT = 60.seconds
@@ -746,6 +749,157 @@ class WorkspaceSyncTest {
         assertEquals("outside-content", outside.resolve("target.txt").readText())
     }
 
+    // ===== Sync-down bounds: bytes, entries, nesting and the overall deadline =====
+
+    /** A sync whose download bounds are small enough to trip; every one defaults to its production value. */
+    private fun boundedSync(
+        maxDownloadBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+        maxDownloadEntries: Int = TarStreams.MAX_EXTRACTED_ENTRIES,
+        maxDownloadDuration: Duration = WorkspaceSync.DEFAULT_MAX_DOWNLOAD_DURATION,
+        maxDirEntries: Int = WorkspaceSync.DEFAULT_MAX_DIR_ENTRIES,
+    ) = WorkspaceSync(
+        server.newClientSession(client),
+        TEST_TRANSFER_TIMEOUT,
+        maxDirEntries = maxDirEntries,
+        maxDownloadBytes = maxDownloadBytes,
+        maxDownloadEntries = maxDownloadEntries,
+        maxDownloadDuration = maxDownloadDuration,
+    )
+
+    @Test
+    fun `downloadDir aborts past the byte ceiling across many small files`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("bytes-cap").createDirectories()
+        repeat(10) { i -> remoteDir.resolve("f$i.bin").writeText("x".repeat(200)) }
+        val localDir = local.resolve("bytes-cap")
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync(maxDownloadBytes = 500).downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.OVERWRITE)
+        }
+
+        val written =
+            Files.walk(localDir).use { paths ->
+                paths.filter { Files.isRegularFile(it) }.mapToLong { Files.size(it) }.sum()
+            }
+        assertTrue(written <= 500, "no bytes past the ceiling may be written, wrote $written")
+    }
+
+    @Test
+    fun `single-file download aborts past the byte ceiling`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remote = server.rootDir.resolve("big.bin").also { it.writeText("y".repeat(5_000)) }
+        val target = local.resolve("big.bin")
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync(maxDownloadBytes = 1_000).download(remote.toString(), target, mode = DownloadMode.OVERWRITE)
+        }
+        assertTrue(!Files.exists(target) || Files.size(target) <= 1_000, "no bytes past the ceiling may be written")
+    }
+
+    @Test
+    fun `downloadDir aborts past the entry ceiling across nested dirs each under the listing cap`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("entries-cap").createDirectories()
+        repeat(3) { d ->
+            val sub = remoteDir.resolve("d$d").createDirectories()
+            repeat(3) { f -> sub.resolve("f$f.txt").writeText("x") }
+        }
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync(maxDownloadEntries = 5, maxDirEntries = 10)
+                .downloadDir(remoteDir.toString(), local.resolve("entries-cap"), mode = DownloadMode.OVERWRITE)
+        }
+        Unit
+    }
+
+    @Test
+    fun `downloadDir aborts a tree past the nesting cap without overflowing the stack`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("deep").createDirectories()
+        var cursor = remoteDir
+        repeat(TarStreams.MAX_UPLOAD_DEPTH + 16) { level -> cursor = cursor.resolve("l$level").createDirectories() }
+        cursor.resolve("leaf.txt").writeText("leaf")
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync().downloadDir(remoteDir.toString(), local.resolve("deep"), mode = DownloadMode.OVERWRITE)
+        }
+        Unit
+    }
+
+    @Test
+    fun `downloadDir aborts a sync-down that outlives its overall deadline`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("deadline").createDirectories()
+        repeat(5) { i -> remoteDir.resolve("f$i.txt").writeText("x") }
+
+        val refusal =
+            assertThrows<IOException> {
+                boundedSync(maxDownloadDuration = Duration.ZERO)
+                    .downloadDir(remoteDir.toString(), local.resolve("deadline"), mode = DownloadMode.OVERWRITE)
+            }
+        assertTrue(refusal.message.orEmpty().contains("deadline"), "got: ${refusal.message}")
+    }
+
+    @Test
+    fun `downloadDir MIRROR keeps local extras when the byte ceiling aborts the walk`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("mirror-bytes-cap").createDirectories()
+        repeat(10) { i -> remoteDir.resolve("f$i.bin").writeText("x".repeat(200)) }
+        val localDir = local.resolve("mirror-bytes-cap").createDirectories()
+        localDir.resolve("extra.txt").writeText("stale-extra")
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync(maxDownloadBytes = 500).downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.MIRROR)
+        }
+        assertEquals("stale-extra", localDir.resolve("extra.txt").readText(), "a bound trip must not prune")
+    }
+
+    @Test
+    fun `downloadDir MIRROR keeps local extras when the entry ceiling aborts the walk`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("mirror-entries-cap").createDirectories()
+        repeat(3) { d ->
+            val sub = remoteDir.resolve("d$d").createDirectories()
+            repeat(3) { f -> sub.resolve("f$f.txt").writeText("x") }
+        }
+        val localDir = local.resolve("mirror-entries-cap").createDirectories()
+        localDir.resolve("extra.txt").writeText("stale-extra")
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync(maxDownloadEntries = 5, maxDirEntries = 10).downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.MIRROR)
+        }
+        assertEquals("stale-extra", localDir.resolve("extra.txt").readText(), "a bound trip must not prune")
+    }
+
+    @Test
+    fun `downloadDir within every bound still syncs and MIRRORs`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("within-bounds").createDirectories()
+        remoteDir.resolve("a.txt").writeText("a")
+        remoteDir
+            .resolve("sub")
+            .createDirectories()
+            .resolve("b.txt")
+            .writeText("bb")
+        val localDir = local.resolve("within-bounds").createDirectories()
+        localDir.resolve("stale.txt").writeText("stale")
+
+        boundedSync(maxDownloadBytes = 1_000, maxDownloadEntries = 10)
+            .downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.MIRROR)
+
+        assertEquals("a", localDir.resolve("a.txt").readText())
+        assertEquals("bb", localDir.resolve("sub/b.txt").readText())
+        assertTrue(Files.notExists(localDir.resolve("stale.txt")), "a walk within every bound still prunes")
+    }
+
     // ===== Remote-supplied entry names must stay inside localDir =====
     // The embedded server can't emit malicious listings (a real filesystem can't hold "/" in a name): tested directly.
 
@@ -1074,7 +1228,7 @@ class WorkspaceSyncTest {
             // The round trip succeeds; only the release stalls, polling the session like a real blocked SFTP call
             // (the watchdog's session.close(true) sheds it). The cap is a safety valve: no bound fails, not hangs.
             every { stalling.close() } answers { releaseWhenSessionCloses(session, 30.seconds) }
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds) { stalling }
+            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { stalling })
 
             val start = System.nanoTime()
             sync.mkdirs("/hdh9")
@@ -1090,7 +1244,7 @@ class WorkspaceSyncTest {
             val session = server.newClientSession(client)
             val failing = mockk<SftpClient>(relaxed = true)
             every { failing.close() } throws IOException("peer refused the release")
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds) { failing }
+            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { failing })
 
             val warnings =
                 captureWarnings(WorkspaceSync::class.java) {
@@ -1115,7 +1269,7 @@ class WorkspaceSyncTest {
             val session = server.newClientSession(client)
             val failing = mockk<SftpClient>(relaxed = true)
             every { failing.close() } throws IOException("peer refused the release")
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds) { failing }
+            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { failing })
 
             captureWarnings(WorkspaceSync::class.java) { sync.mkdirs("/hdh9-shed") }
 
@@ -1130,7 +1284,7 @@ class WorkspaceSyncTest {
             // The watchdog is a child of the caller's job: once the caller is cancelled its delay() throws before the
             // deadline, so only a non-cancellable release keeps the bound alive (a run killed in sync-up).
             every { stalling.close() } answers { releaseWhenSessionCloses(session, 30.seconds) }
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds) { stalling }
+            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { stalling })
 
             val start = System.nanoTime()
             val stalled = launch(Dispatchers.IO) { sync.mkdirs("/hdh9-cancelled") }
