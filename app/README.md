@@ -934,7 +934,7 @@ credentials do not work here and vice versa.
 |------|-------------|
 | `ask_user` | Ask the operator a question (`text` Markdown, optional `options` button list) without blocking; returns `{questionId, status}` immediately. |
 | `check_answer` | Check / briefly wait for the answer (`questionId`, optional `waitSec` clamped to 50). An `OPEN` result just means call it again — questions survive between calls. An answer that becomes a `secret: true` input of the dispatch's target comes back as `***` in both the text and the structured content. |
-| `ask_user_and_wait` | Ask and block until answered, up to `ttlSec` (default and cap: `server.questions.maxWaitSec`). On timeout the question stays OPEN and `check_answer` picks it up. |
+| `ask_user_and_wait` | Ask and block until answered, up to `ttlSec` (default and cap: `server.questions.maxWaitSec`). On timeout the question stays OPEN and `check_answer` picks it up. Its answer is served under the same masking rule as `check_answer`'s. |
 | `ask_and_dispatch` | Ask the operator a question and, when they answer, start another agent with the given params plus the answer — without waiting. Returns `{dispatchId, questionId}` immediately. |
 | `ask_and_dispatch_group` | Ask several questions and start one agent once, after every one is answered. Returns `{dispatchId, questionIds}` immediately. |
 | `check_messages` | Take the operator messages queued for this run (no arguments), like `POST /api/v1/callback/messages/take`: returns them as one text block and marks them `DELIVERED`, or `No messages from the operator.` A run that has ended gets a tool error. |

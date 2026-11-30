@@ -9,7 +9,7 @@ import io.ktor.server.routing.path
 
 /** How a served row's body is read back by `SecretRedactionCanaryTest`. */
 internal enum class CanaryPayload {
-    /** A JSON DTO, read whole. */
+    /** A JSON DTO, or an SSE-framed single response, read whole. */
     JSON,
 
     /** A raw artifact body, read whole. */
@@ -17,6 +17,15 @@ internal enum class CanaryPayload {
 
     /** A `text/event-stream` body, read frame by frame under a bounded read. */
     SSE,
+}
+
+/** How the sweep authenticates a served row: as its admin, or with the asking run's own callback token. */
+internal enum class CanaryAuth {
+    /** The admin bearer every sweep principal uses. */
+    ADMIN,
+
+    /** The seeded asking run's `HMR_CALLBACK_TOKEN`, minted in-process and never read back from the server. */
+    RUN_CALLBACK,
 }
 
 /**
@@ -32,6 +41,7 @@ internal data class CanaryRoute(
     val body: String? = null,
     val expect: Int = 200,
     val startsRun: Boolean = false,
+    val auth: CanaryAuth = CanaryAuth.ADMIN,
 )
 
 private fun served(
@@ -42,15 +52,16 @@ private fun served(
     body: String? = null,
     expect: Int = 200,
     startsRun: Boolean = false,
-) = CanaryRoute(route, note, payload, target, body, expect, startsRun)
+    auth: CanaryAuth = CanaryAuth.ADMIN,
+) = CanaryRoute(route, note, payload, target, body, expect, startsRun, auth)
 
 private fun exempt(
     route: String,
     note: String,
 ) = CanaryRoute(route, note)
 
-/** A run's own callback token is minted inside the server and never handed to a test principal. */
-private const val CALLBACK_CREDENTIAL = "callback token of a live run; the canary run's token never leaves the server"
+/** A run's own callback token is minted inside the server, so a row the sweep cannot mint one for stays exempt. */
+private const val CALLBACK_CREDENTIAL = "callback token of a live run; the sweep holds no callback token for this route"
 
 /** The runner protocol carries a remote host's work, not this run's data. */
 private const val RUNNER_PROTOCOL = "runner protocol; the canary run is local"
@@ -65,6 +76,11 @@ internal const val CANARY_START_BODY = """{"canary":"{canary}","tagged":"{canary
 private const val CANARY_MCP_CALL_BODY =
     """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_run_info","arguments":{"runId":{processId}}}}"""
 
+/** A JSON-RPC `tools/call` of the MCP question tool `check_answer` on the dispatch-bound canary answer. */
+private const val CANARY_CHECK_ANSWER_BODY =
+    """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_answer","arguments":""" +
+        """{"questionId":"{answeredQuestionId}"}}}"""
+
 /**
  * Every route `configureRouting` mounts with every optional surface on, in registration order, each
  * classified `served` or exempt. A new route fails `SecretRedactionCanaryTest` until it has a row here
@@ -78,7 +94,13 @@ internal val CANARY_ROUTES: List<CanaryRoute> =
         exempt("POST /api/v1/auth/logout", "auth: no run data"),
         exempt("GET /api/v1/auth/me", "caller identity: no run data"),
         exempt("POST /api/v1/callback/questions", CALLBACK_CREDENTIAL),
-        exempt("GET /api/v1/callback/questions/{id}", CALLBACK_CREDENTIAL),
+        served(
+            "GET /api/v1/callback/questions/{id}",
+            CanaryPayload.JSON,
+            "the asking run's poll of its own dispatch-bound answer, read with that run's callback token",
+            target = "/api/v1/callback/questions/{answeredQuestionId}",
+            auth = CanaryAuth.RUN_CALLBACK,
+        ),
         exempt("POST /api/v1/callback/tags", CALLBACK_CREDENTIAL),
         exempt("POST /api/v1/callback/dispatches", CALLBACK_CREDENTIAL),
         exempt("POST /api/v1/callback/dispatch-groups", CALLBACK_CREDENTIAL),
@@ -94,7 +116,13 @@ internal val CANARY_ROUTES: List<CanaryRoute> =
         exempt("GET /api/v1/runner/sessions/{sid}/ops/{opId}/tar", RUNNER_PROTOCOL),
         exempt("POST /api/v1/runner/sessions/{sid}/ops/{opId}/tar", RUNNER_PROTOCOL),
         exempt("POST /api/v1/runner/sessions/{sid}/ops/{opId}/output", RUNNER_PROTOCOL),
-        exempt("POST /mcp/questions", "MCP transport: $CALLBACK_CREDENTIAL"),
+        served(
+            "POST /mcp/questions",
+            CanaryPayload.JSON,
+            "the `check_answer` tool result for the dispatch-bound canary answer, read whole with that run's token",
+            body = CANARY_CHECK_ANSWER_BODY,
+            auth = CanaryAuth.RUN_CALLBACK,
+        ),
         exempt("GET /mcp/questions", "static-405: every method but POST is a handler answering a static 405 error body, no run data"),
         exempt("DELETE /mcp/questions", "static-405: every method but POST is a handler answering a static 405 error body, no run data"),
         exempt("GET /api/v1/heartbeat", "server liveness: no run data"),

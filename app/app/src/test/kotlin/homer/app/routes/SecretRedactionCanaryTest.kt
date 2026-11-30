@@ -94,6 +94,10 @@ class SecretRedactionCanaryTest {
         val questionId: String,
         val dispatchId: Int,
         val continuationId: Int,
+        /** The dispatch-bound question whose answer is the canary under the target's `secret: true` input. */
+        val answeredQuestionId: String,
+        /** The asking run's callback token, which the two `RUN_CALLBACK` rows probe with. */
+        val callbackToken: String,
     )
 
     @Test
@@ -134,13 +138,25 @@ class SecretRedactionCanaryTest {
     }
 
     @Test
-    fun `no served response body carries the secret-input or SYSENV canary`() =
+    fun `no served response body or log line carries the secret-input or SYSENV canary`() =
         testApplication {
             val canary = seedCanaryRun()
             val served = CANARY_ROUTES.filter { it.payload != null && it.payload != CanaryPayload.SSE }
             assertTrue(served.isNotEmpty(), "the sweep must probe something")
-            val failures = served.mapNotNull { row -> probe(row, canary) }
+            // The probes are what the server writes to the log, so the capture brackets them alone.
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            val root = LoggerFactory.getLogger(LogbackLogger.ROOT_LOGGER_NAME) as LogbackLogger
+            root.addAppender(appender)
+            val failures =
+                try {
+                    served.mapNotNull { row -> probe(row, canary) }
+                } finally {
+                    root.detachAppender(appender)
+                    appender.stop()
+                }
             assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+            val log = appender.list.joinToString("\n") { it.formattedMessage }
+            assertTrue(canaries.none { it in log }, "the server log leaked a canary: ${preview(log)}")
         }
 
     @Test
@@ -336,7 +352,7 @@ class SecretRedactionCanaryTest {
         val processes = app.get<ProcessManager>()
         val watched = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))
         val questions = app.get<QuestionsService>()
-        questions.registerProcess(watched, CANARY_AGENT)
+        val callbackToken = questions.registerProcess(watched, CANARY_AGENT)
         val question = questions.ask(watched, "Proceed?")
         val dispatch =
             app
@@ -354,7 +370,7 @@ class SecretRedactionCanaryTest {
             app
                 .get<ContinuationService>()
                 .create(watched, watchedToo, CANARY_AGENT, mapOf("canary" to secretCanary), "result", null, null)
-        return Canary(processId, watched, question.id, dispatch.dispatchId, continuation)
+        return Canary(processId, watched, question.id, dispatch.dispatchId, continuation, answered.questionId, callbackToken)
     }
 
     /**
@@ -432,11 +448,12 @@ class SecretRedactionCanaryTest {
         row: CanaryRoute,
         canary: Canary,
     ): String? {
+        val bearer = if (row.auth == CanaryAuth.RUN_CALLBACK) canary.callbackToken else ADMIN_TOKEN
         val (status, body) =
             send(
                 row.route.substringBefore(' '),
                 fill(row.target ?: row.route.substringAfter(' '), canary),
-                ADMIN_TOKEN,
+                bearer,
                 row.body?.let { fill(it, canary) },
                 readBody = true,
             )
@@ -603,6 +620,7 @@ class SecretRedactionCanaryTest {
                 "{processId}" to "${canary.processId}",
                 "{watchedId}" to "${canary.watchedId}",
                 "{questionId}" to canary.questionId,
+                "{answeredQuestionId}" to canary.answeredQuestionId,
                 "{dispatchId}" to "${canary.dispatchId}",
                 "{continuationId}" to "${canary.continuationId}",
                 "{agentName}" to CANARY_AGENT,
