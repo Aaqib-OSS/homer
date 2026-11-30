@@ -7,10 +7,8 @@ import ch.qos.logback.core.read.ListAppender
 import homer.app.fixtures.repoRoot
 import homer.app.infra.AgentDirs
 import homer.app.infra.SysEnvResolver
+import homer.app.models.AppConfig
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -22,7 +20,7 @@ import kotlin.test.assertTrue
 
 /**
  * Keeps the bundled `example/agents/` on the current format: loading them through the real
- * [AgentsService] path, under the example config's `agentSysEnvAllowlist`, must log no deprecation WARN
+ * [AgentsService] path, under the example config's `agentSysEnvNames`, must log no deprecation WARN
  * (`queryParams`, STRING/NUMBER/ANY, `traceTags`).
  */
 class ExampleAgentsDeprecationTest {
@@ -55,7 +53,7 @@ class ExampleAgentsDeprecationTest {
                 .map { it.name }
                 .toSet()
 
-        val allowlist = exampleConfigSysEnvAllowlist()
+        val allowlist = exampleConfig().agentSysEnvNames
         // Compose passes an unset optional variable as empty, so the agents load with an empty value.
         val service =
             AgentsService(dir.path, logger, SysEnvResolver { name -> "".takeIf { name in allowlist } }, agentSysEnvNames = allowlist)
@@ -71,20 +69,17 @@ class ExampleAgentsDeprecationTest {
 
     @Test
     fun `every example config lets the bundled agents read their host variables`() {
-        val needed = exampleConfigSysEnvAllowlist()
+        val needed = exampleConfig().agentSysEnvNames
         for (config in listOf("config.json", "config-local.json", "config-custom.json")) {
-            assertEquals(needed, exampleConfigSysEnvAllowlist(config), "example/config/$config agentSysEnvAllowlist")
+            assertEquals(needed, exampleConfig(config).agentSysEnvNames, "example/config/$config agentSysEnvNames")
         }
     }
 
-    private fun exampleConfigSysEnvAllowlist(config: String = "config.json"): Set<String> =
-        Json
-            .parseToJsonElement(File(repoRoot, "example/config/$config").readText())
-            .jsonObject["agentSysEnvAllowlist"]
-            ?.jsonArray
-            ?.map { it.jsonPrimitive.content }
-            ?.toSet()
-            .orEmpty()
+    /** The example config as `Application` loads it, with the `globalEnv` half of `agentSysEnvNames` seeded. */
+    private fun exampleConfig(name: String = "config.json"): AppConfig {
+        val raw = Json.decodeFromString<AppConfig>(File(repoRoot, "example/config/$name").readText())
+        return raw.copy(globalEnvSysEnvNames = SysEnvResolver.referencedNames(raw.globalEnv))
+    }
 
     private fun warningsFor(agentYaml: String): List<String> {
         val root = Files.createTempDirectory("deprecated-agents")

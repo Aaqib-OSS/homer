@@ -138,6 +138,11 @@ limits.
   only when the server config allows it, which is why only `ask_claude` gets
   the token. Put the token in `globalEnv` instead and every agent would get
   it.
+- The example configs list `CLAUDE_CODE_OAUTH_TOKEN` in `agentSysEnvAllowlist`
+  so the example works without editing a config, which is the point of a quick
+  start. The cost is that on a quick-start stack, any agent whose `env` names
+  the variable can read it, so in a config of your own you should list it only
+  when an agent actually needs it.
 - Homer redacts the token from telemetry, since an `env` value read through
   `@SYSENV:` is treated like a `secret: true` input.
 - Compose passes an empty value when `.env` has none, so `ask_claude` still

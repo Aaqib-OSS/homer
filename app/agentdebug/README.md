@@ -214,6 +214,11 @@ evaluates to true. Predicates use bash test syntax; exit 0 = true, 1 = false,
  (4 commands)
 ```
 
+The bundled `ask_claude` agent isn't in this list, because its `env` reads
+`CLAUDE_CODE_OAUTH_TOKEN` with `@SYSENV:`. It only loads if the config names
+that variable in `agentSysEnvAllowlist` and the variable is actually set; if
+either is missing, the agent is skipped and an error is printed to stderr.
+
 Agents are listed by `name`; one without a `description` shows only the
 command count, a multi-line `description` is printed as written, and an agent
 with a `cron` schedule gets `, cron: <expression>` after its command count.
