@@ -1961,6 +1961,11 @@ langfuse:
 >     referenced host value on its own, so output that carries just the
 >     credential is masked too;
 >   - the per-process `HMR_CALLBACK_TOKEN`.
+> - **Masked (`***`) in a run's failure message** — wherever a run's or a step's
+>   failure message is served or exported: the span status, the server log and a
+>   step's `errMsg` on the status API. A step that echoed a value back cannot leak
+>   it through its own error text, and the run- and step-failure spans export no
+>   exception event or stack trace.
 > - **Not masked** — a `globalEnv` / `agent.env` entry whose value is a
 >   **literal**. Homer cannot tell a token from a URL, and masking every global
 >   would replace ordinary strings with `***` throughout telemetry. Forward

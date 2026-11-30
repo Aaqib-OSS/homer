@@ -3,6 +3,7 @@ package homer.app.executors
 import homer.app.exceptions.CommandExecutionException
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.SecretRedactor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.verify
@@ -10,6 +11,7 @@ import io.opentelemetry.api.trace.StatusCode
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.UUID
 
 /** [AgentExecutor] tests for the per-command spans. */
 class AgentExecutorTelemetryTest : AgentExecutorTestBase() {
@@ -86,7 +88,7 @@ class AgentExecutorTelemetryTest : AgentExecutorTestBase() {
         }
 
     @Test
-    fun `execute should record exception in span`() =
+    fun `execute should record no exception event in span`() =
         runTest {
             coEvery { mockExecutor.execute(any(), any(), any()) } returns TestFixtures.mockCommandResult(exitCode = 1)
 
@@ -96,7 +98,33 @@ class AgentExecutorTelemetryTest : AgentExecutorTestBase() {
                 executor.execute()
             }
 
-            verify { span.recordException(any<CommandExecutionException>()) }
+            // The event would carry the raw message and stack trace beside the screened status. CWE-532.
+            verify(exactly = 0) { span.recordException(any<Throwable>()) }
+        }
+
+    @Test
+    fun `a failing step masks the declared secret on its command span`() =
+        runTest {
+            val secret = "step-secret-${UUID.randomUUID()}"
+            val workspace =
+                TestFixtures.mockWorkspace(
+                    TestFixtures.mockWorkspaceConfig(
+                        env = mapOf("SECRET_IN" to secret),
+                        secretEnvNames = setOf("SECRET_IN"),
+                    ),
+                )
+            coEvery { mockExecutor.execute(any(), any(), any()) } throws
+                CommandExecutionException(message = "step failed with $secret", exitCode = 1, command = "echo hi")
+
+            assertThrows<CommandExecutionException> { executor(workspace = workspace).execute() }
+
+            verify {
+                span.setStatus(
+                    StatusCode.ERROR,
+                    "Command 'echo hi' failed with exit code 1: step failed with ${SecretRedactor.REDACTED}",
+                )
+            }
+            verify(exactly = 0) { span.recordException(any<Throwable>()) }
         }
 
     @Test

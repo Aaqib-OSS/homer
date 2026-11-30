@@ -96,7 +96,7 @@ class RunnerCmdExecutor(
         val failedCheck = runChecks(command, context, session, targetEnv)
         if (failedCheck != null) return failedCheck
 
-        syncToRemote(command, context, session)
+        syncToRemote(command, context, session, target.redactor)
 
         val result =
             session.shell.cmd(
@@ -111,7 +111,7 @@ class RunnerCmdExecutor(
 
         span.setOutputValue(context, fileOperations, target.redactor)
 
-        if (succeeded(command, result)) syncFromRemote(command, context, session)
+        if (succeeded(command, result)) syncFromRemote(command, context, session, target.redactor)
         return result
     }
 
@@ -147,11 +147,12 @@ class RunnerCmdExecutor(
         command: Command.RunnerCmd,
         context: ExecutionContext,
         session: RunnerSession,
+        redactor: SecretRedactor,
     ) {
         for (path in command.syncToRemote) {
             logger.debug("Process {}: runnerCmd upload '{}' to '{}'", context.processId, path, command.runner)
             session.upload(
-                containedLocalPath(context.workspace.config.workdir, path, command),
+                containedLocalPath(context.workspace.config.workdir, path, command, redactor),
                 "workdir/$path",
             )
         }
@@ -221,10 +222,11 @@ class RunnerCmdExecutor(
         command: Command.RunnerCmd,
         context: ExecutionContext,
         session: RunnerSession,
+        redactor: SecretRedactor,
     ) {
         for (path in command.syncFromRemote) {
             logger.debug("Process {}: runnerCmd download '{}' from '{}'", context.processId, path, command.runner)
-            val local = containedLocalPath(context.workspace.config.workdir, path, command)
+            val local = containedLocalPath(context.workspace.config.workdir, path, command, redactor)
             session.download("workdir/$path", local, DownloadMode.OVERWRITE)
             // download() is a silent no-op on missing remote paths —
             // a requested result that never appeared is an error.
@@ -232,7 +234,9 @@ class RunnerCmdExecutor(
                 throw CommandExecutionException(
                     message = "runnerCmd syncFromRemote path not found on target: $path",
                     exitCode = -1,
-                    command = command.toString(),
+                    // The exception's message quotes the command, and it reaches a span status and the run
+                    // log; the rendered command can carry a forwarded secret. CWE-532.
+                    command = redactor.redact(command.toString()),
                 )
             }
         }
@@ -246,6 +250,7 @@ class RunnerCmdExecutor(
         workdir: Path,
         path: String,
         command: Command.RunnerCmd,
+        redactor: SecretRedactor,
     ): Path =
         try {
             PathSafety.assertContained(workdir, workdir.resolve(path))
@@ -253,7 +258,8 @@ class RunnerCmdExecutor(
             throw CommandExecutionException(
                 message = "runnerCmd sync path '$path' resolves outside the workspace",
                 exitCode = -1,
-                command = command.toString(),
+                // As in syncFromRemote: the message reaches a span status and the run log. CWE-532.
+                command = redactor.redact(command.toString()),
             )
         }
 

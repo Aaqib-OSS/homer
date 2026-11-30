@@ -1,10 +1,13 @@
 package homer.app.executors
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import homer.app.EnvConstants
 import homer.app.config.ExecutionConfig
 import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.SecretRedactor
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.CostSource
@@ -30,10 +33,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 /** Where the deadline tests' clock starts, in epoch seconds. */
 private const val NOW = 1_800_000_000L
@@ -197,6 +203,38 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
             // The interrupted step and the first stop step; the second stop step never ran.
             assertEquals(listOf(false, true), contexts.map { it.onStop })
             assertEquals(StopStepsOutcome.FAILED, stops.single().stopSteps)
+        }
+
+    @Test
+    fun `a failing stop step is logged with its secret masked`() =
+        runTest {
+            val secret = "stop-secret-${UUID.randomUUID()}"
+            val workspace =
+                TestFixtures.mockWorkspace(
+                    TestFixtures.mockWorkspaceConfig(
+                        env = mapOf("SECRET_IN" to secret),
+                        secretEnvNames = setOf("SECRET_IN"),
+                    ),
+                )
+            coEvery { mockExecutor.execute(any(), any(), any()) } coAnswers {
+                if (secondArg<ExecutionContext>().onStop) {
+                    throw CommandExecutionException(message = "stop step failed with $secret", exitCode = 1, command = "save")
+                }
+                throw CancellationException("Timeout reached. 60s.")
+            }
+            val logback = LoggerFactory.getLogger(AgentExecutor::class.java) as LogbackLogger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logback.addAppender(appender)
+            try {
+                assertThrows<CancellationException> { executor(stoppableAgent(listOf(saveReport())), workspace = workspace).execute() }
+
+                val line = appender.list.single { "stop step" in it.formattedMessage }
+                assertTrue(SecretRedactor.REDACTED in line.formattedMessage, "the log must show the mask: ${line.formattedMessage}")
+                assertTrue(secret !in line.formattedMessage, "the stop-step log line leaked the secret: ${line.formattedMessage}")
+            } finally {
+                logback.detachAppender(appender)
+                appender.stop()
+            }
         }
 
     @Test

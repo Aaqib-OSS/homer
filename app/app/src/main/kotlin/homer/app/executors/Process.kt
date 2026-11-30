@@ -11,6 +11,7 @@ import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
 import homer.app.infra.WorkspaceConfigFactory
 import homer.app.infra.langfuseTraceTags
+import homer.app.infra.screenFailure
 import homer.app.models.Agent
 import homer.app.models.ProcessStatus
 import homer.app.models.TagValidation
@@ -36,6 +37,10 @@ data class ProcessDeps(
     val activeSessions: ActiveSessionsRegistry,
     val questionsService: QuestionRegistration,
     val questionsWorkspaceSetup: QuestionsWorkspaceSetup,
+    // The operator's global env and the names `@SYSENV:` declared secret in it. A run's own secrets
+    // before any workspace exists, so the run-level failure screen masks them. ADR-0047 rule 7.
+    val globalEnv: Map<String, String> = emptyMap(),
+    val globalEnvSecretNames: Set<String> = emptySet(),
     val workspaceFactory: (WorkspaceConfig, Span, suspend () -> Boolean) -> Workspace =
         { config, span, isSharedWithLiveSibling -> Workspace(config, span, isSharedWithLiveSibling) },
 )
@@ -92,9 +97,14 @@ class Process(
     // definition. ADR-0053.
     val retainArtifacts: List<String> = purgeSchedule.retainArtifacts
 
-    // Screens the stored failure reason; built here, not in the failure path, which a pre-start
-    // failure may reach before `execute` builds the workspace config. ADR-0098, ADR-0047 rule 7.
-    val failureReasonRedactor: SecretRedactor = SecretRedactor.from(agent.env + queryParams, secretInputKeys + agent.sysEnvBackedEnvNames)
+    // Screens a failure's message for the run span, the log line and the stored reason; built here, not in the
+    // failure path, which a pre-start failure reaches before `execute` builds the workspace. ADR-0098, ADR-0047 rule 7.
+    var failureReasonRedactor: SecretRedactor =
+        SecretRedactor.from(
+            deps.globalEnv + agent.env + queryParams,
+            secretInputKeys + agent.sysEnvBackedEnvNames + deps.globalEnvSecretNames,
+        )
+        private set
 
     // `fromInputs` subject tags, stored with the row INSERT: the Langfuse tags' derivation over the
     // ADR-0052 secret union, so a historically secret value is never a tag. ADR-0060.
@@ -252,6 +262,9 @@ class Process(
                 )
             }
         workspace.appendToEnv(mapOf(EnvConstants.CALLBACK_TOKEN to callbackToken))
+        // The workspace's own needles — the runner's env, the callback token — join the run's failure screen
+        // here, before any step runs: a step's message reaches the run span and the log. ADR-0047 rule 7.
+        failureReasonRedactor = failureReasonRedactor + SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames)
         deps.questionsWorkspaceSetup.materialize(workspace)
     }
 
@@ -264,17 +277,17 @@ class Process(
         heldLockKey: String?,
         acquiredSlot: Semaphore?,
     ) {
-        // Each step is isolated: a cleanup failure must neither skip the lock and slot release (a leak
-        // wedges every later run of this agent) nor mask the primary exception.
+        // Each step is isolated: a cleanup failure must neither skip the lock and slot release (a leak wedges
+        // every later run of this agent) nor record the raw throwable — the events are screened. ADR-0047 rule 7.
         runCatching { workspace.cleanup() }
-            .onFailure { processSpan.recordException(it) }
+            .onFailure { processSpan.addEvent("workspace cleanup failed: ${failureReasonRedactor.screenFailure(it.message)}") }
         heldLockKey?.let { lockKey ->
             runCatching { deps.lockManager.releaseLock(lockKey, processId) }
-                .onFailure { processSpan.recordException(it) }
+                .onFailure { processSpan.addEvent("lock release failed: ${failureReasonRedactor.screenFailure(it.message)}") }
         }
         acquiredSlot?.let { slot ->
             runCatching { deps.parallelRunsManager.releaseSlot(slot) }
-                .onFailure { processSpan.recordException(it) }
+                .onFailure { processSpan.addEvent("slot release failed: ${failureReasonRedactor.screenFailure(it.message)}") }
         }
     }
 }

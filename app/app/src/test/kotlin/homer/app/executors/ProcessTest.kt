@@ -1,5 +1,6 @@
 package homer.app.executors
 
+import homer.app.EnvConstants
 import homer.app.config.ExecutionConfig
 import homer.app.exceptions.AnotherProcessStillActive
 import homer.app.exceptions.MaxLockWaitersExceededException
@@ -12,6 +13,7 @@ import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.QuestionsWorkspaceSetup
+import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
@@ -2039,6 +2041,120 @@ class ProcessTest {
         assertEquals("claimed but *** was in the query", redactor.redact("claimed but param-secret-value was in the query"))
         assertEquals("the runner env held ***", redactor.redact("the runner env held host-token-value"))
     }
+
+    @Test
+    fun `failureReasonRedactor masks an operator global whose value is sys-env backed`() {
+        // A run that fails before its workspace exists is screened by this redactor alone, so the
+        // operator's `@SYSENV`-backed global has to be one of its sources too. ADR-0047 rule 7.
+        val processWithGlobal =
+            Process(
+                processDeps().copy(
+                    globalEnv = mapOf("GLOBAL_TOKEN" to "global-secret-value"),
+                    globalEnvSecretNames = setOf("GLOBAL_TOKEN"),
+                ),
+                RunSpec(
+                    agent = AgentFixtures.simpleAgent(),
+                    queryParams = emptyMap(),
+                    parentContext = testContext,
+                ),
+            )
+
+        assertEquals(
+            "the global held ***",
+            processWithGlobal.failureReasonRedactor.redact("the global held global-secret-value"),
+        )
+    }
+
+    @Test
+    fun `failureReasonRedactor gains the workspace needles once the run has a workspace`() =
+        runTest {
+            // A step's exception message reaches the run span and the log through this redactor, so the values
+            // only the workspace config names secret — runner env, callback token — must join it. ADR-0047 rule 7.
+            every {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns
+                TestFixtures.mockWorkspaceConfig(
+                    env = mapOf("RUNNER_TOKEN" to "runner-secret-value"),
+                    secretEnvNames = setOf("RUNNER_TOKEN", EnvConstants.CALLBACK_TOKEN),
+                )
+
+            process.execute(processId = 7, mockSpan)
+
+            val redactor = process.failureReasonRedactor
+            assertEquals("the runner env held ***", redactor.redact("the runner env held runner-secret-value"))
+            assertEquals("the callback token was ***", redactor.redact("the callback token was test-callback-token"))
+        }
+
+    @Test
+    fun `a teardown failure records a screened span event, never the raw throwable`() =
+        runTest {
+            // Every tearDown screening branch: recordException would carry the raw message beside the screen. CWE-532.
+            every {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
+
+            coEvery {
+                mockLockManager.releaseLock(any(), any())
+            } throws RuntimeException("lock release failed for global-secret-value")
+            coEvery {
+                mockParallelRunsManager.releaseSlot(any())
+            } throws RuntimeException("slot release failed for global-secret-value")
+
+            val process =
+                Process(
+                    processDeps().copy(
+                        globalEnv = mapOf("GLOBAL_TOKEN" to "global-secret-value"),
+                        globalEnvSecretNames = setOf("GLOBAL_TOKEN"),
+                        workspaceFactory = { _, _, _ ->
+                            TestFixtures.mockWorkspace(TestFixtures.mockWorkspaceConfig(lockKey = "shared")).also {
+                                coEvery { it.cleanup() } throws RuntimeException("cleanup failed for global-secret-value")
+                            }
+                        },
+                    ),
+                    RunSpec(
+                        agent = AgentFixtures.simpleAgent(),
+                        queryParams = emptyMap(),
+                        parentContext = testContext,
+                    ),
+                )
+
+            process.execute(1, mockSpan)
+
+            verify(exactly = 0) { mockSpan.recordException(any()) }
+            for (sink in listOf("workspace cleanup failed: ", "lock release failed: ", "slot release failed: ")) {
+                verify(exactly = 1) {
+                    mockSpan.addEvent(match { it.startsWith(sink) && SecretRedactor.REDACTED in it && "global-secret-value" !in it })
+                }
+            }
+        }
 
     // ========== Retain-derived properties Tests (ADR-0053) ==========
 

@@ -82,7 +82,8 @@ class AgentExecutorTest : AgentExecutorTestBase() {
 
             assertEquals(1, exception.exitCode)
             verify { span.setStatus(StatusCode.ERROR, any()) }
-            verify { span.recordException(exception) }
+            // The event would carry the raw message and stack trace beside the screened status. CWE-532.
+            verify(exactly = 0) { span.recordException(any<Throwable>()) }
         }
 
     // ========== Environment Management Tests ==========

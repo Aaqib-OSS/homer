@@ -37,6 +37,7 @@ import org.junit.jupiter.api.assertThrows
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -169,6 +170,56 @@ class RunnerCmdExecutorTest {
             stdOut = workdir.parent.resolve("cmd_0.out"),
             stdErr = workdir.parent.resolve("cmd_0.err"),
         )
+    }
+
+    private val workspaceCredential = "ws-credential-${UUID.randomUUID()}"
+    private val runnerCredential = "runner-credential-${UUID.randomUUID()}"
+
+    /** A runnerCmd whose rendered text quotes both a workspace credential and a runner `@SYSENV:` one. */
+    private fun commandQuotingCredentials(
+        syncToRemote: List<String> = emptyList(),
+        syncFromRemote: List<String> = emptyList(),
+    ) = command(syncToRemote = syncToRemote, syncFromRemote = syncFromRemote)
+        .copy(execute = "curl -H 'Authorization: $workspaceCredential $runnerCredential'")
+
+    /**
+     * Runs [command] over a runner whose own credentials its text also quotes, and returns the failure
+     * message — the text a span status and the run log carry, so both needles must have been applied.
+     */
+    private suspend fun screenedFailureMessage(
+        scope: CoroutineScope,
+        workdir: Path,
+        command: Command.RunnerCmd,
+        materializeOnDownload: Boolean = true,
+    ): String {
+        val session = FakeSession(FakeShell(mutableListOf(0)), materializeOnDownload = materializeOnDownload)
+        val config =
+            TestFixtures.mockWorkspaceConfig(
+                projectRoot = workdir.parent,
+                workdir = workdir,
+                artifacts = workdir.parent.resolve("artifacts"),
+                env = mapOf("HMR_WORK_DIR" to workdir.toString(), "WS_TOKEN" to workspaceCredential),
+                secretEnvNames = setOf("WS_TOKEN"),
+            )
+        val context =
+            TestFixtures.mockExecutionContext(
+                workspace = TestFixtures.mockWorkspace(config),
+                stdOut = workdir.parent.resolve("cmd_0.out"),
+                stdErr = workdir.parent.resolve("cmd_0.err"),
+            )
+        val runner =
+            FakeRunner(
+                session,
+                runnerEnv = mapOf("RUNNER_TOKEN" to runnerCredential),
+                sysEnvBackedEnvNames = setOf("RUNNER_TOKEN"),
+            )
+        return assertThrows<homer.app.exceptions.CommandExecutionException> {
+            RunnerCmdExecutor(
+                runners = RunnerRegistry(listOf(runner)).also { it.start(scope) },
+                activeSessions = ActiveSessionsRegistry(),
+                fileOperations = TestFixtures.mockFileOperations(),
+            ).execute(command, context, TestFixtures.mockSpan())
+        }.message!!
     }
 
     @Test
@@ -466,6 +517,46 @@ class RunnerCmdExecutorTest {
         }
         // The escaping download never happened; execute ran, cleanup still ran.
         assertTrue(session.calls.none { it.startsWith("download:") })
+    }
+
+    @Test
+    fun `a rejected sync path fails the step without quoting either credential (CWE-532)`(
+        @org.junit.jupiter.api.io.TempDir tmp: Path,
+    ) = runTest {
+        val workdir = tmp.resolve("workdir").also { Files.createDirectories(it) }
+        Files.createSymbolicLink(workdir.resolve("escape"), tmp.resolve("outside").also { Files.createDirectories(it) })
+
+        val message =
+            screenedFailureMessage(
+                backgroundScope,
+                workdir,
+                commandQuotingCredentials(syncToRemote = listOf("escape/secret")),
+            )
+
+        assertTrue("resolves outside the workspace" in message, "expected the containment refusal, got: $message")
+        assertTrue(SecretRedactor.REDACTED in message, "the quoted command must be screened, got: $message")
+        assertFalse(message.contains(workspaceCredential), "the workspace credential must not survive: $message")
+        assertFalse(message.contains(runnerCredential), "the runner credential must not survive: $message")
+    }
+
+    @Test
+    fun `a missing syncFromRemote path fails the step without quoting either credential (CWE-532)`(
+        @org.junit.jupiter.api.io.TempDir tmp: Path,
+    ) = runTest {
+        val workdir = tmp.resolve("workdir").also { Files.createDirectories(it) }
+
+        val message =
+            screenedFailureMessage(
+                backgroundScope,
+                workdir,
+                commandQuotingCredentials(syncFromRemote = listOf("out.bin")),
+                materializeOnDownload = false,
+            )
+
+        assertTrue("path not found on target" in message, "expected the missing-path refusal, got: $message")
+        assertTrue(SecretRedactor.REDACTED in message, "the quoted command must be screened, got: $message")
+        assertFalse(message.contains(workspaceCredential), "the workspace credential must not survive: $message")
+        assertFalse(message.contains(runnerCredential), "the runner credential must not survive: $message")
     }
 
     @Test

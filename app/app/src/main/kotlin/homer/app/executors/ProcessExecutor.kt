@@ -6,6 +6,7 @@ import homer.app.exceptions.MaxParallelRunsExceededException
 import homer.app.exceptions.RunInputsTooLargeException
 import homer.app.exceptions.UnresolvedLockKeyPlaceholderException
 import homer.app.infra.TelemetryService
+import homer.app.infra.screenFailure
 import homer.app.models.NewRunRecord
 import homer.app.models.ProcessCreationResult
 import homer.app.models.ProcessStatus
@@ -96,7 +97,7 @@ class ProcessExecutor(
         } catch (e: Exception) {
             withContext(NonCancellable) { commitFailed(processId, process, processSpan, e) }
         } finally {
-            withContext(NonCancellable) { releaseJob(processId, processSpan) }
+            withContext(NonCancellable) { releaseJob(processId, process, processSpan) }
         }
     }
 
@@ -154,6 +155,10 @@ class ProcessExecutor(
         // a step or whose kill won the CAS above. ADR-0098.
         storeFailureReason(processId, process, e)
 
+        // Screened once, then reused by the span status and the log line: an executor's message can
+        // quote what a step echoed, so neither sink may see the raw text. ADR-0047 rule 7.
+        val screened = process.failureReasonRedactor.screenFailure(e.message)
+
         // Get final status for telemetry
         val finalStatus = processManager.getProcessStatus(processId)
 
@@ -165,30 +170,27 @@ class ProcessExecutor(
             processSpan.addEvent("${SpanAttributes.PROCESS_STATUS_EVENT_PREFIX}failed")
             processSpan.setStatus(
                 StatusCode.ERROR,
-                "Agent execution cancelled: ${e.message}",
+                "Agent execution cancelled: $screened",
             )
-            processSpan.recordException(e)
-            logger.error("Process {} cancelled: {}", processId, e.message)
+            logger.error("Process {} cancelled: {} ({})", processId, screened, e::class.java.simpleName)
         } else if (finalStatus == ProcessStatus.KILLED) {
             // Process was killed (user or lock manager)
             processSpan.setAttribute(SpanAttributes.PROCESS_STATUS, ProcessStatus.KILLED.name)
             processSpan.addEvent("${SpanAttributes.PROCESS_STATUS_EVENT_PREFIX}killed")
             processSpan.setStatus(
                 StatusCode.ERROR,
-                "Process killed: ${e.message}",
+                "Process killed: $screened",
             )
-            processSpan.recordException(e)
-            logger.error("Process {} killed: {}", processId, e.message, e)
+            logger.error("Process {} killed: {} ({})", processId, screened, e::class.java.simpleName)
         } else {
             // Normal failure
             processSpan.setAttribute(SpanAttributes.PROCESS_STATUS, ProcessStatus.FAILED.name)
             processSpan.addEvent("${SpanAttributes.PROCESS_STATUS_EVENT_PREFIX}failed")
             processSpan.setStatus(
                 StatusCode.ERROR,
-                "Agent execution failed: ${e.message}",
+                "Agent execution failed: $screened",
             )
-            processSpan.recordException(e)
-            logger.error("Process {} failed: {}", processId, e.message, e)
+            logger.error("Process {} failed: {} ({})", processId, screened, e::class.java.simpleName)
         }
     }
 
@@ -215,6 +217,7 @@ class ProcessExecutor(
     @Suppress("SuspendFunSwallowedCancellation") // runs under NonCancellable; a hook failure must not stop the release
     private suspend fun releaseJob(
         processId: Int,
+        process: Process,
         processSpan: Span,
     ) {
         // Every exit is terminal, so open questions can never be answered: expire them and resume
@@ -224,14 +227,25 @@ class ProcessExecutor(
         try {
             runMessages.closeForProcess(processId)
         } catch (e: Exception) {
-            logger.error("Closing the inbox of process {} failed: {}", processId, e.message, e)
+            // Screened and class-only, like commitFailed: the raw message and stack reach no sink. ADR-0047 rule 7.
+            logger.error(
+                "Closing the inbox of process {} failed: {} ({})",
+                processId,
+                process.failureReasonRedactor.screenFailure(e.message),
+                e::class.java.simpleName,
+            )
         }
         // Fired off the committed final status, re-read for the KILLED-wins value; caught so a hook
         // failure never touches that status. ADR-0023.
         try {
             onTerminal(processId, processManager.getProcessStatus(processId))
         } catch (e: Exception) {
-            logger.error("Continuation hook for process {} failed: {}", processId, e.message, e)
+            logger.error(
+                "Continuation hook for process {} failed: {} ({})",
+                processId,
+                process.failureReasonRedactor.screenFailure(e.message),
+                e::class.java.simpleName,
+            )
         }
         processSpan.end()
         processManager.removeJob(processId)

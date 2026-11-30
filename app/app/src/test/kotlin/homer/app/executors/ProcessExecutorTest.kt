@@ -1,5 +1,7 @@
 package homer.app.executors
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import homer.app.exceptions.AnotherProcessStillActive
 import homer.app.exceptions.ClaimQueueFullException
 import homer.app.exceptions.MaxLockWaitersExceededException
@@ -48,11 +50,15 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import ch.qos.logback.classic.Level as LogbackLevel
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 /**
  * Unit tests for ProcessExecutor
@@ -73,6 +79,23 @@ class ProcessExecutorTest {
 
     /** A cap the small maps these tests build never reach, so they exercise the paths under the bound. */
     private val defaultMaxInputBytes = 1L * 1024 * 1024
+
+    /** The run's declared secret input and the value behind its `@SYSENV:` name: both are needles. */
+    private val secretInputCanary = "secret-in-${UUID.randomUUID()}"
+
+    private val sysEnvCanary = "sysenv-${UUID.randomUUID()}"
+
+    private val canaries get() = listOf(secretInputCanary, sysEnvCanary)
+
+    /** This test's own logger, so the failure lines an executor writes can be read back whole. */
+    private val captureLogger = LoggerFactory.getLogger("homer.test.failure-screen.${UUID.randomUUID()}")
+
+    /** The run's redactor over both canaries, as `Process.failureReasonRedactor` builds it. */
+    private fun canaryRedactor(): SecretRedactor =
+        SecretRedactor.from(
+            mapOf("SECRET_IN" to secretInputCanary, "SYSENV_TOKEN" to sysEnvCanary),
+            setOf("SECRET_IN", "SYSENV_TOKEN"),
+        )
 
     @BeforeEach
     fun setup() {
@@ -297,6 +320,7 @@ class ProcessExecutorTest {
     fun `execute should log error when process execution fails`() =
         runBlocking {
             coEvery { mockProcessManager.obtainProcessId(any()) } returns 2
+            every { mockProcess.failureReasonRedactor } returns SecretRedactor.NONE
             val exception = RuntimeException("Execution failed")
             coEvery { mockProcess.execute(any(), any()) } throws exception
 
@@ -311,7 +335,7 @@ class ProcessExecutorTest {
                     match { it.contains("failed") },
                     2,
                     "Execution failed",
-                    exception,
+                    "RuntimeException",
                 )
             }
         }
@@ -565,7 +589,7 @@ class ProcessExecutorTest {
         }
 
     @Test
-    fun `execute should record exception on span when process fails`() =
+    fun `execute should record no exception event on the span when process fails`() =
         runBlocking {
             coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
             val exception = RuntimeException("Test error")
@@ -577,7 +601,8 @@ class ProcessExecutorTest {
                 .toList()
                 .forEach { it.join() }
 
-            verify { mockSpan.recordException(exception) }
+            // The event would carry the raw message and stack trace beside the screened status. CWE-532.
+            verify(exactly = 0) { mockSpan.recordException(any()) }
         }
 
     @Test
@@ -746,6 +771,7 @@ class ProcessExecutorTest {
         runBlocking {
             val exception = RuntimeException("Execution failed")
             coEvery { mockProcessManager.obtainProcessId(any()) } returns 2
+            every { mockProcess.failureReasonRedactor } returns SecretRedactor.NONE
             coEvery { mockProcess.execute(any(), any()) } throws exception
 
             val result = processExecutor.execute(mockProcess, testContext)
@@ -772,8 +798,7 @@ class ProcessExecutorTest {
                 )
                 mockProcess.execute(2, any())
                 mockProcessManager.compareAndSetStatus(2, any(), ProcessStatus.FAILED)
-                mockSpan.recordException(exception)
-                mockLogger.error(any<String>(), 2, any<String>(), exception)
+                mockLogger.error(any<String>(), 2, any<String>(), "RuntimeException")
                 mockSpan.end()
                 mockProcessManager.removeJob(2)
             }
@@ -1130,8 +1155,8 @@ class ProcessExecutorTest {
             verify { mockSpan.setAttribute("process.status", "FAILED") }
             verify { mockSpan.addEvent("process.status.failed") }
             verify { mockSpan.setStatus(StatusCode.ERROR, "Agent execution cancelled: ${exception.message}") }
-            verify { mockSpan.recordException(exception) }
-            verify { mockLogger.error("Process {} cancelled: {}", 1, exception.message) }
+            verify(exactly = 0) { mockSpan.recordException(any()) }
+            verify { mockLogger.error("Process {} cancelled: {} ({})", 1, exception.message, "AnotherProcessStillActive") }
         }
 
     @Test
@@ -1146,14 +1171,15 @@ class ProcessExecutorTest {
 
             executeAndJoin()
 
-            verify { mockSpan.recordException(exception) }
-            verify { mockLogger.error("Process {} cancelled: {}", 1, exception.message) }
+            verify(exactly = 0) { mockSpan.recordException(any()) }
+            verify { mockLogger.error("Process {} cancelled: {} ({})", 1, exception.message, "MaxParallelRunsExceededException") }
         }
 
     @Test
     fun `a mid-run failure is reported as a run failure on the span and in the log`() =
         runBlocking {
             coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            every { mockProcess.failureReasonRedactor } returns SecretRedactor.NONE
             val exception = IllegalStateException("boom")
             coEvery { mockProcess.execute(any(), any()) } throws exception
             coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.FAILED
@@ -1163,8 +1189,8 @@ class ProcessExecutorTest {
             verify { mockSpan.setAttribute("process.status", "FAILED") }
             verify { mockSpan.addEvent("process.status.failed") }
             verify { mockSpan.setStatus(StatusCode.ERROR, "Agent execution failed: boom") }
-            verify { mockSpan.recordException(exception) }
-            verify { mockLogger.error("Process {} failed: {}", 1, "boom", exception) }
+            verify(exactly = 0) { mockSpan.recordException(any()) }
+            verify { mockLogger.error("Process {} failed: {} ({})", 1, "boom", "IllegalStateException") }
         }
 
     // ========== Pre-start failure reason (ADR-0020) ==========
@@ -1173,12 +1199,195 @@ class ProcessExecutorTest {
      * Runs [processExecutor.execute] and joins the job it launched, so the failure path has
      * committed before the assertions: a fixed `delay` lets a mutated path land after them.
      */
-    private suspend fun executeAndJoin() {
+    private suspend fun executeAndJoin(executor: ProcessExecutor = processExecutor) {
         val job = slot<Job>()
         coEvery { mockProcessManager.assignJob(any(), capture(job)) } just Runs
-        processExecutor.execute(mockProcess, testContext)
+        executor.execute(mockProcess, testContext)
         job.captured.join()
     }
+
+    /** The executor under test logging to [logger], for a test that reads back the lines it wrote. */
+    private fun executorLoggingTo(logger: org.slf4j.Logger): ProcessExecutor =
+        ProcessExecutor(
+            telemetryService = mockTelemetryService,
+            processManager = mockProcessManager,
+            runInputBytes = mockProcessManager,
+            maxInputBytes = defaultMaxInputBytes,
+            questionsService = mockQuestionsService,
+            runMessages = mockRunMessages,
+            coroutineScope = testScope,
+            logger = logger,
+        )
+
+    /**
+     * Runs [block] with [captureLogger] capturing, returning what it wrote: a mock logger answers a
+     * `verify` about arguments but never shows whether a stack trace rode along.
+     */
+    private suspend fun <T> withCapturedErrors(block: suspend () -> T): Pair<T, List<ILoggingEvent>> {
+        val logback = captureLogger as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logback.addAppender(appender)
+        try {
+            return block() to appender.list.filter { it.level == LogbackLevel.ERROR }
+        } finally {
+            logback.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    /**
+     * Asserts the run's failure sinks hold no canary and no raw throwable: the span's status detail and
+     * events, and the one log line the branch wrote.
+     */
+    private fun assertFailureSinksCanaryFree(
+        statusPrefix: String,
+        events: List<ILoggingEvent>,
+    ) {
+        verify {
+            mockSpan.setStatus(
+                StatusCode.ERROR,
+                match { it.startsWith(statusPrefix) && SecretRedactor.REDACTED in it && canaries.none { c -> c in it } },
+            )
+        }
+        verify(exactly = 0) { mockSpan.addEvent(match { event -> canaries.any { it in event } }) }
+        verify(exactly = 0) { mockSpan.recordException(any()) }
+        assertEquals(1, events.size, "the branch logs one line: ${events.map { it.formattedMessage }}")
+        val line = events.single()
+        assertTrue(SecretRedactor.REDACTED in line.formattedMessage, "the log line must show the mask: ${line.formattedMessage}")
+        assertTrue(canaries.none { it in line.formattedMessage }, "the log line leaked a canary: ${line.formattedMessage}")
+        assertEquals(null, line.throwableProxy, "the raw throwable must not be attached to the log line")
+    }
+
+    // ========== Failure-message redaction (CWE-532) ==========
+
+    @Test
+    fun `a cancelled run masks the secret input and the SYSENV value on its span and in its log`() =
+        runBlocking {
+            // The unresolved lock-key placeholder names are the run's own values here, so the message
+            // this branch reports carries both canaries.
+            every { mockProcess.failureReasonRedactor } returns canaryRedactor()
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.CREATED
+            coEvery { mockProcess.execute(any(), any()) } throws UnresolvedLockKeyPlaceholderException(canaries)
+
+            val (_, events) = withCapturedErrors { executeAndJoin(executorLoggingTo(captureLogger)) }
+
+            assertFailureSinksCanaryFree("Agent execution cancelled: ", events)
+            // The stored reason keeps its own screen (ADR-0098), unmoved by the two sinks above.
+            coVerify {
+                mockProcessManager.setFailureReason(
+                    1,
+                    match { SecretRedactor.REDACTED in it && canaries.none { c -> c in it } },
+                    null,
+                )
+            }
+        }
+
+    @Test
+    fun `a killed run masks the secret input and the SYSENV value on its span and in its log`() =
+        runBlocking {
+            every { mockProcess.failureReasonRedactor } returns canaryRedactor()
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.KILLED
+            coEvery { mockProcess.execute(any(), any()) } throws
+                IllegalStateException("killed while reading $secretInputCanary and $sysEnvCanary")
+
+            val (_, events) = withCapturedErrors { executeAndJoin(executorLoggingTo(captureLogger)) }
+
+            assertFailureSinksCanaryFree("Process killed: ", events)
+        }
+
+    @Test
+    fun `a failed run masks the secret input and the SYSENV value on its span and in its log`() =
+        runBlocking {
+            every { mockProcess.failureReasonRedactor } returns canaryRedactor()
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.FAILED
+            coEvery { mockProcess.execute(any(), any()) } throws
+                IllegalStateException("the step failed with $secretInputCanary and $sysEnvCanary")
+
+            val (_, events) = withCapturedErrors { executeAndJoin(executorLoggingTo(captureLogger)) }
+
+            assertFailureSinksCanaryFree("Agent execution failed: ", events)
+        }
+
+    @Test
+    fun `a secret that sits only in a nested cause reaches no sink`() =
+        runBlocking {
+            every { mockProcess.failureReasonRedactor } returns canaryRedactor()
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.FAILED
+            coEvery { mockProcess.execute(any(), any()) } throws
+                IllegalStateException(
+                    "the step failed",
+                    RuntimeException("inner: $secretInputCanary and $sysEnvCanary"),
+                )
+
+            val (_, events) = withCapturedErrors { executeAndJoin(executorLoggingTo(captureLogger)) }
+
+            verify { mockSpan.setStatus(StatusCode.ERROR, "Agent execution failed: the step failed") }
+            verify(exactly = 0) { mockSpan.recordException(any()) }
+            val line = events.single().formattedMessage
+            assertTrue(canaries.none { it in line }, "the log line leaked a nested cause's secret: $line")
+            assertTrue("inner:" !in line, "the nested cause's own message must not be logged: $line")
+        }
+
+    @Test
+    fun `a failed run's log names the exception class, never the null placeholder`() =
+        runBlocking {
+            every { mockProcess.failureReasonRedactor } returns SecretRedactor.NONE
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.FAILED
+            coEvery { mockProcess.execute(any(), any()) } throws IllegalStateException("the step failed")
+
+            val (_, events) = withCapturedErrors { executeAndJoin(executorLoggingTo(captureLogger)) }
+
+            assertTrue(
+                events.single().formattedMessage.endsWith("(IllegalStateException)"),
+                "the log line must name the exception's class: ${events.single().formattedMessage}",
+            )
+        }
+
+    @Test
+    fun `an inbox close failure masks the secret in its log line and logs no throwable`() =
+        runBlocking {
+            every { mockProcess.failureReasonRedactor } returns canaryRedactor()
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcess.execute(any(), any()) } just Runs
+            coEvery { mockRunMessages.closeForProcess(1) } throws
+                RuntimeException("close failed for $secretInputCanary and $sysEnvCanary")
+
+            val (_, events) = withCapturedErrors { executeAndJoin(executorLoggingTo(captureLogger)) }
+
+            assertEquals(1, events.size, "the branch logs one line: ${events.map { it.formattedMessage }}")
+            val line = events.single()
+            assertTrue(SecretRedactor.REDACTED in line.formattedMessage, "the log line must show the mask: ${line.formattedMessage}")
+            assertTrue(canaries.none { it in line.formattedMessage }, "the log line leaked a canary: ${line.formattedMessage}")
+            assertEquals(null, line.throwableProxy, "the raw throwable must not be attached to the log line")
+        }
+
+    @Test
+    fun `a continuation hook failure masks the secret in its log line and logs no throwable`() =
+        runBlocking {
+            every { mockProcess.failureReasonRedactor } returns canaryRedactor()
+            coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
+            coEvery { mockProcess.execute(any(), any()) } just Runs
+            val (_, events) =
+                withCapturedErrors {
+                    executeAndJoin(
+                        executorWithOnTerminal(
+                            captureLogger,
+                            { _, _ -> throw RuntimeException("hook failed for $secretInputCanary and $sysEnvCanary") },
+                        ),
+                    )
+                }
+
+            assertEquals(1, events.size, "the branch logs one line: ${events.map { it.formattedMessage }}")
+            val line = events.single()
+            assertTrue(SecretRedactor.REDACTED in line.formattedMessage, "the log line must show the mask: ${line.formattedMessage}")
+            assertTrue(canaries.none { it in line.formattedMessage }, "the log line leaked a canary: ${line.formattedMessage}")
+            assertEquals(null, line.throwableProxy, "the raw throwable must not be attached to the log line")
+        }
 
     /** Runs [e] through the failure path and returns what the executor stored as the reason. */
     private suspend fun storedReasonFor(
@@ -1235,7 +1444,7 @@ class ProcessExecutorTest {
             }
             // The never-ran branch: reported as a cancellation, without the failure stack trace.
             verify { mockSpan.setAttribute("process.status", "FAILED") }
-            verify { mockLogger.error("Process {} cancelled: {}", 1, exception.message) }
+            verify { mockLogger.error("Process {} cancelled: {} ({})", 1, exception.message, "UnresolvedLockKeyPlaceholderException") }
         }
 
     @Test
@@ -1392,7 +1601,10 @@ class ProcessExecutorTest {
 
     // ========== onTerminal Callback Tests (ADR-0023) ==========
 
-    private fun executorWithOnTerminal(onTerminal: suspend (Int, ProcessStatus) -> Unit) =
+    private fun executorWithOnTerminal(
+        logger: org.slf4j.Logger = mockLogger,
+        onTerminal: suspend (Int, ProcessStatus) -> Unit = { _, _ -> },
+    ): ProcessExecutor =
         ProcessExecutor(
             telemetryService = mockTelemetryService,
             processManager = mockProcessManager,
@@ -1401,7 +1613,7 @@ class ProcessExecutorTest {
             questionsService = mockQuestionsService,
             runMessages = mockRunMessages,
             coroutineScope = testScope,
-            logger = mockLogger,
+            logger = logger,
             onTerminal = onTerminal,
         )
 
@@ -1442,9 +1654,12 @@ class ProcessExecutorTest {
             coEvery { mockProcessManager.obtainProcessId(any()) } returns 1
             coEvery { mockProcess.execute(any(), any()) } just Runs
             coEvery { mockProcessManager.getProcessStatus(1) } returns ProcessStatus.FINISHED
+            // The hook's message goes through the run's screen like any failure sink's.
+            every { mockProcess.failureReasonRedactor } returns SecretRedactor.NONE
 
             executorWithOnTerminal { _, _ -> throw RuntimeException("hook boom") }
                 .execute(mockProcess, testContext)
+
             testScope.coroutineContext[Job]!!
                 .children
                 .toList()
@@ -1461,7 +1676,8 @@ class ProcessExecutorTest {
             coVerify(exactly = 0) {
                 mockProcessManager.setProcessStatus(1, ProcessStatus.FAILED)
             }
-            verify { mockLogger.error(match { it.contains("Continuation hook") }, 1, "hook boom", any<Throwable>()) }
+            // The log carries the screened message and the class name, never the throwable.
+            verify { mockLogger.error(match { it.contains("Continuation hook") }, 1, "hook boom", "RuntimeException") }
         }
 
     @Test
