@@ -4,6 +4,7 @@
 
 ### Homer
 
+- **Security: the ssh runner's sync-down is bounded at 1 GiB, 500,000 entries, 64 levels and one hour** — A download past any of them is abandoned and logged like any sync-down failure, and a `MIRROR` download is not pruned (CWE-400, CWE-770). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Security: `homer-runner` stops packing a download at 1 GiB** — A workspace whose archive, symlink repeats included, would exceed it fails the download and its temporary archive is deleted, instead of being built and sent for Homer to refuse (CWE-400, CWE-405). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Added: an `ask_claude` example agent** — Answers one question with Claude on a token from `claude setup-token`, which the compose stack hands to that agent only; for personal use.
 

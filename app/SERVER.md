@@ -3660,6 +3660,20 @@ cap) and only falls back to the SFTP walk — which streams its listings
 and is bounded by the transfer deadline — when that command fails,
 exits non-zero, times out or exceeds the output cap ([ADR-0067](../docs/adr/0067-ssh-cleanup-via-rm-rf.md)).
 
+**SFTP sync-down bounds.** A sync-down walks a directory tree the
+agent wrote, so the whole download — the single-file branch included —
+is bounded, not just each round trip: 1 GiB copied, 500 000 entries
+walked (files and directories, in addition to the per-listing cap
+above), 64 levels of nesting, and one hour of wall-clock time in all.
+The byte bound counts the bytes actually copied, so a file that grows
+while it is read is cut off with the rest. A download that passes any
+of them is abandoned with an error naming the limit and the remote
+path; the sync-down is best-effort like any other failure (the run
+outcome is unchanged) and a `MIRROR` download is not pruned, since its
+walk never completed ([ADR-0055](../docs/adr/0055-workdir-sync-down-is-a-mirror.md)).
+The bounds are fixed, not configurable
+([ADR-0047](../docs/adr/0047-security-by-design-and-threat-model.md)).
+
 #### Keepalive misses
 
 The client sends its keepalive as a global request and counts
