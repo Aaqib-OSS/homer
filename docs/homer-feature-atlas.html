@@ -405,7 +405,9 @@
   <div class="masthead-inner">
     <div class="eyebrow">Hub for Orchestrating Managed Execution Runs</div>
     <h1>Homer Feature Atlas</h1>
-    <p class="standfirst">Start with the seven-step walkthrough; the rest is every capability Homer ships today —
+    <p class="standfirst">Homer is a platform for software factories, and it doesn't reinvent the wheel: it wraps the
+      Claude Code, Codex and opencode harnesses, integrates LangGraph for durable workflows, and adds what running them
+      unattended takes. Start with the seven-step walkthrough; the rest is every capability Homer ships today —
       command types, inputs, concurrency, human-in-the-loop gates, runners, auth, telemetry, console — each with the
       shortest thing you can type to use it. Beginner questions are answered <a href="#faq">at the end</a>.</p>
     <div class="facts">
@@ -3795,10 +3797,10 @@ docker compose up -d          # console :3000, API :8080</code></pre>
 
         <article class="f qa">
           <h3>Do I need Claude at all to use Homer? <span class="where">basics</span></h3>
-          <p>No. Homer is an execution orchestrator first — plenty of useful agents are nothing but
-            <code>!&lt;cmd&gt;</code> and <code>!&lt;script&gt;</code> steps. The <code>claude</code> and
-            <code>codex</code> commands are optional, and each needs its own CLI installed on whichever runner executes
-            the agent.</p>
+          <p>No. Claude Code is one of the harnesses Homer wraps, but you don't need it: plenty of useful agents
+            consist only of <code>!&lt;cmd&gt;</code> and <code>!&lt;script&gt;</code> steps. The <code>claude</code>,
+            <code>codex</code> and <code>opencode</code> commands are optional, and each needs its own CLI installed on
+            whichever runner executes the agent.</p>
         </article>
 
         <article class="f qa">
