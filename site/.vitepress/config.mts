@@ -16,7 +16,7 @@ const adrs = readdirSync(new URL('../src/adr/', import.meta.url))
 
 export default defineConfig({
   title: 'Homer',
-  description: 'An asynchronous execution orchestrator for agents: shell, Claude Code, Codex and LangGraph.',
+  description: 'Homer is a platform for software factories. It runs shell, Claude Code, Codex, opencode and LangGraph agents in the background, with guardrails.',
   srcDir: 'src',
   base,
   lang: 'en',
