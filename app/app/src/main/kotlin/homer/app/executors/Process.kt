@@ -96,13 +96,14 @@ class Process(
     // definition. ADR-0053.
     val retainArtifacts: List<String> = purgeSchedule.retainArtifacts
 
-    // Screens the stored failure reason; built here, not in the failure path, which a pre-start failure
-    // reaches before `execute` builds the workspace config. Globals sit lowest. ADR-0098, ADR-0047 rule 7.
-    val failureReasonRedactor: SecretRedactor =
+    // Screens a failure's message for the run span, the log line and the stored reason; built here, not in the
+    // failure path, which a pre-start failure reaches before `execute` builds the workspace. ADR-0098, ADR-0047 rule 7.
+    var failureReasonRedactor: SecretRedactor =
         SecretRedactor.from(
             deps.globalEnv + agent.env + queryParams,
             secretInputKeys + agent.sysEnvBackedEnvNames + deps.globalEnvSecretNames,
         )
+        private set
 
     // `fromInputs` subject tags, stored with the row INSERT: the Langfuse tags' derivation over the
     // ADR-0052 secret union, so a historically secret value is never a tag. ADR-0060.
@@ -260,6 +261,9 @@ class Process(
                 )
             }
         workspace.appendToEnv(mapOf(EnvConstants.CALLBACK_TOKEN to callbackToken))
+        // The workspace's own needles — the runner's env, the callback token — join the run's failure screen
+        // here, before any step runs: a step's message reaches the run span and the log. ADR-0047 rule 7.
+        failureReasonRedactor = failureReasonRedactor + SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames)
         deps.questionsWorkspaceSetup.materialize(workspace)
     }
 

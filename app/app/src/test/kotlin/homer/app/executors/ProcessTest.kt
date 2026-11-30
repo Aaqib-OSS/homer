@@ -1,5 +1,6 @@
 package homer.app.executors
 
+import homer.app.EnvConstants
 import homer.app.config.ExecutionConfig
 import homer.app.exceptions.AnotherProcessStillActive
 import homer.app.exceptions.MaxLockWaitersExceededException
@@ -2062,6 +2063,40 @@ class ProcessTest {
             processWithGlobal.failureReasonRedactor.redact("the global held global-secret-value"),
         )
     }
+
+    @Test
+    fun `failureReasonRedactor gains the workspace needles once the run has a workspace`() =
+        runTest {
+            // A step's exception message reaches the run span and the log through this redactor, so the values
+            // only the workspace config names secret — runner env, callback token — must join it. ADR-0047 rule 7.
+            every {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns
+                TestFixtures.mockWorkspaceConfig(
+                    env = mapOf("RUNNER_TOKEN" to "runner-secret-value"),
+                    secretEnvNames = setOf("RUNNER_TOKEN", EnvConstants.CALLBACK_TOKEN),
+                )
+
+            process.execute(processId = 7, mockSpan)
+
+            val redactor = process.failureReasonRedactor
+            assertEquals("the runner env held ***", redactor.redact("the runner env held runner-secret-value"))
+            assertEquals("the callback token was ***", redactor.redact("the callback token was test-callback-token"))
+        }
 
     // ========== Retain-derived properties Tests (ADR-0053) ==========
 
