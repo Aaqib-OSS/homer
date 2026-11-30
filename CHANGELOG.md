@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Security: `homer-runner` stops packing a download at 1 GiB** — A workspace whose archive, symlink repeats included, would exceed it fails the download and its temporary archive is deleted, instead of being built and sent for Homer to refuse (CWE-400, CWE-405). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ## [1.45.0] - 2026-11-27
 
 ### Homer

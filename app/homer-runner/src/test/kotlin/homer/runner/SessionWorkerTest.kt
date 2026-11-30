@@ -692,6 +692,57 @@ class SessionWorkerTest {
             run.await()
         }
 
+    /** A workspace rooted at [root], its root created, whose downloads pack under [packBudget] bytes. */
+    private suspend fun createdWorkspace(
+        root: Path,
+        packBudget: Long,
+    ): SessionWorkspace {
+        val ws = SessionWorkspace(api, "sess", root, packBudget)
+        assertTrue(ws.execute(RunnerOp.CreateWorkspace("cw")).ok)
+        return ws
+    }
+
+    @Test
+    fun `a download whose archive passes the pack budget fails with a fixed reason and posts nothing (CWE-400)`() =
+        live {
+            val root = tmp.resolve("over-budget-root")
+            val ws = createdWorkspace(root, packBudget = 2048)
+            Files.write(root.resolve("workdir/big.bin"), ByteArray(64 * 1024) { it.toByte() })
+
+            val download = ws.execute(RunnerOp.Download("d1", "workdir", DownloadMode.OVERLAY))
+
+            assertFalse(download.ok, "a download past the budget must fail the op")
+            assertEquals("Workspace archive exceeds the pack limit of 2048 bytes", download.error)
+            assertFalse(download.error!!.contains(tmp.toString()), "the reason must carry no host path")
+            assertTrue(api.postedTars.isEmpty(), "the oversized archive must never be posted")
+        }
+
+    @Test
+    fun `a download over the pack budget leaves no temporary archive behind (CWE-400)`() =
+        live {
+            val root = tmp.resolve("no-leftover-root")
+            val ws = createdWorkspace(root, packBudget = 2048)
+            Files.write(root.resolve("workdir/big.bin"), ByteArray(64 * 1024) { it.toByte() })
+
+            assertFalse(ws.execute(RunnerOp.Download("d1", "workdir", DownloadMode.OVERLAY)).ok)
+
+            val leftovers = Files.list(root).use { walk -> walk.toList() }.filter { it.fileName.toString().startsWith(".homer-runner-") }
+            assertEquals(emptyList(), leftovers, "the temporary archive is deleted on the refusal path")
+        }
+
+    @Test
+    fun `a download within the pack budget still posts its archive`() =
+        live {
+            val root = tmp.resolve("within-budget-root")
+            val ws = createdWorkspace(root, packBudget = 64L * 1024)
+            root.resolve("workdir/in.txt").writeText("payload")
+
+            val download = ws.execute(RunnerOp.Download("d1", "workdir", DownloadMode.OVERLAY))
+
+            assertTrue(download.ok && !download.missing)
+            assertEquals("dir", api.postedTars.single().first)
+        }
+
     @Test
     fun `a cmd and an immediate cancel for the same op race safely regardless of registration order`() =
         live {

@@ -29,6 +29,8 @@ internal class SessionWorkspace(
     private val api: RunnerApi,
     private val sessionId: String,
     private val sessionRoot: Path,
+    /** Bytes [download] may pack; fixed in production, a test seam otherwise (ADR-0047 rule 4). */
+    private val packBudget: Long = TarStreams.MAX_PACKED_BYTES,
 ) {
     /** Whether this session created [sessionRoot]; a refused pre-existing root is not ours to delete. */
     @Volatile
@@ -103,7 +105,7 @@ internal class SessionWorkspace(
         } else {
             val tmp = Files.createTempFile(sessionRoot.parent, ".homer-runner-", ".tgz")
             try {
-                tmp.outputStream().use { TarStreams.pack(it, source) }
+                tmp.outputStream().use { TarStreams.pack(it, source, maxBytes = packBudget) }
                 api.postTar(sessionId, op.opId, if (source.isDirectory()) "dir" else "file", tmp)
             } finally {
                 tmp.deleteIfExists()

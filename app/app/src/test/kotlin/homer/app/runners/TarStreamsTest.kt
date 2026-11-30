@@ -4,6 +4,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.fixtures.TestFixtures
+import homer.app.models.RunnerConfig
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -23,12 +24,14 @@ import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
+import java.util.Random
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -1037,5 +1040,105 @@ class TarStreamsTest {
 
         assertEquals(listOf("a" to "pre/a", "b.txt" to "pre/b.txt", "0-link" to "pre/0-link"), walked)
         assertEquals(listOf("b.txt", "skip"), TarStreams.walkEntries(dir, "", listOf("/a", "/0-link")).map { it.second })
+    }
+
+    /** The uncompressed tar bytes an archive holds: what [TarStreams.pack]'s budget counts. */
+    private fun tarBytes(archive: ByteArray): ByteArray =
+        org.apache.commons.compress.compressors.gzip
+            .GzipCompressorInputStream(ByteArrayInputStream(archive))
+            .use { it.readAllBytes() }
+
+    private fun packedWithinBudget(
+        local: Path,
+        maxBytes: Long,
+    ): ByteArray = ByteArrayOutputStream().also { TarStreams.pack(it, local, maxBytes = maxBytes) }.toByteArray()
+
+    /** A file of [size] bytes no deflater shrinks, so the archive's bytes track the bytes it holds. */
+    private fun incompressibleFile(
+        dir: Path,
+        name: String,
+        size: Int,
+    ): Path = dir.resolve(name).also { Files.write(it, ByteArray(size).also(Random(1)::nextBytes)) }
+
+    @Test
+    fun `a pack over its byte budget is refused with a fixed reason naming no host path (CWE-400)`() {
+        val src = tmp.resolve("over-budget").createDirectories()
+        incompressibleFile(src, "big.bin", 64 * 1024)
+        val budget = 4L * 1024
+
+        val refused = assertThrows<RunnerTransferTooLargeException> { packedWithinBudget(src, budget) }
+
+        assertEquals("Workspace archive exceeds the pack limit of $budget bytes", refused.message)
+        assertFalse(refused.message!!.contains(tmp.toString()), "the reason must carry no host path")
+    }
+
+    @Test
+    fun `a refused pack stops on the bytes it copies, at its budget, not at the size the header carries (CWE-400)`() {
+        val src = tmp.resolve("stopped").createDirectories()
+        // The entry header names 256 KiB; only a budget counting the copied bytes stops the walk at 8 KiB.
+        incompressibleFile(src, "big.bin", 256 * 1024)
+        val budget = 8L * 1024
+        val out = ByteArrayOutputStream()
+
+        assertThrows<RunnerTransferTooLargeException> { TarStreams.pack(out, src, maxBytes = budget) }
+
+        assertTrue(out.size() <= budget + 1024, "the walk stopped near the budget, wrote ${out.size()} bytes")
+    }
+
+    @Test
+    fun `a workspace whose symlink repeats pass the budget is refused (CWE-405)`() {
+        val src = tmp.resolve("amplified").createDirectories()
+        val target = incompressibleFile(src, "target.bin", 8 * 1024)
+        repeat(32) { Files.createSymbolicLink(src.resolve("link$it"), target) }
+
+        // The one 8 KiB file behind 32 links fits the budget once; each link packs it again.
+        assertThrows<RunnerTransferTooLargeException> { packedWithinBudget(src, 64L * 1024) }
+    }
+
+    @Test
+    fun `a pack within its budget is byte-for-byte an unbounded one`() {
+        val src = tmp.resolve("within-budget").createDirectories()
+        val target = incompressibleFile(src, "target.bin", 1024)
+        repeat(4) { Files.createSymbolicLink(src.resolve("link$it"), target) }
+
+        assertContentEquals(tarBytes(packed(src)), tarBytes(packedWithinBudget(src, 64L * 1024)))
+    }
+
+    @Test
+    fun `an archive exactly at its budget packs and one byte under it is refused (no off-by-one)`() {
+        val src = tmp.resolve("boundary").createDirectories()
+        src.resolve("a.txt").writeText("A")
+        val needed = tarBytes(packed(src)).size.toLong()
+
+        assertContentEquals(tarBytes(packed(src)), tarBytes(packedWithinBudget(src, needed)))
+        assertThrows<RunnerTransferTooLargeException> { packedWithinBudget(src, needed - 1) }
+    }
+
+    @Test
+    fun `the pack budget stays at or under the transfer ceiling an external domain applies (ADR-0066)`() {
+        assertTrue(TarStreams.MAX_PACKED_BYTES <= RunnerConfig.External(token = "t").maxTransferBytes)
+    }
+
+    @Test
+    fun `BoundedOutputStream refuses a single byte past its limit and forwards nothing`() {
+        val inner = ByteArrayOutputStream()
+        val bounded = BoundedOutputStream(inner, 1)
+
+        bounded.write(7)
+        assertThrows<RunnerTransferTooLargeException> { bounded.write(8) }
+
+        assertContentEquals(byteArrayOf(7), inner.toByteArray())
+    }
+
+    @Test
+    fun `BoundedOutputStream refuses an array write that would pass its limit and forwards nothing`() {
+        val inner = ByteArrayOutputStream()
+        val bounded = BoundedOutputStream(inner, 4)
+
+        bounded.write(byteArrayOf(1, 2, 3, 4))
+        assertThrows<RunnerTransferTooLargeException> { bounded.write(byteArrayOf(5, 6), 0, 2) }
+        bounded.write(byteArrayOf(9, 9), 0, 0)
+
+        assertContentEquals(byteArrayOf(1, 2, 3, 4), inner.toByteArray())
     }
 }
