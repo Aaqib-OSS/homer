@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-21
 deciders: Lukáš Vlk
-amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26
+amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30
 ---
 # ADR-0047: Security is a design input, and these are the boundaries it defends
 
@@ -505,6 +505,27 @@ the Kubernetes sync and `homer-runner` have no per-transfer configuration to han
 fixed cap gives all three callers the same refusal. The character bound allows about 134 characters
 a path at the entry cap. Homer's own pack is not capped by count; a workspace past the cap fails at
 the extracting side, as does a pod's workspace nested deeper than the segment bound.
+
+## Amendment (2026-11-30): the pack direction is bounded by a fixed budget, not derived from a domain setting
+
+Rule 4 bounded what a transfer writes on the extracting side; the pack side stayed unbounded, so a
+run could spend a runner's disk, CPU and network building an archive the far side refuses on
+arrival (CWE-400), and a workspace whose contained symlinks point at one large file multiplied
+those bytes once per link (CWE-405). The reference pull runner's `download` now packs under
+`TarStreams.MAX_PACKED_BYTES`, a fixed constant equal to `DEFAULT_MAX_EXTRACTED_BYTES` (1 GiB),
+counted on the output stream so every tar byte actually written — headers, copied payloads,
+padding, a symlink target once per link that points at it — spends the budget. A pack past it
+fails with a fixed reason and deletes its temporary archive, so nothing oversized is posted.
+
+The budget is fixed, not configuration, for the reason the 2026-11-26 amendment gives: it exists
+to refuse a bomb, and one constant gives every runner the same refusal. Deriving it from the
+domain's `maxTransferBytes` was rejected: that setting lives in server configuration, not in the
+runner protocol, so an instance could not read it, and a ceiling that moves with an operator edit
+would let the runner's refusal and Homer's `413` disagree. Bounding the other pack callers — the
+Kubernetes sync-up and the upload-tar route the server serves — was rejected too: ADR-0043 and
+ADR-0066 fix their transfer semantics, so only the download path this bound exists for passes the
+budget; the parameter stays optional and `pack` is unbounded where no caller sets it, including by
+count, as the 2026-11-26 amendment records.
 
 ## Pros and Cons of the Options
 
