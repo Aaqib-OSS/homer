@@ -2,8 +2,8 @@
 layout: home
 hero:
   name: Homer
-  text: A platform for software factories
-  tagline: Run the agents that make up a software factory in the background, with guardrails. An agent is a list of commands (shell, Claude Code, Codex, opencode, LangGraph, other agents), and you trigger it over HTTP, from cron or through MCP.
+  text: A platform for software factories, with guardrails
+  tagline: An asynchronous execution orchestrator that runs a software factory's agents in the background. An agent is a list of commands (shell, Claude Code, Codex, opencode, LangGraph, other agents), triggered over HTTP, from cron or through MCP.
   actions:
     - theme: brand
       text: Get started
