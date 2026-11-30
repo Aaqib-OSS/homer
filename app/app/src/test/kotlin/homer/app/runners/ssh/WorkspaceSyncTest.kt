@@ -34,7 +34,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 private val TEST_TRANSFER_TIMEOUT = 60.seconds
 
@@ -757,6 +761,7 @@ class WorkspaceSyncTest {
         maxDownloadEntries: Int = TarStreams.MAX_EXTRACTED_ENTRIES,
         maxDownloadDuration: Duration = WorkspaceSync.DEFAULT_MAX_DOWNLOAD_DURATION,
         maxDirEntries: Int = WorkspaceSync.DEFAULT_MAX_DIR_ENTRIES,
+        downloadTimeSource: TimeSource = TimeSource.Monotonic,
     ) = WorkspaceSync(
         server.newClientSession(client),
         TEST_TRANSFER_TIMEOUT,
@@ -764,7 +769,26 @@ class WorkspaceSyncTest {
         maxDownloadBytes = maxDownloadBytes,
         maxDownloadEntries = maxDownloadEntries,
         maxDownloadDuration = maxDownloadDuration,
+        downloadTimeSource = downloadTimeSource,
     )
+
+    /**
+     * A clock the test drives: the mark it hands out sits on a [TestTimeSource] that this advances by [step] on
+     * every reading, so the walk trips the overall bound partway through rather than before its first entry.
+     * Real monotonic time never moves that far, so a wiring that ignored the injected clock cannot pass.
+     */
+    private class SteppingTimeSource(
+        private val step: Duration,
+    ) : TimeSource {
+        private val clock = TestTimeSource()
+
+        override fun markNow(): TimeMark {
+            val start = clock.markNow()
+            return object : TimeMark {
+                override fun elapsedNow(): Duration = start.elapsedNow().also { clock += step }
+            }
+        }
+    }
 
     @Test
     fun `downloadDir aborts past the byte ceiling across many small files`(
@@ -831,18 +855,22 @@ class WorkspaceSyncTest {
     }
 
     @Test
-    fun `downloadDir aborts a sync-down that outlives its overall deadline`(
+    fun `downloadDir aborts a sync-down that outlives its overall deadline mid-walk`(
         @TempDir local: Path,
     ) = runBlocking {
         val remoteDir = server.rootDir.resolve("deadline").createDirectories()
         repeat(5) { i -> remoteDir.resolve("f$i.txt").writeText("x") }
+        val localDir = local.resolve("deadline")
 
+        // Each deadline check costs the injected clock an hour, so the walk is abandoned after its first entries.
         val refusal =
             assertThrows<IOException> {
-                boundedSync(maxDownloadDuration = Duration.ZERO)
-                    .downloadDir(remoteDir.toString(), local.resolve("deadline"), mode = DownloadMode.OVERWRITE)
+                boundedSync(downloadTimeSource = SteppingTimeSource(1.hours))
+                    .downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.OVERWRITE)
             }
         assertTrue(refusal.message.orEmpty().contains("deadline"), "got: ${refusal.message}")
+        val written = Files.list(localDir).use { it.count() }
+        assertTrue(written in 1 until 5, "the deadline must abandon the walk partway, wrote $written of 5 files")
     }
 
     @Test
@@ -906,7 +934,7 @@ class WorkspaceSyncTest {
 
         val refusal =
             assertThrows<IOException> {
-                boundedSync(maxDownloadDuration = Duration.ZERO)
+                boundedSync(downloadTimeSource = SteppingTimeSource(1.hours))
                     .downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.MIRROR)
             }
         assertTrue(refusal.message.orEmpty().contains("deadline"), "got: ${refusal.message}")
