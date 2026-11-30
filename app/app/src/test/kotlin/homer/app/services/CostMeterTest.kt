@@ -247,6 +247,23 @@ class CostMeterTest {
         }
 
     @Test
+    fun `recordCost does not note a per-agent overshoot when that window lands exactly on its cap`() =
+        runTest {
+            val clock = FakeClock()
+            val meter =
+                CostMeter(
+                    repository = repo,
+                    limits = CostLimits(perAgentUsdPerDay = mapOf("x" to 10.0)),
+                    clock = clock,
+                )
+            meter.recordCost("x", 4.0)
+            meter.recordCost("x", 6.0) // exactly 10.0 == cap, not strictly over
+            assertEquals(0L, meter.overshootCount)
+            meter.recordCost("x", 0.5) // 10.5 > 10.0
+            assertEquals(1L, meter.overshootCount, "one per-agent overshoot once the window exceeded the cap")
+        }
+
+    @Test
     fun `recordCost notes no overshoot when no caps are configured`() =
         runTest {
             val clock = FakeClock()

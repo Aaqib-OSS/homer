@@ -70,6 +70,26 @@ class AgentSubRunStarterTest {
         }
 
     @Test
+    fun `an origin id of 0 yields no root even when a row exists`() =
+        runTest {
+            coEvery { processManager.getProcessInfo(0) } returns
+                ProcessInfo(id = 0, status = ProcessStatus.WORKING, agentName = "caller")
+
+            assertNull(subRuns.visibleOriginRootProcessId(0, "alice"))
+            coVerify(exactly = 0) { processManager.getProcessInfo(0) }
+        }
+
+    @Test
+    fun `an origin id of 1 with no root is its own root`() =
+        runTest {
+            coEvery { processManager.getProcessInfo(1) } returns
+                ProcessInfo(id = 1, status = ProcessStatus.WORKING, agentName = "caller")
+
+            assertEquals(1, subRuns.visibleOriginRootProcessId(1, "alice"))
+            coVerify(exactly = 1) { processManager.getProcessInfo(1) }
+        }
+
+    @Test
     fun `starts through the run starter resolved at call time`() =
         runTest {
             coEvery { agentRunStarter.start(request, any(), any(), any()) } returns 42
