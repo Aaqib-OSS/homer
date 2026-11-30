@@ -947,6 +947,29 @@ class AgentRunStarterTest {
             }
         }
 
+    @Test
+    fun `a start whose chain plus one equals the max depth runs`() =
+        runBlocking {
+            val processExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { processExecutor.execute(any(), any()) } returns ProcessCreationResult(processId = 7)
+            val starter = starterWithGate(refusingGate(), processExecutor, parentStatus = ProcessStatus.WORKING)
+
+            val processId =
+                starter.start(
+                    RunStartRequest(
+                        agent = AgentFixtures.simpleAgent(name = "child"),
+                        invocationChain = listOf("a", "b", "c", "d"),
+                        source = "agent",
+                        parentProcessId = 42,
+                        resolveInputs = { emptyMap() },
+                    ),
+                    serverDerivedParent = true,
+                )
+
+            assertEquals(7, processId)
+            coVerify(exactly = 1) { processExecutor.execute(any(), any()) }
+        }
+
     // --- the shutdown drain (ADR-0102) ---
 
     @Test
