@@ -102,7 +102,8 @@ internal val executionModule =
                 activeSessions = get(),
                 questionsService = get<QuestionsService>(),
                 questionsWorkspaceSetup = get(),
-                // Read off the config, like the factory that composes them into each workspace env.
+                // Read off the config, like the factory that composes them into each workspace env: the
+                // pre-workspace failure screen holds only while the two compositions stay in step.
                 globalEnv = get<AppConfig>().globalEnv,
                 globalEnvSecretNames = get<AppConfig>().sysEnvBackedGlobalEnvNames,
             )

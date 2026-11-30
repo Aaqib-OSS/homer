@@ -97,7 +97,7 @@ class ProcessExecutor(
         } catch (e: Exception) {
             withContext(NonCancellable) { commitFailed(processId, process, processSpan, e) }
         } finally {
-            withContext(NonCancellable) { releaseJob(processId, processSpan) }
+            withContext(NonCancellable) { releaseJob(processId, process, processSpan) }
         }
     }
 
@@ -172,7 +172,7 @@ class ProcessExecutor(
                 StatusCode.ERROR,
                 "Agent execution cancelled: $screened",
             )
-            logger.error("Process {} cancelled: {} ({})", processId, screened, e::class.simpleName)
+            logger.error("Process {} cancelled: {} ({})", processId, screened, e::class.java.simpleName)
         } else if (finalStatus == ProcessStatus.KILLED) {
             // Process was killed (user or lock manager)
             processSpan.setAttribute(SpanAttributes.PROCESS_STATUS, ProcessStatus.KILLED.name)
@@ -181,7 +181,7 @@ class ProcessExecutor(
                 StatusCode.ERROR,
                 "Process killed: $screened",
             )
-            logger.error("Process {} killed: {} ({})", processId, screened, e::class.simpleName)
+            logger.error("Process {} killed: {} ({})", processId, screened, e::class.java.simpleName)
         } else {
             // Normal failure
             processSpan.setAttribute(SpanAttributes.PROCESS_STATUS, ProcessStatus.FAILED.name)
@@ -190,7 +190,7 @@ class ProcessExecutor(
                 StatusCode.ERROR,
                 "Agent execution failed: $screened",
             )
-            logger.error("Process {} failed: {} ({})", processId, screened, e::class.simpleName)
+            logger.error("Process {} failed: {} ({})", processId, screened, e::class.java.simpleName)
         }
     }
 
@@ -217,6 +217,7 @@ class ProcessExecutor(
     @Suppress("SuspendFunSwallowedCancellation") // runs under NonCancellable; a hook failure must not stop the release
     private suspend fun releaseJob(
         processId: Int,
+        process: Process,
         processSpan: Span,
     ) {
         // Every exit is terminal, so open questions can never be answered: expire them and resume
@@ -226,14 +227,25 @@ class ProcessExecutor(
         try {
             runMessages.closeForProcess(processId)
         } catch (e: Exception) {
-            logger.error("Closing the inbox of process {} failed: {}", processId, e.message, e)
+            // Screened and class-only, like commitFailed: the raw message and stack reach no sink. ADR-0047 rule 7.
+            logger.error(
+                "Closing the inbox of process {} failed: {} ({})",
+                processId,
+                process.failureReasonRedactor.screenFailure(e.message),
+                e::class.java.simpleName,
+            )
         }
         // Fired off the committed final status, re-read for the KILLED-wins value; caught so a hook
         // failure never touches that status. ADR-0023.
         try {
             onTerminal(processId, processManager.getProcessStatus(processId))
         } catch (e: Exception) {
-            logger.error("Continuation hook for process {} failed: {}", processId, e.message, e)
+            logger.error(
+                "Continuation hook for process {} failed: {} ({})",
+                processId,
+                process.failureReasonRedactor.screenFailure(e.message),
+                e::class.java.simpleName,
+            )
         }
         processSpan.end()
         processManager.removeJob(processId)

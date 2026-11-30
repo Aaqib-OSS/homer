@@ -11,6 +11,7 @@ import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
 import homer.app.infra.WorkspaceConfigFactory
 import homer.app.infra.langfuseTraceTags
+import homer.app.infra.screenFailure
 import homer.app.models.Agent
 import homer.app.models.ProcessStatus
 import homer.app.models.TagValidation
@@ -276,17 +277,17 @@ class Process(
         heldLockKey: String?,
         acquiredSlot: Semaphore?,
     ) {
-        // Each step is isolated: a cleanup failure must neither skip the lock and slot release (a leak
-        // wedges every later run of this agent) nor mask the primary exception.
+        // Each step is isolated: a cleanup failure must neither skip the lock and slot release (a leak wedges
+        // every later run of this agent) nor record the raw throwable — the events are screened. ADR-0047 rule 7.
         runCatching { workspace.cleanup() }
-            .onFailure { processSpan.recordException(it) }
+            .onFailure { processSpan.addEvent("workspace cleanup failed: ${failureReasonRedactor.screenFailure(it.message)}") }
         heldLockKey?.let { lockKey ->
             runCatching { deps.lockManager.releaseLock(lockKey, processId) }
-                .onFailure { processSpan.recordException(it) }
+                .onFailure { processSpan.addEvent("lock release failed: ${failureReasonRedactor.screenFailure(it.message)}") }
         }
         acquiredSlot?.let { slot ->
             runCatching { deps.parallelRunsManager.releaseSlot(slot) }
-                .onFailure { processSpan.recordException(it) }
+                .onFailure { processSpan.addEvent("slot release failed: ${failureReasonRedactor.screenFailure(it.message)}") }
         }
     }
 }

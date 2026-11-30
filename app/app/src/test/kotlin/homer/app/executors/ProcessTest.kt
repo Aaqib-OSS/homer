@@ -13,6 +13,7 @@ import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.QuestionsWorkspaceSetup
+import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
@@ -2096,6 +2097,54 @@ class ProcessTest {
             val redactor = process.failureReasonRedactor
             assertEquals("the runner env held ***", redactor.redact("the runner env held runner-secret-value"))
             assertEquals("the callback token was ***", redactor.redact("the callback token was test-callback-token"))
+        }
+
+    @Test
+    fun `a teardown failure records a screened span event, never the raw throwable`() =
+        runTest {
+            // recordException would carry the raw message and stack trace beside the run's screen. CWE-532.
+            every {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
+
+            val process =
+                Process(
+                    processDeps().copy(
+                        globalEnv = mapOf("GLOBAL_TOKEN" to "global-secret-value"),
+                        globalEnvSecretNames = setOf("GLOBAL_TOKEN"),
+                        workspaceFactory = { _, _, _ ->
+                            TestFixtures.mockWorkspace(TestFixtures.mockWorkspaceConfig(lockKey = "shared")).also {
+                                coEvery { it.cleanup() } throws RuntimeException("cleanup failed for global-secret-value")
+                            }
+                        },
+                    ),
+                    RunSpec(
+                        agent = AgentFixtures.simpleAgent(),
+                        queryParams = emptyMap(),
+                        parentContext = testContext,
+                    ),
+                )
+
+            process.execute(1, mockSpan)
+
+            verify(exactly = 0) { mockSpan.recordException(any()) }
+            verify {
+                mockSpan.addEvent(match { SecretRedactor.REDACTED in it && "global-secret-value" !in it })
+            }
         }
 
     // ========== Retain-derived properties Tests (ADR-0053) ==========
