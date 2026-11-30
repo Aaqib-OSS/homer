@@ -102,6 +102,9 @@ internal val executionModule =
                 activeSessions = get(),
                 questionsService = get<QuestionsService>(),
                 questionsWorkspaceSetup = get(),
+                // Read off the config, like the factory that composes them into each workspace env.
+                globalEnv = get<AppConfig>().globalEnv,
+                globalEnvSecretNames = get<AppConfig>().sysEnvBackedGlobalEnvNames,
             )
         }
 

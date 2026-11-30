@@ -10,6 +10,7 @@ import homer.app.infra.TelemetryService
 import homer.app.infra.TextCompiler
 import homer.app.infra.WhenEvaluator
 import homer.app.infra.Workspace
+import homer.app.infra.screenFailure
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -290,16 +291,15 @@ class AgentExecutor(
         var nextStart: Long? = null
         // Failure-shaped default so an Error escaping the try can't record a success-looking ExecutionInfo.
         var outcome: CommandOutcome = CommandOutcome.Failure(errMsg = null, exitCode = -1, outputTruncated = false)
-        // Null until the executor returns: before that the command never ran, and the row falls back
-        // to the attempt-0 paths.
+        // Null until the executor returns: before that the command never ran, and the row falls back to the attempt-0 paths.
         var executedResult: CommandResult? = null
         // Why a graceful stop interrupted this step, decided where the step's own exception is
         // still in hand — the row is written below, before the stop phase runs. See ADR-0108.
         var stoppedBy: StopReason? = null
+        val redactor = executionContext.secretRedactor()
 
         try {
             artifactNameFailure.onFailure { throw it }
-            val redactor = executionContext.secretRedactor()
             if (whenResult is WhenEvaluator.Result.EvalError) {
                 throw evalError(command, whenResult, redactor)
             }
@@ -317,12 +317,10 @@ class AgentExecutor(
             commandSpan.setStatus(StatusCode.OK)
             outcome = CommandOutcome.Success(exitCode = result.exitCode, isFinishCode = isFinishCode)
         } catch (e: Exception) {
-            outcome = failureOutcome(e)
+            // No recordException: the event carries the raw throwable, message and stack alike. CWE-532.
+            outcome = failureOutcome(e, redactor)
             stoppedBy = stopReasonFor(e, command, deadline, nowEpochSec())
-            withContext(NonCancellable) {
-                commandSpan.setStatus(StatusCode.ERROR, e.message ?: "Unknown error")
-                commandSpan.recordException(e)
-            }
+            withContext(NonCancellable) { commandSpan.setStatus(StatusCode.ERROR, redactor.screenFailure(e.message)) }
             throw e
         } finally {
             withContext(NonCancellable) {
@@ -410,7 +408,7 @@ class AgentExecutor(
                     "Process {}: stop step '{}' failed ({}); the remaining stop steps are skipped",
                     processId,
                     command.label,
-                    e.message,
+                    SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames).screenFailure(e.message),
                 )
                 return StopStepsOutcome.FAILED
             }
@@ -438,9 +436,12 @@ private suspend fun failsTheRun(e: Throwable): Boolean =
     e !is CancellationException || e is OutputCapExceededException || currentCoroutineContext().isActive
 
 /** The step outcome [e] records: its exit code when it carries one, and whether output hit the cap. */
-private fun failureOutcome(e: Exception): CommandOutcome.Failure =
+private fun failureOutcome(
+    e: Exception,
+    redactor: SecretRedactor,
+): CommandOutcome.Failure =
     CommandOutcome.Failure(
-        errMsg = e.message,
+        errMsg = redactor.screenFailure(e.message),
         exitCode = if (e is CommandExecutionException) e.exitCode else -1,
         outputTruncated = e is OutputCapExceededException,
     )

@@ -156,7 +156,8 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
             // Neither command's executor ran
             coVerify(exactly = 0) { mockExecutor.execute(any(), any(), any()) }
             verify { span.setStatus(StatusCode.ERROR, any()) }
-            verify { span.recordException(exception) }
+            // The event would carry the raw message and stack trace beside the screened status. CWE-532.
+            verify(exactly = 0) { span.recordException(any<Throwable>()) }
         }
 
     @Test

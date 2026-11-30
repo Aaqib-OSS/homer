@@ -1,5 +1,7 @@
 package homer.app.routes
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import homer.app.ResetDrainingExtension
 import homer.app.configureServer
 import homer.app.fixtures.eventually
@@ -44,19 +46,26 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import org.koin.ktor.ext.get
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import ch.qos.logback.classic.Logger as LogbackLogger
 import homer.app.models.Workspace as WorkspaceAgentConfig
+import java.util.logging.Handler as JulHandler
+import java.util.logging.Level as JulLevel
+import java.util.logging.LogRecord as JulLogRecord
+import java.util.logging.Logger as JulLogger
 
 /**
  * The redaction canary: one run with a canary secret input and a `@SYSENV`-backed global, then every response
@@ -213,6 +222,90 @@ class SecretRedactionCanaryTest {
             assertTrue(canaries.none { it in stdOut }, "the never-masked stdout tail must hold no canary: ${preview(stdOut)}")
             val written = artifacts.resolve("out.txt").toFile().readText()
             assertTrue("there" in written, "the canary run must really write into its artifacts dir: ${preview(written)}")
+        }
+
+    // ---------- the failed run ----------
+
+    /**
+     * A step whose exception quotes both canaries — its fake CLI echoes the run's env onto stdout,
+     * which the fail-closed parse quotes back — must leave neither in the status body, the server log
+     * or the exported spans. The exception event itself is pinned in the executors' own tests.
+     */
+    @Test
+    fun `a failed run's status body, log and exported spans carry neither canary`() =
+        testApplication {
+            writeFailingAgent()
+            boot()
+            // Attached after boot so the capture is the run's own output, not the boot's.
+            val exported = mutableListOf<String>()
+            val exporterLogger = JulLogger.getLogger(LOGGING_EXPORTER_LOGGER)
+            val handler =
+                object : JulHandler() {
+                    override fun publish(record: JulLogRecord) {
+                        exported += record.message
+                    }
+
+                    override fun flush() {}
+
+                    override fun close() {}
+                }
+            exporterLogger.addHandler(handler)
+            // An earlier test in the same JVM can leave the JUL logger silenced; pin the level for the capture.
+            exporterLogger.level = JulLevel.ALL
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            val root = LoggerFactory.getLogger(LogbackLogger.ROOT_LOGGER_NAME) as LogbackLogger
+            root.addAppender(appender)
+            try {
+                val started =
+                    send(
+                        "POST",
+                        "/api/v1/agent/$FAILING_AGENT",
+                        ADMIN_TOKEN,
+                        FAILING_START_BODY.replace("{canary}", secretCanary),
+                        readBody = true,
+                    )
+                assertEquals(200, started.first, "the failing run must start: ${preview(started.second.orEmpty())}")
+                val processId =
+                    parseJsonObject("the failing run's start", started.second!!)
+                        .getValue("processId")
+                        .jsonPrimitive.int
+                awaitStatus(processId, ProcessStatus.FAILED)
+
+                val (status, body) = send("GET", "/api/v1/status/$processId", ADMIN_TOKEN, readBody = true)
+                assertEquals(200, status, "the failing run's status must be readable: ${preview(body.orEmpty())}")
+                val errMsg =
+                    parseJsonObject("the failing run's status", body!!)
+                        .getValue("executions")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                        .getValue("errMsg")
+                        .jsonPrimitive.content
+                // The step's exception quoted both canaries, so the mask is the proof the screen ran.
+                assertTrue("stdout line is not valid JSON" in errMsg, "the step's own reason must be served: ${preview(errMsg)}")
+                assertTrue(SecretRedactor.REDACTED in errMsg, "the served reason must be screened: ${preview(errMsg)}")
+                assertTrue(canaries.none { it in errMsg }, "the served reason leaked a canary: ${preview(errMsg)}")
+
+                eventually(timeout = 30.seconds) {
+                    val log = appender.list.joinToString("\n") { it.formattedMessage }
+                    assertTrue(
+                        "MalformedLlmOutputException" in log,
+                        "the run's failure must reach the log: ${preview(log)}",
+                    )
+                    assertTrue(canaries.none { it in log }, "the server log leaked a canary: ${preview(log)}")
+                }
+                // The batch processor exports on its own schedule, so the lines are awaited.
+                eventually(timeout = 30.seconds) {
+                    val spans = exported.joinToString("\n")
+                    assertTrue(spans.isNotEmpty(), "the logging exporter wrote no span line")
+                    assertTrue(canaries.none { it in spans }, "the exported spans leaked a canary: ${preview(spans)}")
+                }
+            } finally {
+                root.detachAppender(appender)
+                appender.stop()
+                exporterLogger.removeHandler(handler)
+                exporterLogger.level = null
+            }
         }
 
     // ---------- the canary run ----------
@@ -525,6 +618,27 @@ class SecretRedactionCanaryTest {
         File(agentDir, "agent.yaml").writeText(agentYaml(phaseOne))
     }
 
+    /**
+     * The failing agent and the harness CLI it runs: a shell script that echoes the run's own env —
+     * both canaries — onto stdout, which is no JSON object, so the step fails on the quoted line.
+     * The script lives outside `agents/`, which only holds agent definitions.
+     */
+    private fun writeFailingAgent() {
+        val cli = File(dir, "fake-claude.sh")
+        cli.writeText("#!/bin/sh\necho \"\$CANARY_IN \$CANARY_TOKEN\"\n")
+        cli.setExecutable(true)
+        val agentDir = File(dir, "agents/$FAILING_AGENT").apply { mkdirs() }
+        File(agentDir, "agent.yaml").writeText(failingAgentYaml(cli.absolutePath))
+    }
+
+    private fun failingAgentYaml(cli: String): String =
+        buildString {
+            append("name: $FAILING_AGENT\n")
+            append("inputs:\n")
+            append("  - paramName: canary\n    envName: CANARY_IN\n    src: body\n    type: string\n    required: true\n    secret: true\n")
+            append("commands:\n  - !<claude>\n    cmd: \"$cli\"\n    prompt: !<prompt>\n      prompt: hi\n    options: {}\n")
+        }
+
     private fun agentYaml(phaseOne: Boolean): String =
         buildString {
             append("name: $CANARY_AGENT\n")
@@ -584,10 +698,17 @@ class SecretRedactionCanaryTest {
         const val RUNNER_TOKEN = "canary-runner-domain-token-aaaaaaaaaaaaaaaaaaa"
         const val OTHER_RUNNER_TOKEN = "canary-other-runner-domain-token-aaaaaaaaaaaa"
         const val CANARY_AGENT = "canary-agent"
+        const val FAILING_AGENT = "canary-fail-agent"
         const val SYSENV_KEY = "CANARY_TOKEN"
         const val TAG_KEY = "tagged"
         const val PROCESS_SENTINEL = "canary-sweep-question"
         const val AGENT_SENTINEL = "canary-sweep-agent"
+
+        /** The JUL logger `LoggingSpanExporter` writes each exported batch to. */
+        const val LOGGING_EXPORTER_LOGGER = "io.opentelemetry.exporter.logging.LoggingSpanExporter"
+
+        /** The failing run's start body: one declared secret input, the same one the canary agent takes. */
+        const val FAILING_START_BODY = """{"canary":"{canary}"}"""
         val PLACEHOLDER = Regex("""\{[A-Za-z.]+}""")
     }
 }

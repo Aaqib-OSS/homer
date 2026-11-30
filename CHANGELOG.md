@@ -4,6 +4,7 @@
 
 ### Homer
 
+- **Security: run and step failure messages are redacted before spans, logs and the status API** — A failure whose message quotes a declared secret, an `@SYSENV`-backed value or the callback token now has it masked wherever the reason is served or exported (CWE-532, CWE-209). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Added: an `ask_claude` example agent** — Answers one question with Claude on a token from `claude setup-token`, which the compose stack hands to that agent only; for personal use.
 
 ## [1.45.0] - 2026-11-27

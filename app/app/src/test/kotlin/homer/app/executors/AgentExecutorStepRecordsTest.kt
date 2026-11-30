@@ -4,11 +4,14 @@ import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.SecretRedactor
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.CostSource
 import homer.app.models.ExecutionInfo
+import homer.app.models.FAILURE_REASON_TRUNCATION_MARKER
 import homer.app.models.LlmAccounting
+import homer.app.models.MAX_FAILURE_REASON_LENGTH
 import homer.app.models.When
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -17,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -249,6 +253,42 @@ class AgentExecutorStepRecordsTest : AgentExecutorTestBase() {
             // recorded resultCode falls back to -1 and no skip flag is set.
             assertEquals(-1, executionInfos[0].resultCode)
             assertEquals(false, executionInfos[0].skipped)
+        }
+
+    @Test
+    fun `a failing step's errMsg is persisted with the declared secret masked`() =
+        runTest {
+            val secret = "step-secret-${UUID.randomUUID()}"
+            val workspace =
+                TestFixtures.mockWorkspace(
+                    TestFixtures.mockWorkspaceConfig(
+                        env = mapOf("SECRET_IN" to secret),
+                        secretEnvNames = setOf("SECRET_IN"),
+                    ),
+                )
+            coEvery { mockExecutor.execute(any(), any(), any()) } throws
+                CommandExecutionException(message = "failed with $secret", exitCode = 1, command = "echo hi")
+
+            assertThrows<CommandExecutionException> { executor(workspace = workspace).execute() }
+
+            // errMsg is what the status API serves, so the row must hold the mask. CWE-532.
+            assertEquals(
+                "Command 'echo hi' failed with exit code 1: failed with ${SecretRedactor.REDACTED}",
+                executionInfos.single().errMsg,
+            )
+        }
+
+    @Test
+    fun `a failing step's errMsg is cut at the failure-reason limit with the marker`() =
+        runTest {
+            coEvery { mockExecutor.execute(any(), any(), any()) } throws
+                CommandExecutionException(message = "x".repeat(600), exitCode = 1, command = "echo hi")
+
+            assertThrows<CommandExecutionException> { executor().execute() }
+
+            val errMsg = executionInfos.single().errMsg!!
+            assertEquals(MAX_FAILURE_REASON_LENGTH, errMsg.length)
+            assertTrue(errMsg.endsWith(FAILURE_REASON_TRUNCATION_MARKER), "the cut must be visible: $errMsg")
         }
 
     @Test

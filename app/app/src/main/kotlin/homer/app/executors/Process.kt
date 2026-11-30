@@ -36,6 +36,10 @@ data class ProcessDeps(
     val activeSessions: ActiveSessionsRegistry,
     val questionsService: QuestionRegistration,
     val questionsWorkspaceSetup: QuestionsWorkspaceSetup,
+    // The operator's global env and the names `@SYSENV:` declared secret in it. A run's own secrets
+    // before any workspace exists, so the run-level failure screen masks them. ADR-0047 rule 7.
+    val globalEnv: Map<String, String> = emptyMap(),
+    val globalEnvSecretNames: Set<String> = emptySet(),
     val workspaceFactory: (WorkspaceConfig, Span, suspend () -> Boolean) -> Workspace =
         { config, span, isSharedWithLiveSibling -> Workspace(config, span, isSharedWithLiveSibling) },
 )
@@ -92,9 +96,13 @@ class Process(
     // definition. ADR-0053.
     val retainArtifacts: List<String> = purgeSchedule.retainArtifacts
 
-    // Screens the stored failure reason; built here, not in the failure path, which a pre-start
-    // failure may reach before `execute` builds the workspace config. ADR-0098, ADR-0047 rule 7.
-    val failureReasonRedactor: SecretRedactor = SecretRedactor.from(agent.env + queryParams, secretInputKeys + agent.sysEnvBackedEnvNames)
+    // Screens the stored failure reason; built here, not in the failure path, which a pre-start failure
+    // reaches before `execute` builds the workspace config. Globals sit lowest. ADR-0098, ADR-0047 rule 7.
+    val failureReasonRedactor: SecretRedactor =
+        SecretRedactor.from(
+            deps.globalEnv + agent.env + queryParams,
+            secretInputKeys + agent.sysEnvBackedEnvNames + deps.globalEnvSecretNames,
+        )
 
     // `fromInputs` subject tags, stored with the row INSERT: the Langfuse tags' derivation over the
     // ADR-0052 secret union, so a historically secret value is never a tag. ADR-0060.

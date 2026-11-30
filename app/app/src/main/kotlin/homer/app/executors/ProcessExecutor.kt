@@ -6,6 +6,7 @@ import homer.app.exceptions.MaxParallelRunsExceededException
 import homer.app.exceptions.RunInputsTooLargeException
 import homer.app.exceptions.UnresolvedLockKeyPlaceholderException
 import homer.app.infra.TelemetryService
+import homer.app.infra.screenFailure
 import homer.app.models.NewRunRecord
 import homer.app.models.ProcessCreationResult
 import homer.app.models.ProcessStatus
@@ -154,6 +155,10 @@ class ProcessExecutor(
         // a step or whose kill won the CAS above. ADR-0098.
         storeFailureReason(processId, process, e)
 
+        // Screened once, then reused by the span status and the log line: an executor's message can
+        // quote what a step echoed, so neither sink may see the raw text. ADR-0047 rule 7.
+        val screened = process.failureReasonRedactor.screenFailure(e.message)
+
         // Get final status for telemetry
         val finalStatus = processManager.getProcessStatus(processId)
 
@@ -165,30 +170,27 @@ class ProcessExecutor(
             processSpan.addEvent("${SpanAttributes.PROCESS_STATUS_EVENT_PREFIX}failed")
             processSpan.setStatus(
                 StatusCode.ERROR,
-                "Agent execution cancelled: ${e.message}",
+                "Agent execution cancelled: $screened",
             )
-            processSpan.recordException(e)
-            logger.error("Process {} cancelled: {}", processId, e.message)
+            logger.error("Process {} cancelled: {} ({})", processId, screened, e::class.simpleName)
         } else if (finalStatus == ProcessStatus.KILLED) {
             // Process was killed (user or lock manager)
             processSpan.setAttribute(SpanAttributes.PROCESS_STATUS, ProcessStatus.KILLED.name)
             processSpan.addEvent("${SpanAttributes.PROCESS_STATUS_EVENT_PREFIX}killed")
             processSpan.setStatus(
                 StatusCode.ERROR,
-                "Process killed: ${e.message}",
+                "Process killed: $screened",
             )
-            processSpan.recordException(e)
-            logger.error("Process {} killed: {}", processId, e.message, e)
+            logger.error("Process {} killed: {} ({})", processId, screened, e::class.simpleName)
         } else {
             // Normal failure
             processSpan.setAttribute(SpanAttributes.PROCESS_STATUS, ProcessStatus.FAILED.name)
             processSpan.addEvent("${SpanAttributes.PROCESS_STATUS_EVENT_PREFIX}failed")
             processSpan.setStatus(
                 StatusCode.ERROR,
-                "Agent execution failed: ${e.message}",
+                "Agent execution failed: $screened",
             )
-            processSpan.recordException(e)
-            logger.error("Process {} failed: {}", processId, e.message, e)
+            logger.error("Process {} failed: {} ({})", processId, screened, e::class.simpleName)
         }
     }
 

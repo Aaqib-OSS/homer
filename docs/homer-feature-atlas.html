@@ -3292,7 +3292,9 @@ llm.cost.fallback_reason = "incomplete: figure not stable across polls"</code></
             from the host via <code>@SYSENV:</code> (a composite masks the bare credential too), and the per-process
             <code>HMR_CALLBACK_TOKEN</code>. Only a <em>literal</em> config value is left alone — Homer cannot tell a
             token from a URL. Redaction follows the flags the run recorded when it started, so a later edit cannot
-            unmask what was already collected.</p>
+            unmask what was already collected. A failure message is masked the same way wherever it surfaces — the
+            span status, the server log and a step's <code>errMsg</code> on the status API — and no exception event or
+            stack trace is exported.</p>
           <pre><code>- { paramName: token, secret: true }        # → *** in spans
 globalEnv: { API_TOKEN: "@SYSENV:MY_TOKEN" }  # → *** too</code></pre>
         </article>

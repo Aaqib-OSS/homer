@@ -2040,6 +2040,29 @@ class ProcessTest {
         assertEquals("the runner env held ***", redactor.redact("the runner env held host-token-value"))
     }
 
+    @Test
+    fun `failureReasonRedactor masks an operator global whose value is sys-env backed`() {
+        // A run that fails before its workspace exists is screened by this redactor alone, so the
+        // operator's `@SYSENV`-backed global has to be one of its sources too. ADR-0047 rule 7.
+        val processWithGlobal =
+            Process(
+                processDeps().copy(
+                    globalEnv = mapOf("GLOBAL_TOKEN" to "global-secret-value"),
+                    globalEnvSecretNames = setOf("GLOBAL_TOKEN"),
+                ),
+                RunSpec(
+                    agent = AgentFixtures.simpleAgent(),
+                    queryParams = emptyMap(),
+                    parentContext = testContext,
+                ),
+            )
+
+        assertEquals(
+            "the global held ***",
+            processWithGlobal.failureReasonRedactor.redact("the global held global-secret-value"),
+        )
+    }
+
     // ========== Retain-derived properties Tests (ADR-0053) ==========
 
     @Test
