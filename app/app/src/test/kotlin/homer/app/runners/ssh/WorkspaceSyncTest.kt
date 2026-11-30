@@ -879,6 +879,41 @@ class WorkspaceSyncTest {
     }
 
     @Test
+    fun `downloadDir MIRROR keeps local extras when the nesting ceiling aborts the walk`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("mirror-depth-cap").createDirectories()
+        var cursor = remoteDir
+        repeat(TarStreams.MAX_UPLOAD_DEPTH + 16) { level -> cursor = cursor.resolve("l$level").createDirectories() }
+        cursor.resolve("leaf.txt").writeText("leaf")
+        val localDir = local.resolve("mirror-depth-cap").createDirectories()
+        localDir.resolve("extra.txt").writeText("stale-extra")
+
+        assertThrows<RunnerTransferTooLargeException> {
+            boundedSync().downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.MIRROR)
+        }
+        assertEquals("stale-extra", localDir.resolve("extra.txt").readText(), "a bound trip must not prune")
+    }
+
+    @Test
+    fun `downloadDir MIRROR keeps local extras when the overall deadline aborts the walk`(
+        @TempDir local: Path,
+    ) = runBlocking {
+        val remoteDir = server.rootDir.resolve("mirror-deadline").createDirectories()
+        repeat(5) { i -> remoteDir.resolve("f$i.txt").writeText("x") }
+        val localDir = local.resolve("mirror-deadline").createDirectories()
+        localDir.resolve("extra.txt").writeText("stale-extra")
+
+        val refusal =
+            assertThrows<IOException> {
+                boundedSync(maxDownloadDuration = Duration.ZERO)
+                    .downloadDir(remoteDir.toString(), localDir, mode = DownloadMode.MIRROR)
+            }
+        assertTrue(refusal.message.orEmpty().contains("deadline"), "got: ${refusal.message}")
+        assertEquals("stale-extra", localDir.resolve("extra.txt").readText(), "a bound trip must not prune")
+    }
+
+    @Test
     fun `downloadDir within every bound still syncs and MIRRORs`(
         @TempDir local: Path,
     ) = runBlocking {
