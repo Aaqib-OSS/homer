@@ -1,7 +1,6 @@
 package homer.app.infra
 
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Bounds the concurrent SSE / long-poll streams one caller may hold open, so streams cannot exhaust server
@@ -11,21 +10,26 @@ import java.util.concurrent.atomic.AtomicInteger
 class SseConnectionLimiter(
     private val maxPerCaller: Int = DEFAULT_MAX_PER_CALLER,
 ) {
-    private val counts = ConcurrentHashMap<String, AtomicInteger>()
+    private val counts = ConcurrentHashMap<String, Int>()
 
     /** Increments the caller's count if it is under the cap; returns false (no change) at the cap. */
     fun tryAcquire(key: String): Boolean {
-        val counter = counts.computeIfAbsent(key) { AtomicInteger(0) }
-        while (true) {
-            val current = counter.get()
-            if (current >= maxPerCaller) return false
-            if (counter.compareAndSet(current, current + 1)) return true
+        var acquired = false
+        counts.compute(key) { _, held ->
+            val current = held ?: 0
+            if (current >= maxPerCaller) {
+                held
+            } else {
+                acquired = true
+                current + 1
+            }
         }
+        return acquired
     }
 
+    /** Decrements the caller's count, dropping the entry at zero in the same per-key update. */
     fun release(key: String) {
-        val counter = counts[key] ?: return
-        if (counter.decrementAndGet() <= 0) counts.remove(key, counter)
+        counts.computeIfPresent(key) { _, held -> (held - 1).takeIf { it > 0 } }
     }
 
     companion object {
