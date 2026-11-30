@@ -32,6 +32,9 @@ object TarStreams {
     // Extraction bound where the caller configures none; matches `maxTransferBytes`'s default.
     const val DEFAULT_MAX_EXTRACTED_BYTES: Long = 1L * 1024 * 1024 * 1024
 
+    /** Pack byte budget where the caller configures none; matches `maxTransferBytes`'s default (ADR-0047 rule 4, CWE-400). */
+    const val MAX_PACKED_BYTES: Long = DEFAULT_MAX_EXTRACTED_BYTES
+
     /** Most entries one extraction reads, and most paths it records and creates; not configurable (ADR-0047 rule 4, CWE-770). */
     const val MAX_EXTRACTED_ENTRIES: Int = 500_000
 
@@ -54,21 +57,26 @@ object TarStreams {
     // a legitimate link; never call on an agent-written path (ADR-0047 rule 2, CWE-59). See ADR-0042.
     fun resolvedPackSource(local: Path): Path = runCatching { local.toRealPath() }.getOrDefault(local)
 
-    // Writes [local] as a gzip'd tar to [out] and closes [out]; a directory contributes its
-    // contents, a regular file one entry named [singleFileEntryName] (default: its file name).
+    /**
+     * Writes [local] as a gzip'd tar to [out] and closes [out]; a directory contributes its contents, a regular
+     * file one entry named [singleFileEntryName] (default: its file name). A set [maxBytes] refuses the pack with a
+     * fixed reason once that many tar bytes would be written, so it stops before the far side refuses it (ADR-0047 rule 4).
+     */
     fun pack(
         out: OutputStream,
         local: Path,
         excludes: List<String> = emptyList(),
         omitDirEntries: Set<String> = emptySet(),
         singleFileEntryName: String? = null,
+        maxBytes: Long? = null,
     ) {
         // A symlink at the source itself is checked nowhere else — isDirectory()/isRegularFile()
         // below follow it and addFile would stream the target's bytes (ADR-0047 rule 2, CWE-59).
         if (Files.isSymbolicLink(local)) {
             throw SecurityException("pack source '$local' is a symlink")
         }
-        TarArchiveOutputStream(GzipCompressorOutputStream(out)).use { tar ->
+        val gzip = GzipCompressorOutputStream(out)
+        TarArchiveOutputStream(if (maxBytes == null) gzip else BoundedOutputStream(gzip, maxBytes)).use { tar ->
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             when {
                 local.isDirectory() -> {
@@ -378,6 +386,38 @@ internal class BoundedInputStream(
         count += n
         if (count > limit) throw RunnerTransferTooLargeException(limit)
     }
+
+    override fun close() = inner.close()
+}
+
+// Fails with [RunnerTransferTooLargeException] before passing on a write that would take the bytes written past
+// [limit]; the write side of [BoundedInputStream] (ADR-0047 rule 4, CWE-400).
+internal class BoundedOutputStream(
+    private val inner: OutputStream,
+    private val limit: Long,
+) : OutputStream() {
+    private var count = 0L
+
+    override fun write(b: Int) {
+        account(1)
+        inner.write(b)
+    }
+
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
+        account(len.toLong())
+        inner.write(b, off, len)
+    }
+
+    private fun account(n: Long) {
+        if (count + n > limit) throw RunnerTransferTooLargeException("Workspace archive exceeds the pack limit of $limit bytes")
+        count += n
+    }
+
+    override fun flush() = inner.flush()
 
     override fun close() = inner.close()
 }

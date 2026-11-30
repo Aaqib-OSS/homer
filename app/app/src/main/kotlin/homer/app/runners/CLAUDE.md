@@ -31,7 +31,11 @@ existing file keeps its own mode, and an entry whose mode cannot be
 normalized is refused (both the link and, for a write-through dangling
 link, the destination the write landed on are deleted, the extract
 failed) rather than left with its pre-existing mode — a non-POSIX
-target, which has no mode to normalize, still extracts bytes-only. Only the
+target, which has no mode to normalize, still extracts bytes-only. A tar-backed
+`download` also packs under a byte budget: `TarStreams.pack` takes an optional
+`maxBytes`, and the reference instance sets it to `TarStreams.MAX_PACKED_BYTES`
+(1 GiB, the same ceiling an extraction spends), failing the op with a fixed
+reason past it and deleting the temporary archive (ADR-0047 rule 4, CWE-400). Only the
 local runner keeps all of those no-ops; ssh implements the transfer primitives
 (`upload`/`download`) over SFTP (ADR-0032) and `cleanWorkspace` as one
 `rm -rf` over the exec channel with the SFTP walk as fallback
