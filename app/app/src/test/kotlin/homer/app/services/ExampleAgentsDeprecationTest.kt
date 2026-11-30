@@ -69,9 +69,17 @@ class ExampleAgentsDeprecationTest {
         assertTrue(warnings.isEmpty(), "example agents use deprecated syntax:\n${warnings.joinToString("\n")}")
     }
 
-    private fun exampleConfigSysEnvAllowlist(): Set<String> =
+    @Test
+    fun `every example config lets the bundled agents read their host variables`() {
+        val needed = exampleConfigSysEnvAllowlist()
+        for (config in listOf("config.json", "config-local.json", "config-custom.json")) {
+            assertEquals(needed, exampleConfigSysEnvAllowlist(config), "example/config/$config agentSysEnvAllowlist")
+        }
+    }
+
+    private fun exampleConfigSysEnvAllowlist(config: String = "config.json"): Set<String> =
         Json
-            .parseToJsonElement(File(repoRoot, "example/config/config.json").readText())
+            .parseToJsonElement(File(repoRoot, "example/config/$config").readText())
             .jsonObject["agentSysEnvAllowlist"]
             ?.jsonArray
             ?.map { it.jsonPrimitive.content }

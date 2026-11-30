@@ -130,11 +130,14 @@ limits.
 
 ## Details that matter
 
-- A variable in the backend container's environment doesn't reach a run by
-  itself, so only `ask_claude` gets the token: a run gets a host variable only
-  when `globalEnv` or the agent's own `env` names it, and an agent may name it
-  only when the server config allows it. Putting the token in `globalEnv`
-  instead would hand it to every agent.
+- Setting a variable in the backend container's environment doesn't get it
+  into a run. A run only sees the host variables that `globalEnv`, a runner's
+  `env` or the agent's own `env` names, and on the `local` runner it also gets
+  the [`parentEnvAllowlist`](../../app/SERVER.md#parentenvallowlist) keys (by
+  default `PATH`, `HOME`, `LANG` and `TZ`). An agent can name a host variable
+  only when the server config allows it, which is why only `ask_claude` gets
+  the token. Put the token in `globalEnv` instead and every agent would get
+  it.
 - Homer redacts the token from telemetry, since an `env` value read through
   `@SYSENV:` is treated like a `secret: true` input.
 - Compose passes an empty value when `.env` has none, so `ask_claude` still
