@@ -522,11 +522,10 @@ to refuse a bomb, and one constant gives every runner the same refusal. Deriving
 domain's `maxTransferBytes` was rejected: that setting lives in server configuration, not in the
 runner protocol, so an instance could not read it, and a ceiling that moves with an operator edit
 would let the runner's refusal and Homer's `413` disagree. Bounding the other pack callers — the
-Kubernetes sync-up and the ssh and instance uploads — was rejected too: their transfer semantics
-are fixed by ADR-0043 and ADR-0055 and the extracting side of each already bounds what it writes,
-so only the download path this bound exists for passes the budget; the parameter stays optional
-and `pack` is unbounded where no caller sets it, including by count, as the 2026-11-26 amendment
-records.
+Kubernetes sync-up and the upload-tar route the server serves — was rejected too: ADR-0043 and
+ADR-0066 fix their transfer semantics, so only the download path this bound exists for passes the
+budget; the parameter stays optional and `pack` is unbounded where no caller sets it, including by
+count, as the 2026-11-26 amendment records.
 
 ## Pros and Cons of the Options
 
