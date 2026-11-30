@@ -9,6 +9,7 @@
   "agentsSearchPath": "/app/agents",
   "workspaceRootPath": "/app/workspace/runs",
   "databasePath": "/app/workspace/homer.db",
+  "agentSysEnvAllowlist": ["CLAUDE_CODE_OAUTH_TOKEN"],
   "langfuse": {
     "serverUrl": "https://cloud.langfuse.com",
     "publicKey": "pk-lf-xxx-your-key-here",

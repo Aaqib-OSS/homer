@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Added: an `ask_claude` example agent** — Answers one question with Claude on a token from `claude setup-token`, which the compose stack hands to that agent only; for personal use.
+
 ## [1.45.0] - 2026-11-27
 
 ### Homer

@@ -21,6 +21,9 @@ services:
       # The console's published port: the example configs allow its origin through
       # @SYSENV:FRONTEND_PORT, so moving the console needs no config edit (ADR-0093).
       - FRONTEND_PORT=${FRONTEND_PORT:-3000}
+      # Optional Claude subscription token for the ask_claude example; empty when unset, so the
+      # agent still loads (docs/case-studies/subscription-token.md).
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}
     networks:
       - homer-network
     # No cap_drop: the entrypoint chowns the workspace and su-execs to homer as root, which
