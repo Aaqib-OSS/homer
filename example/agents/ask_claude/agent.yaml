@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../../app/schemas/homer-agent.schema.json
+name: ask_claude
+description: |
+  Answers one question with Claude and saves the answer as an artifact. Runs on
+  a Claude subscription token for personal use; see
+  docs/case-studies/subscription-token.md.
+inputs:
+  - paramName: question
+    envName: QUESTION
+    type: string
+    required: true
+    maxLength: 500
+env:
+  # Only this agent gets the token: the server config must list it in agentSysEnvAllowlist.
+  CLAUDE_CODE_OAUTH_TOKEN: "@SYSENV:CLAUDE_CODE_OAUTH_TOKEN"
+commands:
+  - !<script>
+    label: check-token
+    content: |
+      if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+        echo "CLAUDE_CODE_OAUTH_TOKEN is empty: create one with 'claude setup-token' and add it to .env" >&2
+        exit 1
+      fi
+
+  - !<claude>
+    label: answer
+    prompt: !<prompt>
+      prompt: |
+        Answer this question in at most five sentences:
+
+        {{QUESTION}}
+    timeout: 300
+    options:
+      model: haiku
+      maxTurns: 3
+      # No built-in tools: the answer needs none, and the step runs on Homer's own host.
+      tools: []
+    resultEnvParam:
+      - src: STD_OUT
+        envName: CLAUDE_EVENTS
+
+  - !<script>
+    label: save-answer
+    content: |
+      printf '%s\n' "$CLAUDE_EVENTS" | jq -r 'select(.type == "result") | .result' > "$HMR_ARTIFACTS_DIR/answer.md"
+      cat "$HMR_ARTIFACTS_DIR/answer.md"

@@ -19,6 +19,7 @@ what Homer itself does.
 
 | Case study | In short |
 | --- | --- |
+| [Trying an LLM agent on your Claude subscription](subscription-token.md) | Runs the bundled `ask_claude` agent on a token from `claude setup-token`, delivered to that one agent only. For personal workflows only. |
 | [Runs that hold no credentials](credential-proxy.md) | A proxy beside each run adds the tokens, so a prompt-injected run has no token to leak. |
 | [A public chat intake for untrusted requests](chat-intake.md) | Anyone may start runs from chat: per-thread locks, global caps, a path guard and a maintainer release gate. |
 | [Containing a Claude step: disallowedTools, not allowedTools](claude-tool-limits.md) | With permissions skipped, `allowedTools` restricts nothing; `disallowedTools` keeps a step from spawning subagents. |

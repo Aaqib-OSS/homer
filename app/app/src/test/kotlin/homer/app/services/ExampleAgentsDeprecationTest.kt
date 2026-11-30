@@ -6,6 +6,11 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.fixtures.repoRoot
 import homer.app.infra.AgentDirs
+import homer.app.infra.SysEnvResolver
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -17,7 +22,8 @@ import kotlin.test.assertTrue
 
 /**
  * Keeps the bundled `example/agents/` on the current format: loading them through the real
- * [AgentsService] path must log no deprecation WARN (`queryParams`, STRING/NUMBER/ANY, `traceTags`).
+ * [AgentsService] path, under the example config's `agentSysEnvAllowlist`, must log no deprecation WARN
+ * (`queryParams`, STRING/NUMBER/ANY, `traceTags`).
  */
 class ExampleAgentsDeprecationTest {
     private val logger = LoggerFactory.getLogger("ExampleAgentsDeprecationTest") as Logger
@@ -49,7 +55,10 @@ class ExampleAgentsDeprecationTest {
                 .map { it.name }
                 .toSet()
 
-        val service = AgentsService(dir.path, logger)
+        val allowlist = exampleConfigSysEnvAllowlist()
+        // Compose passes an unset optional variable as empty, so the agents load with an empty value.
+        val service =
+            AgentsService(dir.path, logger, SysEnvResolver { name -> "".takeIf { name in allowlist } }, agentSysEnvNames = allowlist)
 
         val loaded =
             service.agents.keys
@@ -59,6 +68,15 @@ class ExampleAgentsDeprecationTest {
         val warnings = deprecationWarnings()
         assertTrue(warnings.isEmpty(), "example agents use deprecated syntax:\n${warnings.joinToString("\n")}")
     }
+
+    private fun exampleConfigSysEnvAllowlist(): Set<String> =
+        Json
+            .parseToJsonElement(File(repoRoot, "example/config/config.json").readText())
+            .jsonObject["agentSysEnvAllowlist"]
+            ?.jsonArray
+            ?.map { it.jsonPrimitive.content }
+            ?.toSet()
+            .orEmpty()
 
     private fun warningsFor(agentYaml: String): List<String> {
         val root = Files.createTempDirectory("deprecated-agents")

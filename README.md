@@ -328,6 +328,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8080/api/v1/agent/hello?project_id=demo"
 ```
 
+If you'd rather try a model on your own Claude subscription, the `ask_claude`
+example agent can run on a token from `claude setup-token`, and
+[Trying an LLM agent on your Claude subscription](docs/case-studies/subscription-token.md)
+walks through how. It's meant for personal workflows only, since a shared Homer
+needs an API key.
+
 To run without Docker, build and start the server JAR as described in
 [`app/README.md`](app/README.md). Use [`DOCKER.md`](DOCKER.md) for dev and
 prod compose overrides, volumes, and image build options.

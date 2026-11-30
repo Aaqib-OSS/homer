@@ -18,6 +18,7 @@ export const pages = [
   { from: 'docs/case-studies/chat-questions.md', to: 'case-studies/chat-questions.md', title: 'Answering operator questions from chat' },
   { from: 'docs/case-studies/review-loop.md', to: 'case-studies/review-loop.md', title: 'A review → fix loop that converges' },
   { from: 'docs/case-studies/self-improving-factory.md', to: 'case-studies/self-improving-factory.md', title: 'A factory that proposes its own fixes' },
+  { from: 'docs/case-studies/subscription-token.md', to: 'case-studies/subscription-token.md', title: 'Trying an LLM agent on your Claude subscription' },
   { from: 'docs/case-studies/credential-proxy.md', to: 'case-studies/credential-proxy.md', title: 'Runs that hold no credentials' },
   { from: 'docs/case-studies/chat-intake.md', to: 'case-studies/chat-intake.md', title: 'A public chat intake for untrusted requests' },
   { from: 'docs/case-studies/claude-tool-limits.md', to: 'case-studies/claude-tool-limits.md', title: 'Containing a Claude step: disallowedTools, not allowedTools' },

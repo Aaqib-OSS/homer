@@ -357,6 +357,7 @@ docker run -p 3000:3000 \
 | `BACKEND_PORT` | 8080 | Host port for the backend (published on `127.0.0.1` only) |
 | `HOMER_ADMIN_TOKEN` | _(required)_ | Admin API bearer token; resolved by `@SYSENV` in the example config. Startup fails if empty or unset. |
 | `FRONTEND_PORT` | 3000 | Compose passes the console's port to the backend too: the example configs allow the console origin `http://localhost:<FRONTEND_PORT>` (and `127.0.0.1`) via `@SYSENV:FRONTEND_PORT`. Startup fails if unset |
+| `CLAUDE_CODE_OAUTH_TOKEN` | _(empty)_ | Optional Claude subscription token, for personal use only. The example configs let only the `ask_claude` example agent read it; see [the case study](docs/case-studies/subscription-token.md). |
 | `JAVA_OPTS` | `-Xmx512m -Xms256m` | JVM options. The image adds `--enable-native-access=ALL-UNNAMED` after them for the non-dumpable hardening ([`app/SERVER.md`](app/SERVER.md#server-process-hardening)) |
 | `CONFIG_PATH` | `config/config.json` | Path to config file in container |
 
