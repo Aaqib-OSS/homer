@@ -395,12 +395,13 @@ class ComposeImageSourceTest {
             "docker-compose.yml: the `backend` environment lost `CLAUDE_CODE_OAUTH_TOKEN=\${CLAUDE_CODE_OAUTH_TOKEN:-}`, " +
                 "so the ask_claude example fails to load (an unset @SYSENV) or never gets the token.",
         )
-        val reference = "\"@SYSENV:CLAUDE_CODE_OAUTH_TOKEN\""
+        val reference = "@SYSENV:CLAUDE_CODE_OAUTH_TOKEN"
         val readers =
             File(repoRoot, "example/agents")
                 .walk()
                 .filter { it.isFile && reference in it.readText() }
                 .map { it.parentFile.name }
+                .distinct()
                 .toList()
         assertEquals(listOf("ask_claude"), readers, "example agents whose env reads the subscription token")
         for (name in listOf("config.json", "config-local.json", "config-custom.json")) {
