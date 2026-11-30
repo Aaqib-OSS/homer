@@ -49,10 +49,10 @@ parts every factory needs but no single agent provides: queues, locks, spend
 caps, questions for a human, and a record of what happened.
 
 Homer has never set out to reinvent the wheel, and it won't. It ships no
-coding agent and no workflow engine of its own. The harnesses that already do
-that work well, Claude Code, Codex and opencode, run inside Homer as
-`!<claude>`, `!<codex>` and `!<opencode>` steps, and durable multi-step
-workflows are LangGraph graphs run with `!<langgraph>`. When those tools get
+coding agent of its own and no graph workflow engine. The harnesses that
+already do that work well, Claude Code, Codex and opencode, run inside Homer as
+`!<claude>`, `!<codex>` and `!<opencode>` steps, and a durable graph workflow
+is a LangGraph graph run with `!<langgraph>`. When those tools get
 better, the agents built on Homer get better with them.
 
 *(The name stands for **H**ub for **O**rchestrating **M**anaged **E**xecution
