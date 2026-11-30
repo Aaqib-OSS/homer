@@ -5,7 +5,7 @@
 <h1 align="center">Homer</h1>
 
 <p align="center">
-  <b>Homer watches your agents, so you don't have to.</b><br>
+  <b>A platform for software factories.</b> Homer watches your agents, so you don't have to.<br>
   Run Claude Code, Codex, opencode, LangGraph and plain old shell scripts as background jobs —<br>
   with queues, locks, spend caps, and a human on call when it matters.
 </p>
@@ -40,6 +40,20 @@ Homer is that someone. You describe an **agent** — a list of steps in an
 `agent.yaml` — and trigger it over HTTP, on a cron schedule, or as an MCP tool.
 Homer runs it in the background in its own workspace, keeps the logs,
 artifacts and costs, and traces every step with OpenTelemetry.
+
+Put enough of those agents in a row and you have a software factory: a
+pipeline that takes a ticket, plans the change, writes it, reviews and tests
+it, and opens the pull request, with people stepping in where judgment is
+needed. Homer is a platform for building these factories, and it owns the
+parts every factory needs but no single agent provides: queues, locks, spend
+caps, questions for a human, and a record of what happened.
+
+Homer has never set out to reinvent the wheel, and it won't. It ships no
+coding agent of its own and no graph workflow engine. The harnesses that
+already do that work well, Claude Code, Codex and opencode, run inside Homer as
+`!<claude>`, `!<codex>` and `!<opencode>` steps, and a durable graph workflow
+is a LangGraph graph run with `!<langgraph>`. When those tools get
+better, the agents built on Homer get better with them.
 
 *(The name stands for **H**ub for **O**rchestrating **M**anaged **E**xecution
 **R**uns. The red eye in the logo is keeping an eye on things. Nothing more
@@ -327,6 +341,12 @@ for the compose stack, put them in `globalEnv` in `example/config/config.json`
 curl -X POST -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8080/api/v1/agent/hello?project_id=demo"
 ```
+
+If you'd rather try a model on your own Claude subscription, the `ask_claude`
+example agent can run on a token from `claude setup-token`, and
+[Trying an LLM agent on your Claude subscription](docs/case-studies/subscription-token.md)
+walks through how. It's meant for personal workflows only, since a shared Homer
+needs an API key.
 
 To run without Docker, build and start the server JAR as described in
 [`app/README.md`](app/README.md). Use [`DOCKER.md`](DOCKER.md) for dev and
