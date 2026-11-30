@@ -311,6 +311,17 @@ describe('useProcessStatusStream', () => {
     expect(count(queryKeys.process(7))).toBe(0);
     expect(count(queryKeys.allFlowSummaries())).toBe(0);
   });
+
+  it('subscribes to the process status stream URL', () => {
+    openStreamMock.mockReturnValue(() => {});
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StatusHarness />
+      </QueryClientProvider>
+    );
+
+    expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes');
+  });
 });
 
 interface CapturedHandlers {
@@ -379,6 +390,13 @@ describe('useProcessLogStream', () => {
     emit('log.end', {});
     await waitFor(() => expect(read().ended).toBe(true));
   });
+
+  it('subscribes to the process log stream URL for the given process, cmd and stream', () => {
+    openStreamMock.mockReturnValue(() => {});
+    render(<Harness enabled onState={() => {}} />);
+
+    expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes/1/logs?cmd=0&stream=out');
+  });
 });
 
 describe('useAgentReloadStream', () => {
@@ -440,5 +458,16 @@ describe('useAgentReloadStream', () => {
     emit('process.status', { processId: 7, status: 'WORKING' });
 
     expect(keys()).toEqual([]);
+  });
+
+  it('subscribes to the agent reload stream URL', () => {
+    openStreamMock.mockReturnValue(() => {});
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ReloadHarness />
+      </QueryClientProvider>
+    );
+
+    expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/agents');
   });
 });
