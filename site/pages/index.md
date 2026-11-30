@@ -2,8 +2,8 @@
 layout: home
 hero:
   name: Homer
-  text: Run agents in the background, with guardrails
-  tagline: An asynchronous execution orchestrator. Define an agent as a list of commands — shell, Claude Code, Codex, opencode, LangGraph, other agents — and trigger it over HTTP, from cron or through MCP.
+  text: A platform for software factories
+  tagline: Run the agents that make up a software factory in the background, with guardrails. An agent is a list of commands (shell, Claude Code, Codex, opencode, LangGraph, other agents), and you trigger it over HTTP, from cron or through MCP.
   actions:
     - theme: brand
       text: Get started
@@ -16,6 +16,8 @@ hero:
       text: Agent reference
       link: /agents/reference
 features:
+  - title: Builds on existing tools
+    details: Homer doesn't reinvent the wheel. It wraps the Claude Code, Codex and opencode harnesses, runs LangGraph for durable workflows, and adds the queues, locks, spend caps and human gates around them.
   - title: Async HTTP API
     details: A run call returns a process id at once. Follow the run through status, SSE streams or the web console.
   - title: Eight command types
