@@ -726,7 +726,10 @@ class SessionWorkerTest {
 
             assertFalse(ws.execute(RunnerOp.Download("d1", "workdir", DownloadMode.OVERLAY)).ok)
 
-            val leftovers = Files.list(root).use { walk -> walk.toList() }.filter { it.fileName.toString().startsWith(".homer-runner-") }
+            val leftovers =
+                Files.list(root.parent).use { walk ->
+                    walk.toList().filter { it.fileName.toString().startsWith(".homer-runner-") }
+                }
             assertEquals(emptyList(), leftovers, "the temporary archive is deleted on the refusal path")
         }
 
