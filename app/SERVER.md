@@ -3665,6 +3665,20 @@ cap) and only falls back to the SFTP walk — which streams its listings
 and is bounded by the transfer deadline — when that command fails,
 exits non-zero, times out or exceeds the output cap ([ADR-0067](../docs/adr/0067-ssh-cleanup-via-rm-rf.md)).
 
+**SFTP sync-down bounds.** A sync-down walks a directory tree the
+agent wrote, so the whole download — the single-file branch included —
+is bounded, not just each round trip: 1 GiB copied, 500 000 entries
+walked (files and directories, in addition to the per-listing cap
+above), 64 levels of nesting, and one hour of wall-clock time in all.
+The byte bound counts the bytes actually copied, so a file that grows
+while it is read is cut off with the rest. A download that passes any
+of them is abandoned with an error naming the limit and the remote
+path; the sync-down is best-effort like any other failure (the run
+outcome is unchanged) and a `MIRROR` download is not pruned, since its
+walk never completed ([ADR-0055](../docs/adr/0055-workdir-sync-down-is-a-mirror.md)).
+The bounds are fixed, not configurable
+([ADR-0047](../docs/adr/0047-security-by-design-and-threat-model.md)).
+
 #### Keepalive misses
 
 The client sends its keepalive as a global request and counts
@@ -4066,7 +4080,7 @@ register, so this entry has neither.
 | `maxInstances` | `Int` | No | `32` | Registration beyond the bound is `429`. |
 | `maxConcurrencyPerInstance` | `Int` | No | `16` | Cap on the `concurrency` an instance may announce (`422` above it). |
 | `transferTimeoutSec` | `Long` | No | `300` | Deadline for one tar transfer (workspace upload to the instance, artifacts/workdir download from it), enforced both on the waiting run and on the transfer request itself, and for each output-chunk request. A posted tar or chunk past it is `408`; a fetched tar is cut off mid-stream, its `200` already sent. |
-| `maxTransferBytes` | `Long` | No | `1073741824` | Largest tar an instance may post for one download, applied to the compressed body, the bytes it decompresses to and the bytes its entries expand to (a sparse file's holes included), so a gzip bomb or a sparse-file bomb is refused at the same ceiling; over it the post is `413` and the run fails. A tar of more than 500,000 entries or created paths, of paths totalling more than 64 Mi characters, or with an entry name over 4096 bytes or 65 levels is refused the same way, whatever this value. |
+| `maxTransferBytes` | `Long` | No | `1073741824` | Largest tar an instance may post for one download, applied to the compressed body, the bytes it decompresses to and the bytes its entries expand to (a sparse file's holes included), so a gzip bomb or a sparse-file bomb is refused at the same ceiling; over it the post is `413` and the run fails. A tar of more than 500,000 entries or created paths, of paths totalling more than 64 Mi characters, or with an entry name over 4096 bytes or 65 levels is refused the same way, whatever this value. The reference `homer-runner` also stops packing a download at a fixed 1 GiB of tar bytes — this field's default, regardless of what it is set to — and fails the op with a fixed reason without posting anything, so an archive past 1 GiB is never built; a domain set below 1 GiB can still receive an archive between its ceiling and 1 GiB, which the `413` here refuses. |
 | `env` | `Map<String, String>` | No | `{}` | Per-domain environment variables for runs on any instance of this domain; same layering and `@SYSENV:` support as the ssh/kubernetes `env`, and keys must not be blank or use the reserved `HMR_` prefix. Unlike there, keys need not be shell identifiers: the runner instance hands each command its env directly, not through a sourced shell file. |
 | `extraUploads` | `List<ExtraUploadSpec>` | No | `[]` | Host files/folders uploaded into every workspace on whichever instance claims the run, after the agent dir; same shape rules, reserved paths and startup check as the ssh runner's `extraUploads`, but always uploaded in full (a domain has no `syncExcludes`), and `env` (optional, non-`HMR_`) is repointed at the instance's copy under its session root. Every instance of the domain receives them, so the ssh runner's security contract applies: no secrets in declared folders. See ADR-0042. |
 
