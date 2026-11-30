@@ -47,6 +47,31 @@ function holdsStringLongerThan(value: unknown, cap: number, depth = 0): boolean 
   return false;
 }
 
+// The count a clipped event's note reports, the `<n>` of `[<n> characters…]`.
+function reportedCount(clipped: LlmEvent): number {
+  const field = clipped.type === 'tool_result' ? clipped.output : (clipped as { input: unknown }).input;
+  const note = String(field);
+  return Number(note.slice(1, note.indexOf(' ')));
+}
+
+// The walk counts a comma after every element, the last included, and a key's quotes
+// plus colon, so it reports JSON.stringify's length plus one per non-empty container.
+function walkedJsonSize(value: unknown): number {
+  let containers = 0;
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      if (node.length > 0) containers += 1;
+      node.forEach(visit);
+    } else if (node !== null && typeof node === 'object') {
+      const keys = Object.keys(node);
+      if (keys.length > 0) containers += 1;
+      for (const key of keys) visit((node as Record<string, unknown>)[key]);
+    }
+  };
+  visit(value);
+  return JSON.stringify(value).length + containers;
+}
+
 describe('useLlmEventStream', () => {
   beforeEach(() => {
     openStreamMock.mockReset();
@@ -281,16 +306,78 @@ describe('useLlmEventStream', () => {
     }
   });
 
-  it('CWE-400 clips a payload nested past MAX_LLM_SIZE_DEPTH without overflowing the stack', () => {
-    // 257 nested containers around a small string: the walk gives up at depth 256
-    // and reports the value oversized rather than recursing further.
-    let value: unknown = 'deep';
-    for (let i = 0; i < 257; i++) value = { nested: value };
-    const event: LlmEvent = { type: 'tool_call', id: 't1', name: 'Bash', input: value, messageId: null };
-    const { event: clipped, size } = clipLlmEvent(event);
-    expect(clipped.type).toBe('tool_call');
-    expect((clipped as { input: unknown }).input).toContain('too large to show here');
-    expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+  it('CWE-400 measures a leaf at the depth limit and clips it one level deeper', () => {
+    // 255 containers around the leaf put it at depth 256, the last depth the walk
+    // measures; 256 put it at 257, where the value reports saturated (ADR-0070).
+    const nest = (levels: number, wrap: (value: unknown) => unknown): unknown => {
+      let value: unknown = 'leaf';
+      for (let i = 0; i < levels; i++) value = wrap(value);
+      return value;
+    };
+    for (const wrap of [(value: unknown) => ({ nested: value }), (value: unknown) => [value]]) {
+      const measured: LlmEvent = { type: 'tool_call', id: 't1', name: 'Bash', input: nest(255, wrap), messageId: null };
+      const plain = clipLlmEvent(measured);
+      expect(plain.event).toBe(measured);
+      expect(plain.size).toBe(JSON.stringify(measured).length);
+
+      const saturated: LlmEvent = { type: 'tool_call', id: 't1', name: 'Bash', input: nest(256, wrap), messageId: null };
+      const clipped = clipLlmEvent(saturated);
+      expect(reportedCount(clipped.event)).toBeGreaterThanOrEqual(Number.MAX_SAFE_INTEGER);
+      expect(clipped.size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+    }
+  });
+
+  it('CWE-400 sizes a number, NaN, Infinity, a boolean and null like their JSON form', () => {
+    const output = [1, 1.5, -100, NaN, Infinity, -Infinity, true, false, null, 'x'.repeat(MAX_LLM_EVENT_CHARS - 40)];
+    const event: LlmEvent = { type: 'tool_result', id: 't1', output, isError: false };
+    const clipped = clipLlmEvent(event);
+    // The pad is last, so the abort reports the whole walk: the array's JSON length
+    // plus the comma after its final element (ADR-0070).
+    expect(JSON.stringify(output).length).toBeGreaterThan(MAX_LLM_EVENT_CHARS);
+    expect(reportedCount(clipped.event)).toBe(JSON.stringify(output).length + 1);
+    expect(clipped.size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+  });
+
+  it('CWE-400 walks a container past the cap instead of stopping at it', () => {
+    const array: LlmEvent = { type: 'tool_result', id: 't1', output: ['x'.repeat(MAX_LLM_EVENT_CHARS - 5), 'y'], isError: false };
+    const object: LlmEvent = { type: 'tool_call', id: 't1', name: 'Bash', input: { a: 'x'.repeat(MAX_LLM_EVENT_CHARS - 9), b: 'y' }, messageId: null };
+    expect(reportedCount(clipLlmEvent(array).event)).toBe(MAX_LLM_EVENT_CHARS + 4);
+    expect(reportedCount(clipLlmEvent(object).event)).toBe(MAX_LLM_EVENT_CHARS + 8);
+  });
+
+  it("CWE-400 counts an object key's quotes and colon in the walked size", () => {
+    const input = { alpha: 'x'.repeat(40_000), bravo: 'y'.repeat(MAX_LLM_EVENT_CHARS - 40_030), charlie: 'z' };
+    const event: LlmEvent = { type: 'tool_call', id: 't1', name: 'Bash', input, messageId: null };
+    expect(JSON.stringify(input).length).toBeGreaterThan(MAX_LLM_EVENT_CHARS);
+    expect(reportedCount(clipLlmEvent(event).event)).toBe(JSON.stringify(input).length + 1);
+  });
+
+  it('CWE-400 keeps a whole event one byte under the cap and clips it at the cap', () => {
+    const under: LlmEvent = { type: 'tool_result', id: 't1', output: ['x'.repeat(MAX_LLM_EVENT_CHARS - 65)], isError: false };
+    const plain = clipLlmEvent(under);
+    expect(plain.event).toBe(under);
+    expect(plain.size).toBe(JSON.stringify(under).length);
+
+    const at: LlmEvent = { type: 'tool_result', id: 't1', output: ['x'.repeat(MAX_LLM_EVENT_CHARS - 64)], isError: false };
+    const clipped = clipLlmEvent(at);
+    expect(reportedCount(clipped.event)).toBe(MAX_LLM_EVENT_CHARS);
+    expect(clipped.size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+  });
+
+  it('CWE-400 reports a padded payload as its JSON length plus one per non-empty container', () => {
+    const scalar = fc.oneof(fc.string({ maxLength: 8 }), fc.integer(), fc.boolean(), fc.constant(null));
+    const payload = fc.oneof(
+      scalar,
+      fc.array(scalar, { maxLength: 4 }),
+      fc.dictionary(fc.string({ maxLength: 3 }), scalar, { maxKeys: 4 }),
+    );
+    fc.assert(
+      fc.property(payload, (value) => {
+        const output = [value, 'x'.repeat(MAX_LLM_EVENT_CHARS - 2)];
+        const event: LlmEvent = { type: 'tool_result', id: 't1', output, isError: false };
+        expect(reportedCount(clipLlmEvent(event).event)).toBe(walkedJsonSize(output));
+      }),
+    );
   });
 
   it('CWE-400 counts JSON punctuation, so a payload of nulls and empty containers cannot skip clipping', () => {
