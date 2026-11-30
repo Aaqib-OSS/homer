@@ -291,13 +291,13 @@ class AgentExecutor(
         var nextStart: Long? = null
         // Failure-shaped default so an Error escaping the try can't record a success-looking ExecutionInfo.
         var outcome: CommandOutcome = CommandOutcome.Failure(errMsg = null, exitCode = -1, outputTruncated = false)
-        // Null until the executor returns: before that the command never ran, and the row falls back to the attempt-0 paths.
+        // Null until the executor returns: before that the command never ran, and the row falls back
+        // to the attempt-0 paths.
         var executedResult: CommandResult? = null
         // Why a graceful stop interrupted this step, decided where the step's own exception is
         // still in hand — the row is written below, before the stop phase runs. See ADR-0108.
         var stoppedBy: StopReason? = null
         val redactor = executionContext.secretRedactor()
-
         try {
             artifactNameFailure.onFailure { throw it }
             if (whenResult is WhenEvaluator.Result.EvalError) {

@@ -2102,7 +2102,7 @@ class ProcessTest {
     @Test
     fun `a teardown failure records a screened span event, never the raw throwable`() =
         runTest {
-            // recordException would carry the raw message and stack trace beside the run's screen. CWE-532.
+            // Every tearDown screening branch: recordException would carry the raw message beside the screen. CWE-532.
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
                     any(),
@@ -2120,6 +2120,13 @@ class ProcessTest {
                     any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
+
+            coEvery {
+                mockLockManager.releaseLock(any(), any())
+            } throws RuntimeException("lock release failed for global-secret-value")
+            coEvery {
+                mockParallelRunsManager.releaseSlot(any())
+            } throws RuntimeException("slot release failed for global-secret-value")
 
             val process =
                 Process(
@@ -2142,8 +2149,10 @@ class ProcessTest {
             process.execute(1, mockSpan)
 
             verify(exactly = 0) { mockSpan.recordException(any()) }
-            verify {
-                mockSpan.addEvent(match { SecretRedactor.REDACTED in it && "global-secret-value" !in it })
+            for (sink in listOf("workspace cleanup failed: ", "lock release failed: ", "slot release failed: ")) {
+                verify(exactly = 1) {
+                    mockSpan.addEvent(match { it.startsWith(sink) && SecretRedactor.REDACTED in it && "global-secret-value" !in it })
+                }
             }
         }
 
