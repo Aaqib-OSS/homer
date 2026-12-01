@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import ch.qos.logback.classic.Logger as LogbackLogger
 
@@ -63,6 +64,12 @@ class AgentScannerTest {
     }
 
     private fun agentYaml(name: String) = "name: $name\ncommands:\n  - !<cmd>\n    cmd: [\"echo\"]\n"
+
+    /** [name] with a schedule whose `enabled` is written as the raw text [enabled]. */
+    private fun cronYaml(
+        name: String,
+        enabled: String,
+    ) = agentYaml(name) + "cron:\n  expression: \"* * * * *\"\n  enabled: $enabled\n"
 
     private fun hookedYaml(
         name: String,
@@ -223,6 +230,107 @@ class AgentScannerTest {
 
         assertEquals(emptyList(), scan.errors)
         assertEquals("SYSENV:REPO_TOKEN @SYSENV:1BAD", scan.parsed.getValue("literal").env["TOKEN"])
+    }
+
+    // ========== cron.enabled (ADR-0037) ==========
+
+    /** The loaded `cron` of [name] in [scan]. */
+    private fun cronOf(
+        scan: AgentScan,
+        name: String,
+    ) = scan.parsed.getValue(name).cron
+
+    @Test
+    fun `a literal cron enabled boolean is kept and normalised in any case`() {
+        define("off", cronYaml("off", "false"))
+        define("offUpper", cronYaml("offUpper", "FALSE"))
+
+        val scan = scanner().scan()
+
+        assertEquals(emptyList(), scan.errors)
+        assertEquals("false", cronOf(scan, "off")?.enabled)
+        assertEquals(false, cronOf(scan, "off")?.scheduled)
+        assertEquals(false, cronOf(scan, "offUpper")?.scheduled)
+    }
+
+    @Test
+    fun `a cron without enabled loads unchanged and scheduled`() {
+        define("plain", agentYaml("plain") + "cron:\n  expression: \"* * * * *\"\n")
+
+        val scan = scanner().scan()
+
+        assertEquals(emptyList(), scan.errors)
+        assertNull(cronOf(scan, "plain")?.enabled)
+        assertEquals(true, cronOf(scan, "plain")?.scheduled)
+    }
+
+    @Test
+    fun `a cron enabled reference loads with the state its host value resolves to`() {
+        define("referenced", cronYaml("referenced", "\"@SYSENV:CRON_ENABLED\""))
+
+        val enabled = scanner(sysEnvResolver = SysEnvResolver { "True" }, allowed = setOf("CRON_ENABLED")).scan()
+        val disabled = scanner(sysEnvResolver = SysEnvResolver { "false" }, allowed = setOf("CRON_ENABLED")).scan()
+
+        assertEquals(emptyList(), enabled.errors)
+        assertEquals(true, cronOf(enabled, "referenced")?.scheduled)
+        assertEquals(emptyList(), disabled.errors)
+        assertEquals(false, cronOf(disabled, "referenced")?.scheduled)
+    }
+
+    @Test
+    fun `a cron enabled reference to an unlisted variable is skipped, naming it and never reading it`() {
+        define("leaky", cronYaml("leaky", "\"@SYSENV:CRON_ENABLED\""))
+        val host = RecordingHost()
+
+        val scan = scanner(sysEnvResolver = host.resolver, allowed = setOf("OTHER")).scan()
+
+        assertTrue(scan.parsed.isEmpty())
+        assertEquals(emptyList(), host.reads)
+        val error = scan.errors.single()
+        assertTrue("'CRON_ENABLED'" in error && "cron.enabled" in error && "agentSysEnvAllowlist" in error, error)
+    }
+
+    @Test
+    fun `a cron enabled reference is refused identically whether its variable is set or unset`() {
+        define("unset", cronYaml("unset", "\"@SYSENV:NEVER_SET\""))
+        define("set", cronYaml("set", "\"@SYSENV:REPO_TOKEN\""))
+        val host = RecordingHost()
+
+        val scan = scanner(sysEnvResolver = host.resolver).scan()
+
+        assertTrue(scan.parsed.isEmpty())
+        assertEquals(emptyList(), host.reads)
+        val (setError, unsetError) = scan.errors.sorted().let { it[0] to it[1] }
+        assertEquals(
+            setError.replace("set", "X").replace("REPO_TOKEN", "V"),
+            unsetError.replace("unset", "X").replace("NEVER_SET", "V"),
+        )
+    }
+
+    @Test
+    fun `an allowlisted cron enabled variable that is unset skips the agent with no default`() {
+        define("unset", cronYaml("unset", "\"@SYSENV:CRON_ENABLED\""))
+        val host = RecordingHost()
+
+        val scan = scanner(sysEnvResolver = host.resolver, allowed = setOf("CRON_ENABLED")).scan()
+
+        assertTrue(scan.parsed.isEmpty())
+        assertEquals(listOf("CRON_ENABLED"), host.reads)
+        assertTrue(scan.errors.single().contains("Error loading agent from unset"), scan.errors.toString())
+    }
+
+    @Test
+    fun `a cron enabled variable holding a non-boolean is skipped, naming the variable and never the value`() {
+        define("weird", cronYaml("weird", "\"@SYSENV:CRON_ENABLED\""))
+        val secret = "s3cr3t-token-value"
+        val host = SysEnvResolver { name -> mapOf("CRON_ENABLED" to secret)[name] }
+
+        val scan = scanner(sysEnvResolver = host, allowed = setOf("CRON_ENABLED")).scan()
+
+        assertTrue(scan.parsed.isEmpty())
+        val error = scan.errors.single()
+        assertTrue("CRON_ENABLED" in error, error)
+        assertFalse(secret in error, error)
     }
 
     @Test

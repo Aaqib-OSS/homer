@@ -250,6 +250,34 @@ class AgentRoutesTest : ApiRouteTestBase() {
             )
         }
 
+    // ========== GET /agents cron Tests ==========
+
+    @Test
+    fun `GET agents serves a disabled schedule as enabled false with no next run`() =
+        testApplication {
+            val off =
+                AgentFixtures.simpleAgent(name = "off-agent").copy(
+                    cron = CronConfig(expression = "* * * * *", enabled = "false"),
+                )
+            val on = AgentFixtures.simpleAgent(name = "on-agent").copy(cron = CronConfig(expression = "* * * * *"))
+            mountApiV1Routes {
+                every { agentsService.agents } returns mapOf("off-agent" to off, "on-agent" to on)
+                every { cronSchedulerService.getScheduleStatus(off) } returns
+                    CronSchedulerService.ScheduleStatus(nextRunAt = null, lastRunAt = 1_700_000_000L, lastRunProcessId = 5)
+                every { cronSchedulerService.getScheduleStatus(on) } returns
+                    CronSchedulerService.ScheduleStatus(nextRunAt = 1_800_000_000L, lastRunAt = null, lastRunProcessId = null)
+            }
+
+            val body = client.get("/api/v1/agents").bodyAsText()
+            val listed = Json.decodeFromString<AgentsListResponse>(body).agents.associateBy { it.name }
+
+            assertEquals(false, listed.getValue("off-agent").cron?.enabled, body)
+            assertNull(listed.getValue("off-agent").cron?.nextRunAt)
+            assertEquals(5, listed.getValue("off-agent").cron?.lastRunProcessId)
+            assertEquals(true, listed.getValue("on-agent").cron?.enabled)
+            assertEquals(1_800_000_000L, listed.getValue("on-agent").cron?.nextRunAt)
+        }
+
     // ========== POST /agents/reload Tests ==========
 
     @Test
@@ -514,6 +542,26 @@ class AgentRoutesTest : ApiRouteTestBase() {
             }
 
             val response = client.post("/api/v1/agents/cron-run-agent/cron-run")
+
+            assertEquals(HttpStatusCode.NoContent, response.status)
+            coVerify(exactly = 1) { scheduler.fireNow(agent) }
+        }
+
+    @Test
+    fun `POST agents cron-run fires an agent whose schedule is off`() =
+        testApplication {
+            val agent =
+                AgentFixtures.simpleAgent(name = "off-agent").copy(
+                    cron = CronConfig(expression = "* * * * *", timezone = "UTC", enabled = "false"),
+                )
+            val scheduler = mockk<CronSchedulerService>(relaxed = true)
+            coEvery { scheduler.fireNow(agent) } returns Unit
+            mountApiV1Routes {
+                every { agentsService.agents } returns mapOf("off-agent" to agent)
+                every { cronSchedulerService } returns scheduler
+            }
+
+            val response = client.post("/api/v1/agents/off-agent/cron-run")
 
             assertEquals(HttpStatusCode.NoContent, response.status)
             coVerify(exactly = 1) { scheduler.fireNow(agent) }

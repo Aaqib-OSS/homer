@@ -63,6 +63,20 @@ class AgentDefinitionValidatorTest {
     }
 
     @Test
+    fun `a cron enabled value that is neither a literal boolean nor one reference skips the agent`() {
+        val agent = AgentFixtures.simpleAgent(name = "a")
+
+        listOf("yes", "@SYSENV:", "x@SYSENV:A").forEach { raw ->
+            val errors = mutableListOf<String>()
+            assertNull(
+                validator.checkDefinition(agent.copy(cron = CronConfig("0 * * * *", enabled = raw)), "dir", errors),
+                "raw '$raw'",
+            )
+            assertTrue(errors.single().contains("invalid cron schedule"), errors.toString())
+        }
+    }
+
+    @Test
     fun `a claude step that skips permissions with only allowedTools warns and still loads`() {
         val agent =
             AgentFixtures.claudeAgent(

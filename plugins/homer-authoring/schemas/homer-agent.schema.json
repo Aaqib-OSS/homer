@@ -285,7 +285,15 @@
           "type": "string",
           "description": "Standard 5-field UNIX cron expression."
         },
-        "timezone": { "type": "string", "default": "UTC" }
+        "timezone": { "type": "string", "default": "UTC" },
+        "enabled": {
+          "description": "Whether the scheduler fires this agent. A literal boolean, or one `@SYSENV:VAR` reference resolved at agent load; the variable must be named by `agentSysEnvAllowlist` or `globalEnv`. An unset variable skips the agent: there is no inline default for a reference. A manual cron-run is unaffected.",
+          "default": true,
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "string", "pattern": "^(?i:true|false)$|^@SYSENV:[A-Za-z_][A-Za-z0-9_]*$" }
+          ]
+        }
       }
     },
     "Command": {

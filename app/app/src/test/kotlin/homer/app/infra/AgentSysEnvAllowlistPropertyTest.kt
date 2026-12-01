@@ -1,6 +1,8 @@
 package homer.app.infra
 
+import homer.app.fixtures.AgentFixtures
 import homer.app.models.AppConfig
+import homer.app.models.CronConfig
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.Codepoint
 import io.kotest.property.arbitrary.choice
@@ -39,12 +41,32 @@ class AgentSysEnvAllowlistPropertyTest {
                 SysEnvResolver { name -> reads.add(name).let { HOST_VALUE } }.resolveMapValues(env)
                 val unlisted = reads - allowed
 
-                val refusal = AgentSysEnvAllowlist(allowed).refusal(env)
+                val refusal = AgentSysEnvAllowlist(allowed).refusal(AgentFixtures.simpleAgent().copy(env = env))
 
                 assertEquals(unlisted.isEmpty(), refusal == null, "env $env, allowed $allowed: $refusal")
                 unlisted.forEach { assertTrue("'$it'" in refusal.orEmpty(), "refusal must name '$it': $refusal") }
                 allowed.forEach { assertFalse("'$it'" in refusal.orEmpty(), "refusal names allowed '$it': $refusal") }
                 assertFalse(HOST_VALUE in refusal.orEmpty(), "a refusal never carries a value")
+            }
+        }
+
+    @Test
+    fun `the gate refuses a cron enabled reference exactly when its variable is unlisted, and names only that`() =
+        runTest {
+            checkAll(names, Arb.set(names, 0..4)) { name, allowed ->
+                val agent =
+                    AgentFixtures.simpleAgent().copy(
+                        cron = CronConfig(expression = "* * * * *", enabled = "@SYSENV:$name"),
+                    )
+
+                val refusal = AgentSysEnvAllowlist(allowed).refusal(agent)
+
+                assertEquals(name !in allowed, refusal != null, "name $name, allowed $allowed: $refusal")
+                if (name in allowed) {
+                    assertFalse("cron.enabled" in refusal.orEmpty(), "refusal names a listed site: $refusal")
+                } else {
+                    assertTrue("cron.enabled" in refusal.orEmpty() && "'$name'" in refusal.orEmpty(), "$refusal")
+                }
             }
         }
 

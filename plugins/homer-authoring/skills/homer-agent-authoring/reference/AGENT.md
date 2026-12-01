@@ -70,6 +70,7 @@ This document provides comprehensive documentation for creating Homer agents.
   - [Things worth knowing](#things-worth-knowing)
 - [Cron Scheduling](#cron-scheduling)
   - [Cron Configuration](#cron-configuration)
+  - [Disabling a Schedule per Deployment](#disabling-a-schedule-per-deployment)
   - [Cron Expression Format](#cron-expression-format)
   - [Cron Fields](#cron-fields)
   - [Cron Examples](#cron-examples)
@@ -3472,7 +3473,44 @@ Agents can be scheduled to run automatically using standard UNIX cron expression
 cron:
   expression: "0 9 * * 1-5"   # weekdays at 9am
   timezone: "UTC"              # optional, defaults to UTC
+  enabled: true                # optional, defaults to true
 ```
+
+### Disabling a Schedule per Deployment
+
+`enabled` turns one agent's schedule off without touching its expression. It takes a literal
+boolean, or one `@SYSENV:VAR` reference resolved at agent load, so a deployment can switch a
+schedule off from the host environment:
+
+```yaml
+cron:
+  expression: "0 9 * * 1-5"
+  enabled: "@SYSENV:NIGHTLY_SCHEDULES_ENABLED"
+```
+
+<details>
+<summary>JSON format</summary>
+
+```json
+{
+  "cron": {
+    "expression": "0 9 * * 1-5",
+    "enabled": "@SYSENV:NIGHTLY_SCHEDULES_ENABLED"
+  }
+}
+```
+
+</details>
+
+- `true` and `false` are case-insensitive.
+- A referenced variable is subject to the same gate as any other `@SYSENV:` reference: it must
+  be named by [`agentSysEnvAllowlist`](SERVER.md#agentsysenvallowlist) or `globalEnv`, or the
+  agent fails to load.
+- The variable's value must itself be `true` or `false`. An unset variable, or one holding
+  anything else, **skips the agent** at load — the error names the variable and never the value
+  it holds, and no default is applied in its place.
+- A disabled schedule fires nothing, and `GET /api/v1/agents` reports `"enabled": false` with
+  `"nextRunAt": null`. Manual runs are unaffected — see [Notes](#notes).
 
 ### Cron Expression Format
 
@@ -3544,6 +3582,7 @@ Scheduled agents include cron status in the `GET /api/v1/agents` response:
   "cron": {
     "expression": "0 9 * * 1-5",
     "timezone": "UTC",
+    "enabled": true,
     "nextRunAt": 1700000000,
     "lastRunAt": 1699913600,
     "lastRunProcessId": 42
@@ -3551,7 +3590,8 @@ Scheduled agents include cron status in the `GET /api/v1/agents` response:
 }
 ```
 
-- **`nextRunAt`**: Unix epoch seconds for the next scheduled execution
+- **`enabled`**: whether the scheduler fires this agent; `false` for a schedule switched off with `cron.enabled`
+- **`nextRunAt`**: Unix epoch seconds for the next scheduled execution, or `null` while `enabled` is `false`
 - **`lastRunAt`**: Unix epoch seconds of the last cron-triggered execution
 - **`lastRunProcessId`**: Process ID of the last cron-triggered execution (for status/artifact lookup)
 
@@ -3562,7 +3602,7 @@ Non-scheduled agents return `"cron": null`.
 - Cron passes no caller inputs: a cron run sees the agent's `env` block and the `default` of each declared input. An agent with a `required` input that has no `default` (or an `inputSchema` `required` field) cannot satisfy a scheduled run, so its schedule is refused at load — the reason appears in the reload result's `errors` and the agent loads with no active schedule, still runnable by hand via `POST /api/v1/agent/{name}` with the input supplied
 - Cron runs are owned by `system:cron`
 - Overlapping ticks are not skipped: a tick fires even while the previous cron run is still going — overlap is governed by `lockStrategy` and `maxParallelRuns`
-- Manual HTTP triggering works normally alongside any cron schedule
+- Manual HTTP triggering works normally alongside any cron schedule, and `cron.enabled: false` never blocks one: `POST /api/v1/agent/{name}` and `POST /api/v1/agents/{name}/cron-run` start the agent either way
 - While [maintenance mode](SERVER.md#maintenance-mode) is on, a due fire is **skipped**, not queued, and a skipped fire is never replayed — a long maintenance window builds no backlog
 - Every tick is aligned to a wall-clock minute boundary, not just the first: each tick waits until the top of the next minute, so a tick whose work takes less than a minute cannot push later ticks off the minute or skip a minute
 - Cron state (lastRunAt, lastRunProcessId) resets on server restart

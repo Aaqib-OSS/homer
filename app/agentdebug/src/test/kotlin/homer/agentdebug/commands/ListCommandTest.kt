@@ -65,6 +65,31 @@ class ListCommandTest {
     }
 
     @Test
+    fun `list marks an agent whose cron schedule is off`(
+        @TempDir tempDir: Path,
+    ) {
+        writeAgent(tempDir.resolve("active"), "active")
+        val paused = tempDir.resolve("paused")
+        paused.createDirectories()
+        paused.resolve("agent.yaml").writeText(
+            """
+            name: paused
+            description: fixture
+            commands:
+              - !<cmd>
+                cmd: "echo hi"
+            cron:
+              expression: "* * * * *"
+              enabled: false
+            """.trimIndent(),
+        )
+
+        val out = capture { ListCommand(appConfig(tempDir)).run() }
+
+        assertContains(out, "cron: * * * * *, schedule off")
+    }
+
+    @Test
     fun `list stays empty when only a hidden directory holds a definition`(
         @TempDir tempDir: Path,
     ) {

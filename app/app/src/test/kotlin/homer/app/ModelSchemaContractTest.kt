@@ -1,5 +1,7 @@
 package homer.app
 
+import com.charleskorn.kaml.Yaml
+import homer.app.config.AgentSchemaValidator
 import homer.app.models.Agent
 import homer.app.models.AppConfig
 import homer.app.models.TokenConfigObject
@@ -9,11 +11,13 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.descriptors.elementDescriptors
 import kotlinx.serialization.descriptors.elementNames
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -44,6 +48,26 @@ class ModelSchemaContractTest {
         assertTrue(stale.isEmpty(), "Exceptions that no longer match a difference, remove them: $stale")
     }
 
+    @Test
+    fun `cron enabled accepts a boolean and one reference, in the model and in the schema, in both syntaxes`() {
+        // The property's serializer is CONTEXTUAL, so the descriptor walk cannot compare its shape:
+        // pin the two accepted forms against the shipped schema and the model here. See ADR-0037.
+        val validator = AgentSchemaValidator()
+
+        for (raw in listOf("true", "false", "\"@SYSENV:CRON_ENABLED\"")) {
+            val fromJson = JSON.decodeFromString<Agent>(cronProbeJson(raw))
+            val fromYaml = Yaml.default.decodeFromString(Agent.serializer(), cronProbeYaml(raw))
+            for (agent in listOf(fromJson, fromYaml)) {
+                assertTrue(validator.validate(agent).isEmpty(), "the schema rejected enabled=$raw")
+                assertEquals(raw.trim('"'), agent.cron?.enabled, "enabled=$raw")
+            }
+        }
+
+        for (bad in listOf("\"yes\"", "\"@SYSENV:\"", "\"x@SYSENV:A\"")) {
+            assertTrue(validator.validate(cronProbeJson(bad)).isNotEmpty(), "the schema accepted enabled=$bad")
+        }
+    }
+
     private fun assertNoDrift(root: Root) {
         val problems = differences(root).filterKeys { it !in EXCEPTIONS }
         if (problems.isNotEmpty()) {
@@ -67,6 +91,22 @@ class ModelSchemaContractTest {
     )
 
     private companion object {
+        val JSON =
+            Json {
+                encodeDefaults = true
+                explicitNulls = false
+            }
+
+        /** An agent whose `cron.enabled` is the raw JSON text [raw], for the cron contract check. */
+        fun cronProbeJson(raw: String) =
+            """{"name": "cron-probe", "commands": [{"type": "cmd", "cmd": "echo"}], """ +
+                """"cron": {"expression": "* * * * *", "enabled": $raw}}"""
+
+        /** The same agent in YAML, with `enabled` written as [raw]. */
+        fun cronProbeYaml(raw: String) =
+            "name: cron-probe\ncommands:\n  - !<cmd>\n    cmd: [\"echo\"]\n" +
+                "cron:\n  expression: \"* * * * *\"\n  enabled: $raw\n"
+
         val CONFIG = Root("homer-config.schema.json", AppConfig.serializer().descriptor)
         val AGENT = Root("homer-agent.schema.json", Agent.serializer().descriptor)
         val TOKEN_OBJECT = Root("homer-config.schema.json", TokenConfigObject.serializer().descriptor, "#/\$defs/TokenConfig/oneOf/1")
