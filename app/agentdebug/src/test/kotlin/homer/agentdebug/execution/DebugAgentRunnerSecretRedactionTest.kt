@@ -6,6 +6,8 @@ import homer.app.models.ClaudeCmdOptions
 import homer.app.models.Command
 import homer.app.models.LlmEscalation
 import homer.app.models.LlmPrompt
+import homer.app.models.ResultEnvParam
+import homer.app.models.SrcType
 import homer.app.models.When
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -20,8 +22,8 @@ import kotlin.test.assertFalse
 
 /**
  * CWE-532 parity with the server: a `@SYSENV:`-sourced `globalEnv` value must be masked in the debug-run stdout
- * sinks this suite captures (`[DRY ]` argv, `[WHEN]`/`[ESCALATE]` lines). Its span side is pinned by
- * `WorkspaceConfigFactoryTest`.
+ * sinks this suite captures (`[DRY ]` argv, `[WHEN]`/`[ESCALATE]` lines, a real run's `[ENV ]` captures). Its span
+ * side is pinned by `WorkspaceConfigFactoryTest`.
  */
 class DebugAgentRunnerSecretRedactionTest {
     private val secret = "tok-s3cr3t-token-value"
@@ -99,6 +101,49 @@ class DebugAgentRunnerSecretRedactionTest {
         }
     }
 
+    /**
+     * A real (non-dry) run of [commands] against a config whose `globalEnv` is [globalEnvYaml];
+     * returns `run()`'s error flag and everything printed.
+     */
+    private fun realRun(
+        tempDir: Path,
+        commands: List<Command>,
+        globalEnvYaml: String = "  TOKEN: \"@SYSENV:REPO_TOKEN\"",
+    ): Pair<Boolean, String> {
+        val configPath = tempDir.resolve("app.yaml")
+        configPath.writeText(
+            """
+            agentsSearchPath: "${tempDir.resolve("agents")}"
+            workspaceRootPath: "${tempDir.resolve("ws")}"
+            databasePath: "${tempDir.resolve("db.sqlite")}"
+            globalEnv:
+            $globalEnvYaml
+            """.trimIndent(),
+        )
+        val appConfig = ConfigLoader.loadAppConfig(configPath.toString(), mapOf("REPO_TOKEN" to secret))
+        val runner =
+            DebugAgentRunner(
+                appConfig = appConfig,
+                agent = Agent(name = "redaction-agent", commands = commands),
+                envOverrides = mapOf("REPO_TOKEN" to secret),
+                inputMap = emptyMap(),
+                dryRun = false,
+                keepWorkspace = false,
+                cmdIndex = null,
+                logger = LoggerFactory.getLogger("agentdebug-test"),
+            )
+        val buffer = ByteArrayOutputStream()
+        val original = System.out
+        System.setOut(PrintStream(buffer))
+        val hadError =
+            try {
+                runBlocking { runner.run() }
+            } finally {
+                System.setOut(original)
+            }
+        return hadError to buffer.toString()
+    }
+
     @Test
     fun `dry-run masks a whole-value @SYSENV globalEnv in argv, when and escalate lines`(
         @TempDir tempDir: Path,
@@ -121,5 +166,45 @@ class DebugAgentRunnerSecretRedactionTest {
         assertContains(out.lines().first { it.startsWith("[DRY ] cmd:") }, "--token ***")
         assertContains(out.lines().first { it.startsWith("[WHEN ") }, "***")
         assertContains(out.lines().first { it.startsWith("[ESCALATE 1]") }, "--token ***")
+    }
+
+    @Test
+    fun `a real run masks a secret captured through resultEnvParam in its ENV line`(
+        @TempDir tempDir: Path,
+    ) {
+        val (_, out) =
+            realRun(
+                tempDir,
+                listOf(
+                    Command.Cmd(
+                        cmd = listOf("sh", "-c", "printf %s \"\$TOKEN\""),
+                        label = "capture",
+                        resultEnvParam = listOf(ResultEnvParam(SrcType.STD_OUT, "CAPTURED")),
+                    ),
+                ),
+            )
+
+        val envLines = out.lines().filter { it.startsWith("[ENV ]") }
+        assertContains(envLines.single(), "CAPTURED=***")
+        assertFalse(envLines.any { secret in it }, out)
+    }
+
+    @Test
+    fun `a step exiting with its finishExitCode ends the run before the next step`(
+        @TempDir tempDir: Path,
+    ) {
+        val (hadError, out) =
+            realRun(
+                tempDir,
+                listOf(
+                    Command.Cmd(cmd = listOf("sh", "-c", "exit 3"), label = "finisher", finishExitCode = 3),
+                    Command.Cmd(cmd = listOf("sh", "-c", "echo never-runs"), label = "next"),
+                ),
+            )
+
+        assertFalse(hadError, out)
+        assertContains(out, "[INFO] finishExitCode=3 reached. Finishing run.")
+        assertContains(out, "[INFO] Done: 1 executed, 0 skipped")
+        assertFalse("never-runs" in out, out)
     }
 }

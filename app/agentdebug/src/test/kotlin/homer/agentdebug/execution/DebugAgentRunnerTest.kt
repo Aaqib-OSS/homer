@@ -18,7 +18,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Real (non-dry) debug runs: skip rules, `when` outcomes, failure stop and the summary line. */
+/** Real (non-dry) debug runs: skip rules, `when` outcomes, failure and `finishExitCode` stops, the summary line. */
 class DebugAgentRunnerTest {
     @TempDir
     lateinit var tempDir: Path
@@ -27,12 +27,14 @@ class DebugAgentRunnerTest {
         script: String,
         label: String = "cmd",
         continueIfFail: Boolean = false,
+        finishExitCode: Int? = null,
         whenClause: When? = null,
         resultEnvParam: List<ResultEnvParam> = emptyList(),
     ) = Command.Cmd(
         cmd = listOf("sh", "-c", script),
         label = label,
         continueIfFail = continueIfFail,
+        finishExitCode = finishExitCode,
         whenClause = whenClause,
         resultEnvParam = resultEnvParam,
     )
@@ -142,6 +144,46 @@ class DebugAgentRunnerTest {
 
         assertFalse(hadError, out)
         assertContains(out, "[ENV ] CAPTURED=captured")
+    }
+
+    @Test
+    fun `a finishExitCode exit stops the run without error and the next step never runs`() {
+        val (hadError, out) = run(listOf(sh("exit 3", finishExitCode = 3), sh("echo never-runs")))
+
+        assertFalse(hadError, out)
+        assertContains(out, "[INFO] finishExitCode=3 reached. Finishing run.")
+        assertContains(out, "[INFO] Done: 1 executed, 0 skipped")
+        assertFalse("never-runs" in out, out)
+    }
+
+    @Test
+    fun `continueIfFail carries a finishExitCode exit on to the next step`() {
+        val (hadError, out) =
+            run(listOf(sh("exit 3", continueIfFail = true, finishExitCode = 3), sh("echo next-runs")))
+
+        assertFalse(hadError, out)
+        assertFalse("finishExitCode=3 reached" in out, out)
+        assertContains(out, "[OUT] next-runs")
+        assertContains(out, "[INFO] Done: 2 executed, 0 skipped")
+    }
+
+    @Test
+    fun `a finishExitCode step still captures its result env param before stopping`() {
+        val (hadError, out) =
+            run(
+                listOf(
+                    sh(
+                        "printf captured; exit 3",
+                        finishExitCode = 3,
+                        resultEnvParam = listOf(ResultEnvParam(SrcType.STD_OUT, "CAPTURED")),
+                    ),
+                    sh("echo never-runs"),
+                ),
+            )
+
+        assertFalse(hadError, out)
+        assertContains(out, "[ENV ] CAPTURED=captured")
+        assertFalse("never-runs" in out, out)
     }
 
     @Test
