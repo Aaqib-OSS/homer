@@ -256,12 +256,56 @@ class DispatchTest : E2eTestBase() {
         }
 
     @Test
-    fun `a dispatch whose target agent is gone masks the answer (fail closed)`() =
+    fun `a dispatch-bound answer masked by its registration snapshot survives the target losing the secret flag`() =
         runBlocking {
             // A dispatchable target the suite creates itself, so its definition can be rewritten
             // mid-test without touching a shared fixture.
-            val target = HomerApi.uniqueAgentName("gone-echo")
+            val target = HomerApi.uniqueAgentName("secret-repair")
             assertEquals(HttpStatusCode.Created, HomerApi.createAgent(target).status)
+            assertEquals(
+                HttpStatusCode.OK,
+                HomerApi
+                    .putFile(
+                        target,
+                        "agent.yaml",
+                        """
+                        name: $target
+                        description: Created by the E2E suite as a dispatch target
+                        dispatch:
+                          enabled: true
+                        commands:
+                          - !<cmd>
+                            cmd: [echo, never-runs]
+                        inputs:
+                          - paramName: message
+                            envName: MESSAGE
+                            src: query
+                            type: ANY
+                            required: true
+                            secret: true
+                        """.trimIndent() + "\n",
+                    ).status,
+            )
+
+            val askerId = HomerApi.startRun("dispatch-to-input", query = mapOf("target" to target))
+            val group =
+                Awaits.awaitNotNull("PENDING group registered by process $askerId") {
+                    HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
+                }
+            assertEquals(target, group.agentName)
+            assertEquals("message", group.answerParam)
+
+            val members =
+                Awaits.awaitNotNull("the two OPEN members of group ${group.id}") {
+                    val byId = HomerApi.questions(processId = askerId).questions.associateBy { it.id }
+                    group.questionIds
+                        .map { byId[it] }
+                        .takeIf { found -> found.all { it != null && it.status == "OPEN" } }
+                        ?.map { it!! }
+                }
+
+            // The read rule masks by the flags captured at registration plus the target's
+            // current ones (ADR-0052), so the snapshot alone must keep the answer masked.
             assertEquals(
                 HttpStatusCode.OK,
                 HomerApi
@@ -286,55 +330,6 @@ class DispatchTest : E2eTestBase() {
                     ).status,
             )
 
-            val askerId = HomerApi.startRun("dispatch-to-input", query = mapOf("target" to target))
-            val group =
-                Awaits.awaitNotNull("PENDING group registered by process $askerId") {
-                    HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
-                }
-            assertEquals(target, group.agentName)
-            assertEquals("message", group.answerParam)
-
-            val members =
-                Awaits.awaitNotNull("the two OPEN members of group ${group.id}") {
-                    val byId = HomerApi.questions(processId = askerId).questions.associateBy { it.id }
-                    group.questionIds
-                        .map { byId[it] }
-                        .takeIf { found -> found.all { it != null && it.status == "OPEN" } }
-                        ?.map { it!! }
-                }
-
-            // The target leaves the catalog before the answer: the refused definition never
-            // loads, so the stored answer must mask on read, not fall back (ADR-0047).
-            assertEquals(
-                HttpStatusCode.OK,
-                HomerApi
-                    .putFile(
-                        target,
-                        "agent.yaml",
-                        """
-                        name: $target
-                        description: Never loads — a captured result chooses the LLM executable, which the load-time checks refuse
-                        commands:
-                          - !<cmd>
-                            label: fetch
-                            cmd: [echo, never-runs]
-                            resultEnvParam:
-                              - src: STD_OUT
-                                envName: TOOL
-                          - !<claude>
-                            label: run
-                            cmd: "{{TOOL}}"
-                            prompt: !<prompt>
-                              prompt: never runs
-                            options: {}
-                        """.trimIndent() + "\n",
-                    ).status,
-            )
-            assertFalse(
-                HomerApi.agents().agents.any { it.name == target },
-                "the refused definition must leave the catalog",
-            )
-
             // One member answered while the group still waits on the other: a settled dispatch
             // retires its bound question (ADR-0021), so only this member row can serve the answer.
             val answer = "gone-${System.nanoTime()}"
@@ -347,7 +342,7 @@ class DispatchTest : E2eTestBase() {
                         .questions
                         .firstOrNull { it.id == members[0].id && it.status == "ANSWERED" }
                 }
-            assertEquals("***", listed.answer, "an unknown target agent must mask the answer: $listed")
+            assertEquals("***", listed.answer, "the registration snapshot must keep the answer masked: $listed")
         }
 
     @Test
