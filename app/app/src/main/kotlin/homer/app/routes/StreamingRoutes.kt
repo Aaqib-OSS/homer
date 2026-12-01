@@ -384,9 +384,8 @@ private suspend fun ApplicationCall.withSseSlot(
 ) {
     val key = callerKey()
     if (!limiter.tryAcquire(key)) {
-        response.header(HttpHeaders.CacheControl, "no-store")
         response.header(HttpHeaders.RetryAfter, "1")
-        respond(HttpStatusCode.TooManyRequests)
+        respondNoStore(HttpStatusCode.TooManyRequests)
         return
     }
     try {
