@@ -1,5 +1,7 @@
 package homer.app.infra
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.jayway.jsonpath.DocumentContext
 import homer.app.exceptions.PayloadSchemaValidationException
 import homer.app.exceptions.QueryParamValidationException
@@ -43,6 +45,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -53,6 +56,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 /**
  * Unit tests for AgentInputResolver
@@ -509,10 +513,13 @@ class AgentInputResolverTest {
         }
     }
 
-    // Unlike `resultEnvParam` and `queryParams`, a shed does not skip sibling inputs: the input after the
-    // shed one is still resolved and mapped, only the shed parameter's own value is dropped.
+    // Unlike `resultEnvParam` and `queryParams`, a shed does not skip sibling inputs: the following input's own
+    // jsonPath evaluation still runs, and sheds at the same saturated pool — its WARN names it; a skip guard would not.
     @Test
-    fun `a shed jsonPath input drops only its own value when lenient - a following input still resolves`() {
+    fun `a shed jsonPath input drops only its own value when lenient - a following jsonPath input is still evaluated`() {
+        val resolverLogger = LoggerFactory.getLogger(AgentInputResolver::class.java) as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        resolverLogger.addAppender(appender)
         val agent =
             bodyAgent(
                 Param(
@@ -527,7 +534,7 @@ class AgentInputResolverTest {
                     envName = "TAG",
                     type = ParamType.ANY,
                     required = false,
-                    transformer = Transformer.Pass,
+                    transformer = Transformer.JsonPath("$.id"),
                 ),
             )
         val release = CountDownLatch(1)
@@ -538,7 +545,7 @@ class AgentInputResolverTest {
             assertTimeoutPreemptively(Duration.ofSeconds(30)) {
                 val result =
                     resolver.resolveDebug(
-                        createParameters(mapOf("config" to """{"id":"alpha"}""", "tag" to "plain")),
+                        createParameters(mapOf("config" to """{"id":"alpha"}""", "tag" to """{"id":"beta"}""")),
                         null,
                         emptyMap(),
                         agent,
@@ -546,10 +553,17 @@ class AgentInputResolverTest {
                     )
 
                 assertFalse(result.containsKey("CONFIG"), "the shed input's value must be dropped")
-                assertEquals("plain", result["TAG"], "a following input must still resolve after a shed")
+                assertFalse(result.containsKey("TAG"), "the follower sheds at the same saturated pool, so it is dropped too")
+                val logged = appender.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
+                assertTrue(
+                    logged.any { it.contains("'tag'") },
+                    "the follower's own evaluation must still run after the shed, not be skipped: $logged",
+                )
+                assertTrue(logged.none { it.contains("beta") }, "the WARN must not carry the document content: $logged")
             }
         } finally {
             release.countDown()
+            resolverLogger.detachAppender(appender)
         }
     }
 
