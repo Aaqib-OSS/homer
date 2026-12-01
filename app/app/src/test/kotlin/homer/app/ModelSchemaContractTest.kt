@@ -54,7 +54,7 @@ class ModelSchemaContractTest {
         // pin the two accepted forms against the shipped schema and the model here. See ADR-0037.
         val validator = AgentSchemaValidator()
 
-        for (raw in listOf("true", "false", "\"@SYSENV:CRON_ENABLED\"")) {
+        for (raw in listOf("true", "false", "\"TRUE\"", "\"False\"", "\"@SYSENV:CRON_ENABLED\"")) {
             val fromJson = JSON.decodeFromString<Agent>(cronProbeJson(raw))
             val fromYaml = Yaml.default.decodeFromString(Agent.serializer(), cronProbeYaml(raw))
             for (agent in listOf(fromJson, fromYaml)) {

@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-11
 deciders: Lukáš Vlk
-amended: 2026-10-09, 2026-11-21
+amended: 2026-10-09, 2026-11-21, 2026-12-01
 ---
 # ADR-0037: Grants-based authorization replaces path allowlists
 
