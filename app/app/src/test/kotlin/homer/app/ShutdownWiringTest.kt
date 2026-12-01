@@ -22,6 +22,8 @@ import io.mockk.verifyOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -187,6 +189,11 @@ class ShutdownWiringTest {
 
                 scopeJob.cancel()
                 sweepJobs.forEach { assertTrue(it.isCancelled, "a sweep job outlived the application scope") }
+
+                // Cancellation is not completion: the drain joins every non-excluded scope child, so a
+                // sweep still running when it opens burns the whole window. ADR-0102.
+                val joined = withTimeoutOrNull(1_000) { sweepJobs.joinAll() }
+                assertTrue(joined != null, "a sweep job had not finished 1s after the application scope was cancelled")
             }
         }
     }

@@ -89,8 +89,10 @@ admission plus a `503` refusal**.
   > database maintenance, dispatch and continuation sweeps start on the application scope, not on an
   > inline scope of their own, and each is stopped before the drain begins (database maintenance with
   > the new `stopMaintenance()`; `close()` still cancels it). A fifth sweep added the same way is
-  > therefore cancelled by cancelling the scope, and one whose `stop()` is dropped from the drain
-  > still cannot make the drain join a loop that never ends.
+  > therefore cancelled with the scope, so nothing outlives it. Parentage is not an exemption from
+  > the invariant above, though: the drain joins every child it does not find in `excluded`, so each
+  > sweep's `stop()` (or `stopMaintenance()`) must still run before it — a sweep whose stop is
+  > dropped burns the whole `shutdownDrainSec` window on a loop that never ends.
 - **The consumers.** `RunnerRegistry.consumerJobs()` exposes the consumer and heartbeat-sweeper loops
   `start` launched, and the drain excludes them from what it joins — their `while (isActive)` loops
   never complete on their own, so counting them would make every drain burn its whole budget.
