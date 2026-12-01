@@ -19,11 +19,20 @@ import io.mockk.mockkConstructor
 import io.mockk.unmockkAll
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
+import org.koin.core.qualifier.named
+import org.koin.ktor.ext.get
 import java.io.File
+import kotlin.system.measureTimeMillis
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * The shutdown drain's wiring (`subscribeShutdownDrain`): `ApplicationStopping` must stop the background services,
@@ -79,6 +88,7 @@ class ShutdownWiringTest {
         mockkConstructor(ActiveSessionsRegistry::class)
         every { anyConstructed<ActiveSessionsRegistry>().closeAll() } answers { callOriginal() }
         mockkConstructor(DatabaseService::class)
+        every { anyConstructed<DatabaseService>().stopMaintenance() } answers { callOriginal() }
         every { anyConstructed<DatabaseService>().close() } answers { callOriginal() }
     }
 
@@ -110,11 +120,15 @@ class ShutdownWiringTest {
         verify(exactly = 1) { anyConstructed<WorkspacePurgeService>().stop() }
         verify(exactly = 1) { anyConstructed<DispatchSweepService>().stop() }
         verify(exactly = 1) { anyConstructed<ContinuationSweepService>().stop() }
+        // The hourly loop is stopped before the drain, which would otherwise join it.
+        verify(exactly = 1) { anyConstructed<DatabaseService>().stopMaintenance() }
         // closeAll() is the drain's observable end: it runs after the in-flight join.
         verify(exactly = 1) { anyConstructed<ActiveSessionsRegistry>().closeAll() }
         verify(exactly = 1) { anyConstructed<DatabaseService>().close() }
 
         verifyOrder {
+            // Every sweep is cancelled before the drain opens (ADR-0102) ...
+            anyConstructed<DatabaseService>().stopMaintenance()
             // The drain's end is `closeAll`: the claim-queue consumers keep claiming until it
             // runs, and only then are they stopped (ADR-0066, ADR-0102).
             anyConstructed<ActiveSessionsRegistry>().closeAll()
@@ -122,5 +136,76 @@ class ShutdownWiringTest {
             // The database closes last, once in-flight writes have drained (ADR-0020).
             anyConstructed<DatabaseService>().close()
         }
+    }
+
+    /**
+     * The four startup sweeps are children of the application scope and die with it, so no fifth sweep
+     * added the same way can outlive the scope (ADR-0102). Each `start` is captured with `callOriginal()`,
+     * which keeps the real loop: a sweep left running would burn the drain window.
+     */
+    @Test
+    fun `the four startup sweeps are children of the application scope and are cancelled with it`() {
+        val purgeScopes = mutableListOf<CoroutineScope>()
+        val maintenanceScopes = mutableListOf<CoroutineScope>()
+        val dispatchScopes = mutableListOf<CoroutineScope>()
+        val continuationScopes = mutableListOf<CoroutineScope>()
+        val sweepJobs = mutableListOf<Job>()
+
+        mockkConstructor(WorkspacePurgeService::class)
+        every { anyConstructed<WorkspacePurgeService>().start(capture(purgeScopes)) } answers {
+            callOriginal().also { sweepJobs += it }
+        }
+        mockkConstructor(DatabaseService::class)
+        every { anyConstructed<DatabaseService>().startMaintenance(capture(maintenanceScopes), any()) } answers {
+            callOriginal().also { sweepJobs += it }
+        }
+        mockkConstructor(DispatchSweepService::class)
+        every { anyConstructed<DispatchSweepService>().start(capture(dispatchScopes)) } answers {
+            callOriginal().also { sweepJobs += it }
+        }
+        mockkConstructor(ContinuationSweepService::class)
+        every { anyConstructed<ContinuationSweepService>().start(capture(continuationScopes)) } answers {
+            callOriginal().also { sweepJobs += it }
+        }
+
+        testApplication {
+            application {
+                configureServer(config())
+                val applicationScope = get<CoroutineScope>(qualifier = named("applicationScope"))
+
+                listOf(purgeScopes, maintenanceScopes, dispatchScopes, continuationScopes).forEach { captured ->
+                    assertEquals(1, captured.size, "each sweep is started exactly once")
+                    assertSame(applicationScope, captured.single(), "a sweep was started on an inline scope")
+                }
+                assertEquals(4, sweepJobs.size, "four sweep jobs are launched at boot")
+
+                val scopeJob = applicationScope.coroutineContext.job
+                sweepJobs.forEach { job ->
+                    assertSame(scopeJob, job.parent, "a sweep job has no application scope as its parent")
+                    assertTrue(scopeJob.children.contains(job), "a sweep job is not a child of the application scope")
+                }
+
+                scopeJob.cancel()
+                sweepJobs.forEach { assertTrue(it.isCancelled, "a sweep job outlived the application scope") }
+            }
+        }
+    }
+
+    @Test
+    fun `the drain does not wait out its window for a stopped sweep`() {
+        val config = config().let { it.copy(server = it.server.copy(shutdownDrainSec = 30)) }
+
+        val elapsed =
+            measureTimeMillis {
+                testApplication {
+                    application { configureServer(config) }
+                    // Leaving the block stops the engine, which fires ApplicationStopping — the drain.
+                }
+            }
+
+        assertTrue(
+            elapsed < 10_000,
+            "an idle drain must return well under its ${config.server.shutdownDrainSec}s window; took ${elapsed}ms",
+        )
     }
 }

@@ -14,6 +14,7 @@
 - **Added: an `ask_claude` example agent** — Answers one question with Claude on a token from `claude setup-token`, which the compose stack hands to that agent only; for personal use.
 - **Added: `cron.enabled` turns one agent's schedule off per deployment** — A literal boolean or one `@SYSENV:` reference, resolved at agent load; a schedule that is off fires nothing and is served as `enabled: false`, while manual runs are unaffected.
 - **Security: JsonPath result, query and input-parameter transformers are evaluated under a time bound** — A path whose filter exceeds it, or finds the evaluation pool busy, omits its value instead of pinning a CPU; on an input parameter the omitted value reads as invalid (CWE-1333, CWE-400). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Fixed: the startup sweeps run on the application scope** — The workspace purge, database maintenance, dispatch and continuation sweeps are children of it and are stopped before the shutdown drain, so cancelling the scope cancels them. See [ADR-0102](docs/adr/0102-shutdown-drain-waits-for-descendant-runs.md).
 
 ### Console
 

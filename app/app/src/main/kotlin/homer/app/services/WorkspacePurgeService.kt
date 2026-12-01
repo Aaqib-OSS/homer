@@ -31,14 +31,17 @@ class WorkspacePurgeService(
 
     private var job: Job? = null
 
-    fun start(scope: CoroutineScope) {
-        job =
+    /** Launches the loop on [scope]; returns the job so a caller can watch it end with the scope. */
+    fun start(scope: CoroutineScope): Job {
+        val started =
             scope.launch {
                 while (isActive) {
                     delay(60_000L)
                     purgeExpired()
                 }
             }
+        job = started
+        return started
     }
 
     fun stop() {

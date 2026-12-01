@@ -740,6 +740,16 @@ class WorkspacePurgeServiceTest {
         }
 
     @Test
+    fun `start returns the launched job and stop cancels it`() =
+        runTest {
+            val job = service.start(backgroundScope)
+
+            assertTrue(job.isActive)
+            service.stop()
+            assertTrue(job.isCancelled)
+        }
+
+    @Test
     fun `a sweep that retained files logs the retained count`() =
         runTest {
             val projectRoot = Files.createTempDirectory("homer-test")
