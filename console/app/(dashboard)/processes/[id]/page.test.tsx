@@ -3,7 +3,8 @@ import { act, render, screen } from '@testing-library/react';
 import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
-import ProcessDetailPage, { parseProcessId } from './page';
+import { parseProcessId } from '@/lib/utils/process';
+import ProcessDetailPage from './page';
 import type { ProcessInfo } from '@/types/homer';
 
 // Children that pull query hooks / auth context / Radix state irrelevant
@@ -465,7 +466,7 @@ describe('ProcessDetailPage with an unusable route id', () => {
     flowUseProcessesMock.mockReturnValue({ data: undefined });
   });
 
-  it.each(['abc', '0', '-1', '1.5', '1e3', ' 7', '9007199254740993'])(
+  it.each(['abc', '0', '-1', '1.5', '1e3', ' 7', '9007199254740993', '01', '+7', '007'])(
     'renders not found for %s without asking the API for it',
     (id) => {
       render(<ProcessDetailPage params={fulfilledParams(id)} />);
@@ -505,7 +506,9 @@ describe('parseProcessId properties', () => {
     await fc.assert(
       fc.property(fc.stringMatching(/^[-+0]*[0-9]{1,25}e?[0-9]{0,3}$/), (raw) => {
         const id = parseProcessId(raw);
-        return id === null || parseProcessId(String(id)) === id;
+        // Accepted inputs are canonical decimals only: a loosened gate (leading
+        // zeros, a `+` sign) must fail here, not silently roundtrip.
+        return id === null || (/^[1-9]\d*$/.test(raw) && parseProcessId(String(id)) === id);
       }),
     );
   });

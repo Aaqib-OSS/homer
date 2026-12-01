@@ -19,6 +19,7 @@ import { BackButton } from '@/components/layout/back-button';
 import { ExternalLink } from 'lucide-react';
 import { formatCost } from '@/lib/utils/format';
 import { costSourceLabel, costSourceTitle } from '@/lib/utils/cost-source';
+import { parseProcessId } from '@/lib/utils/process';
 import {
   Dialog,
   DialogContent,
@@ -338,13 +339,6 @@ function ExecutionsCard({ process, processId, now, expansion, download, lg, onTo
       </CardContent>
     </Card>
   );
-}
-
-/** A run id is a positive safe integer; `abc`, `0`, `-1`, `1.5` and `1e3` are not. */
-export function parseProcessId(raw: string): number | null {
-  if (!/^[1-9]\d*$/.test(raw)) return null;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) ? id : null;
 }
 
 /** What an unusable route id shows: not found, with the raw id never echoed. */
