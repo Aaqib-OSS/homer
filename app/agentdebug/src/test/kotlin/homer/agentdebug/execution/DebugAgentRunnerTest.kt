@@ -157,6 +157,26 @@ class DebugAgentRunnerTest {
     }
 
     @Test
+    fun `a non-zero exit that is not the finishExitCode fails the run even with a finishExitCode set`() {
+        val (hadError, out) = run(listOf(sh("exit 4", finishExitCode = 3), sh("echo never-runs")))
+
+        assertTrue(hadError, out)
+        assertContains(out, "[ERROR] Command failed with exit=4. Stopping.")
+        assertContains(out, "[INFO] Done: 1 executed, 0 skipped")
+        assertFalse("never-runs" in out, out)
+    }
+
+    @Test
+    fun `a zero exit at a zero finishExitCode finishes the run instead of carrying on`() {
+        val (hadError, out) = run(listOf(sh("exit 0", finishExitCode = 0), sh("echo never-runs")))
+
+        assertFalse(hadError, out)
+        assertContains(out, "[INFO] finishExitCode=0 reached. Finishing run.")
+        assertContains(out, "[INFO] Done: 1 executed, 0 skipped")
+        assertFalse("never-runs" in out, out)
+    }
+
+    @Test
     fun `continueIfFail carries a finishExitCode exit on to the next step`() {
         val (hadError, out) =
             run(listOf(sh("exit 3", continueIfFail = true, finishExitCode = 3), sh("echo next-runs")))

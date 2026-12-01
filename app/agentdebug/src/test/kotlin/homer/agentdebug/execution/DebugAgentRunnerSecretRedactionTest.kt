@@ -6,6 +6,8 @@ import homer.app.models.ClaudeCmdOptions
 import homer.app.models.Command
 import homer.app.models.LlmEscalation
 import homer.app.models.LlmPrompt
+import homer.app.models.Param
+import homer.app.models.ParamSource
 import homer.app.models.ResultEnvParam
 import homer.app.models.SrcType
 import homer.app.models.When
@@ -103,12 +105,15 @@ class DebugAgentRunnerSecretRedactionTest {
 
     /**
      * A real (non-dry) run of [commands] against a config whose `globalEnv` is [globalEnvYaml];
-     * returns `run()`'s error flag and everything printed.
+     * returns `run()`'s error flag and everything printed. [inputs] declares the agent's inputs and
+     * [inputMap] supplies their values (keyed by `paramName`, passed straight to the workspace env).
      */
     private fun realRun(
         tempDir: Path,
         commands: List<Command>,
         globalEnvYaml: String = "  TOKEN: \"@SYSENV:REPO_TOKEN\"",
+        inputs: List<Param>? = null,
+        inputMap: Map<String, String> = emptyMap(),
     ): Pair<Boolean, String> {
         val configPath = tempDir.resolve("app.yaml")
         configPath.writeText(
@@ -124,9 +129,9 @@ class DebugAgentRunnerSecretRedactionTest {
         val runner =
             DebugAgentRunner(
                 appConfig = appConfig,
-                agent = Agent(name = "redaction-agent", commands = commands),
+                agent = Agent(name = "redaction-agent", inputs = inputs, commands = commands),
                 envOverrides = mapOf("REPO_TOKEN" to secret),
-                inputMap = emptyMap(),
+                inputMap = inputMap,
                 dryRun = false,
                 keepWorkspace = false,
                 cmdIndex = null,
@@ -186,6 +191,52 @@ class DebugAgentRunnerSecretRedactionTest {
 
         val envLines = out.lines().filter { it.startsWith("[ENV ]") }
         assertContains(envLines.single(), "CAPTURED=***")
+        assertFalse(envLines.any { secret in it }, out)
+    }
+
+    @Test
+    fun `a real run masks a declared secret input supplied via inputMap and captured through resultEnvParam`(
+        @TempDir tempDir: Path,
+    ) {
+        val (_, out) =
+            realRun(
+                tempDir,
+                listOf(
+                    Command.Cmd(
+                        cmd = listOf("sh", "-c", "printf %s \"\$TOKEN\""),
+                        label = "capture",
+                        resultEnvParam = listOf(ResultEnvParam(SrcType.STD_OUT, "CAPTURED")),
+                    ),
+                ),
+                inputs = listOf(Param(paramName = "TOKEN", src = ParamSource.QUERY, secret = true)),
+                inputMap = mapOf("TOKEN" to secret),
+            )
+
+        val envLines = out.lines().filter { it.startsWith("[ENV ]") }
+        assertContains(envLines.single(), "CAPTURED=***")
+        assertFalse(envLines.any { secret in it }, out)
+    }
+
+    @Test
+    fun `a real run masks an embedded secret captured through resultEnvParam in its ENV line`(
+        @TempDir tempDir: Path,
+    ) {
+        val (_, out) =
+            realRun(
+                tempDir,
+                listOf(
+                    Command.Cmd(
+                        cmd = listOf("sh", "-c", "printf %s \"\$HEADER\""),
+                        label = "capture",
+                        resultEnvParam = listOf(ResultEnvParam(SrcType.STD_OUT, "CAPTURED")),
+                    ),
+                ),
+                globalEnvYaml = "  HEADER: \"Bearer @SYSENV:REPO_TOKEN\"",
+            )
+
+        val envLines = out.lines().filter { it.startsWith("[ENV ]") }
+        // Either needle can win the fold: the whole "Bearer …" value or the bare token inside it.
+        assertContains(envLines.single(), "***")
         assertFalse(envLines.any { secret in it }, out)
     }
 
