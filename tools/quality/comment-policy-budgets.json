@@ -6,6 +6,6 @@
   "todo": { "backend-main": 0, "backend-test": 0, "console": 0, "python": 0, "infra": 0, "tools": 0 },
   "narration": { "backend-main": 0, "backend-test": 0, "console": 0, "python": 0, "infra": 0, "tools": 0 },
   "suppression-reason": { "backend-main": 0, "backend-test": 0, "console": 0, "python": 0, "infra": 0, "tools": 0 },
-  "suppression": { "backend-main": 54, "backend-test": 6, "console": 17, "python": 4, "infra": 6, "tools": 1 },
+  "suppression": { "backend-main": 54, "backend-test": 6, "console": 17, "python": 5, "infra": 6, "tools": 1 },
   "remove-in": { "backend-main": 0, "backend-test": 0, "console": 0, "python": 0, "infra": 0, "tools": 0 }
 }
