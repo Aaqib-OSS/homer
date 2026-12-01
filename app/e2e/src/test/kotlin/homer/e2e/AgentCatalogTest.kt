@@ -61,6 +61,8 @@ class AgentCatalogTest : E2eTestBase() {
                     "workspace-keep",
                     "asker",
                     "dispatcher",
+                    "secret-dispatcher",
+                    "secret-echo",
                     "group-dispatcher",
                     "conditional",
                     "timeout-cmd",

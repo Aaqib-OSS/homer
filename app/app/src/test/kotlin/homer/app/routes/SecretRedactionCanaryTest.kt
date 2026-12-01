@@ -485,11 +485,60 @@ class SecretRedactionCanaryTest {
         assertTrue(mcpToolFailed("""{"jsonrpc":"2.0","id":1,"result":{"isError":true}}"""))
         assertFalse(mcpToolFailed("""{"jsonrpc":"2.0","id":1,"result":{"content":[]}}"""))
         assertFalse(mcpToolFailed("""{"id":1,"error":"a stored run error"}"""))
+        // `/mcp/questions` answers in SSE mode: a failure framed inside the `data:` envelope is one too.
+        assertTrue(
+            mcpToolFailed(
+                """event: message
+data: {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad"}}
+
+: heartbeat
+
+""",
+            ),
+        )
+        assertTrue(mcpToolFailed("""data: {"jsonrpc":"2.0","id":1,"result":{"isError":true}}"""))
+        assertFalse(
+            mcpToolFailed(
+                """event: message
+data: {"jsonrpc":"2.0","id":1,"result":{"content":[]}}
+
+""",
+            ),
+        )
+        // A reply split across two `data:` lines of one frame is still one message.
+        assertTrue(
+            mcpToolFailed(
+                """data: {"jsonrpc":"2.0","id":1,
+data: "error":{"code":-32602,"message":"bad"}}
+
+""",
+            ),
+        )
     }
 
-    /** Whether [body] is a JSON-RPC `error` reply or a tool result flagged `isError`; both still answer `200`. */
-    private fun mcpToolFailed(body: String): Boolean {
-        val reply = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return false
+    /**
+     * Whether [body] is a JSON-RPC `error` reply or a tool result flagged `isError`; both still answer `200`.
+     * The `/mcp/questions` row answers in SSE mode, so its `data:` frames are unwrapped first — otherwise a
+     * failure reply framed as SSE parses as nothing and the guard passes without having read the answer.
+     */
+    private fun mcpToolFailed(body: String): Boolean = sseJsonMessages(body).any(::jsonRpcReplyFailed)
+
+    /** [body]'s JSON-RPC messages: one per SSE frame's `data:` lines when it is SSE-framed, else the body alone. */
+    private fun sseJsonMessages(body: String): List<String> {
+        val messages =
+            body.trim().split(Regex("\n\r?\n")).mapNotNull { frame ->
+                frame
+                    .lineSequence()
+                    .filter { it.startsWith("data:") }
+                    .joinToString("\n") { it.removePrefix("data:").trim() }
+                    .takeIf { it.isNotEmpty() }
+            }
+        return messages.ifEmpty { listOf(body.trim()) }
+    }
+
+    /** Whether [message] is a JSON-RPC `error` reply or a tool result flagged `isError`. */
+    private fun jsonRpcReplyFailed(message: String): Boolean {
+        val reply = runCatching { json.parseToJsonElement(message).jsonObject }.getOrNull() ?: return false
         val flagged = (reply["result"] as? JsonObject)?.get("isError")?.jsonPrimitive?.boolean == true
         return flagged || ("jsonrpc" in reply && "error" in reply)
     }

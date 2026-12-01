@@ -412,8 +412,10 @@ detail page:
   field is always available
 - Open questions bound to a dispatch can be cancelled (with a confirmation
   prompt); cancelling expires the question and the target agent never starts
-- Answered questions show the submitted answer; questions whose run
-  ended unanswered grey out as **Expired**
+- Answered questions show the submitted answer (a dispatch-bound answer
+  whose `answerParam` is a `secret: true` input of the target shows `***`,
+  as on `/dispatches`); questions whose run ended unanswered grey out as
+  **Expired**
 - The panel updates live via the `question.asked` / `question.answered` /
   `question.expired` SSE events; answering an already-answered question
   (e.g. from a stale second window) surfaces an inline conflict notice

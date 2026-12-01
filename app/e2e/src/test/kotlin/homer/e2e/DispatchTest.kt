@@ -138,6 +138,59 @@ class DispatchTest : E2eTestBase() {
         }
 
     @Test
+    fun `a dispatch-bound answer that fills a secret target input is masked on every read outlet`() =
+        runBlocking {
+            val askerId = HomerApi.startRun("secret-dispatcher")
+
+            val dispatch =
+                Awaits.awaitNotNull("PENDING dispatch registered by process $askerId") {
+                    HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
+                }
+            assertEquals("secret-echo", dispatch.agentName)
+            assertEquals("message", dispatch.answerParam)
+
+            // The asker's script is still polling its own question, so the answer lands while it runs.
+            val answer = "whisper-${System.nanoTime()}"
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(dispatch.questionId, answer).status)
+
+            val fired =
+                Awaits.awaitNotNull("dispatch ${dispatch.id} to fire") {
+                    HomerApi
+                        .dispatches()
+                        .dispatches
+                        .firstOrNull { it.id == dispatch.id && it.status == "DISPATCHED" && it.dispatchedProcessId != null }
+                }
+            val target = Awaits.awaitTerminal(fired.dispatchedProcessId!!)
+            assertEquals("FINISHED", target.status, "the secret-input target must run: ${target.failureReason}")
+            assertEquals("***", target.inputParams["MESSAGE"], "the target run's status must mask the secret input")
+            assertTrue(
+                HomerApi.artifact(target.id, "cmd_0.out").bodyAsText().contains("got: $answer"),
+                "the target run itself must still receive the real value",
+            )
+
+            // Read outlet: the questions list.
+            val listed =
+                Awaits.awaitNotNull("ANSWERED question ${dispatch.questionId}") {
+                    HomerApi
+                        .questions(processId = askerId)
+                        .questions
+                        .firstOrNull { it.id == dispatch.questionId && it.status == "ANSWERED" }
+                }
+            assertEquals("***", listed.answer, "the questions list must mask the answer: $listed")
+
+            // Read outlets: the asking run's callback poll and its question MCP tool — the fixture
+            // script drives both with the run's own callback token and prints them to its stdout.
+            Awaits.awaitTerminal(askerId)
+            val askerOut = HomerApi.artifact(askerId, "cmd_0.out").bodyAsText()
+            assertTrue(askerOut.contains("poll: ***"), "the callback poll must mask the answer: $askerOut")
+            assertTrue(
+                askerOut.contains("The operator answered question ${dispatch.questionId}: ***"),
+                "the question tool must mask the answer: $askerOut",
+            )
+            assertFalse(askerOut.contains(answer), "no asking-run outlet may serve the plaintext answer: $askerOut")
+        }
+
+    @Test
     fun `grouped ask-and-dispatch starts its target once, after the last of its answers`() =
         runBlocking {
             val askerId = HomerApi.startRun("group-dispatcher")
