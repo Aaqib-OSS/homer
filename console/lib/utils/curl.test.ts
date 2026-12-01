@@ -196,7 +196,7 @@ describe('generateAgentCurlCommand properties', () => {
     fc.assert(
       fc.property(breaking, breaking, nonBlank, (name, value, ok) => {
         const cmd = generateAgentCurlCommand('foo', {
-          headers: { [name]: 'v', [value]: 'v', 'X-Ok': ok },
+          headers: { [name]: 'v', 'X-Bad': value, 'X-Ok': ok },
         });
         expect(headerArgs(cmd)).toEqual([AUTH, `X-Ok: ${ok}`]);
       }),
