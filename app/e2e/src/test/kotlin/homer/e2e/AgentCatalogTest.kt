@@ -13,15 +13,9 @@ import homer.e2e.support.SseCollector
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
-import io.ktor.client.request.put
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.TextContent
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.encodeToString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -61,6 +55,8 @@ class AgentCatalogTest : E2eTestBase() {
                     "workspace-keep",
                     "asker",
                     "dispatcher",
+                    "secret-dispatcher",
+                    "secret-echo",
                     "group-dispatcher",
                     "conditional",
                     "timeout-cmd",
@@ -167,22 +163,22 @@ class AgentCatalogTest : E2eTestBase() {
     @Test
     fun `agent create duplicate and invalid names map to 201 409 400`() =
         runBlocking {
-            val name = uniqueAgentName("created")
-            val created = createAgent(name)
+            val name = HomerApi.uniqueAgentName("created")
+            val created = HomerApi.createAgent(name)
             assertEquals(HttpStatusCode.Created, created.status)
             assertEquals(name, HomerApi.decode<CreateAgentResponse>(created).name)
             // create() writes a template agent.yaml and reloads — visible immediately.
             assertTrue(HomerApi.agents().agents.any { it.name == name })
 
-            assertEquals(HttpStatusCode.Conflict, createAgent("echo").status)
-            assertEquals(HttpStatusCode.BadRequest, createAgent("has spaces").status)
+            assertEquals(HttpStatusCode.Conflict, HomerApi.createAgent("echo").status)
+            assertEquals(HttpStatusCode.BadRequest, HomerApi.createAgent("has spaces").status)
         }
 
     @Test
     fun `files API writes validates deletes and refuses to drop the definition`() =
         runBlocking {
-            val name = uniqueAgentName("files")
-            assertEquals(HttpStatusCode.Created, createAgent(name).status)
+            val name = HomerApi.uniqueAgentName("files")
+            assertEquals(HttpStatusCode.Created, HomerApi.createAgent(name).status)
 
             val listing: FileList = HomerApi.decode(E2e.client.get("/api/v1/agents/$name/files"))
             assertTrue(listing.entries.any { it.path == "agent.yaml" }, "created agent must have a template agent.yaml")
@@ -190,13 +186,13 @@ class AgentCatalogTest : E2eTestBase() {
             val template: FileContent = HomerApi.decode(E2e.client.get("/api/v1/agents/$name/files/agent.yaml"))
             assertTrue(template.content.contains(name))
 
-            val invalid = putFile(name, "agent.yaml", "name: $name\ncommands: not-a-list\n")
+            val invalid = HomerApi.putFile(name, "agent.yaml", "name: $name\ncommands: not-a-list\n")
             assertEquals(HttpStatusCode.UnprocessableEntity, invalid.status)
             val schemaError = E2e.json.decodeFromString<SchemaErrorBody>(invalid.bodyAsText())
             assertTrue(schemaError.errors.isNotEmpty())
 
             val valid =
-                putFile(
+                HomerApi.putFile(
                     name,
                     "agent.yaml",
                     """
@@ -209,7 +205,7 @@ class AgentCatalogTest : E2eTestBase() {
                 )
             assertEquals(HttpStatusCode.OK, valid.status)
 
-            assertEquals(HttpStatusCode.OK, putFile(name, "notes.txt", "scratch\n").status)
+            assertEquals(HttpStatusCode.OK, HomerApi.putFile(name, "notes.txt", "scratch\n").status)
             assertEquals(HttpStatusCode.NoContent, E2e.client.delete("/api/v1/agents/$name/files/notes.txt").status)
 
             val refused = E2e.client.delete("/api/v1/agents/$name/files/agent.yaml")
@@ -226,15 +222,15 @@ class AgentCatalogTest : E2eTestBase() {
                   - !<cmd>
                     cmd: [echo, created-agent-ran]
                 """.trimIndent() + "\n"
-            assertEquals(HttpStatusCode.BadRequest, putFile(name, overDeep, validDef).status)
+            assertEquals(HttpStatusCode.BadRequest, HomerApi.putFile(name, overDeep, validDef).status)
             // 8 dirs + agent.yaml = 9 segments: under the 10-segment cap, past
             // MAX_DEPTH — refused only by the new definition-reach gate.
             val underCapOverDeep = (1..8).joinToString("/") { "s$it" } + "/agent.yaml"
-            assertEquals(HttpStatusCode.BadRequest, putFile(name, underCapOverDeep, validDef).status)
-            assertEquals(HttpStatusCode.BadRequest, putFile(name, ".hidden/tool/agent.yaml", validDef).status)
+            assertEquals(HttpStatusCode.BadRequest, HomerApi.putFile(name, underCapOverDeep, validDef).status)
+            assertEquals(HttpStatusCode.BadRequest, HomerApi.putFile(name, ".hidden/tool/agent.yaml", validDef).status)
             assertEquals(
                 HttpStatusCode.OK,
-                putFile(name, ".hidden/tool/notes.txt", "scratch\n").status,
+                HomerApi.putFile(name, ".hidden/tool/notes.txt", "scratch\n").status,
                 "the refusal is definition-only: a plain file under a hidden directory is still writable",
             )
         }
@@ -242,10 +238,10 @@ class AgentCatalogTest : E2eTestBase() {
     @Test
     fun `reload emits an SSE event and a rewritten agent is runnable`() =
         runBlocking {
-            val name = uniqueAgentName("runnable")
-            assertEquals(HttpStatusCode.Created, createAgent(name).status)
+            val name = HomerApi.uniqueAgentName("runnable")
+            assertEquals(HttpStatusCode.Created, HomerApi.createAgent(name).status)
             val valid =
-                putFile(
+                HomerApi.putFile(
                     name,
                     "agent.yaml",
                     """
@@ -275,17 +271,17 @@ class AgentCatalogTest : E2eTestBase() {
     @Test
     fun `files API refuses a definition naming an unlisted host variable and runs one naming a listed one`() =
         runBlocking {
-            val name = uniqueAgentName("sysenv")
-            assertEquals(HttpStatusCode.Created, createAgent(name).status)
+            val name = HomerApi.uniqueAgentName("sysenv")
+            assertEquals(HttpStatusCode.Created, HomerApi.createAgent(name).status)
 
             // JAVA_OPTS is set on the backend but not in the fixture config's agentSysEnvAllowlist.
-            val refused = putFile(name, "agent.yaml", hostRefDefinition(name, "JAVA_OPTS"))
+            val refused = HomerApi.putFile(name, "agent.yaml", hostRefDefinition(name, "JAVA_OPTS"))
             assertEquals(HttpStatusCode.UnprocessableEntity, refused.status)
             val errors = E2e.json.decodeFromString<SchemaErrorBody>(refused.bodyAsText()).errors
             assertTrue(errors.any { "'JAVA_OPTS'" in it }, "the refusal must name the variable: $errors")
             assertFalse(errors.any { "-Xmx" in it }, "the refusal must not carry the variable's value: $errors")
 
-            val listed = putFile(name, "agent.yaml", hostRefDefinition(name, "CONFIG_PATH"))
+            val listed = HomerApi.putFile(name, "agent.yaml", hostRefDefinition(name, "CONFIG_PATH"))
             assertEquals(HttpStatusCode.OK, listed.status)
             val processId = HomerApi.startRun(name)
             assertEquals("FINISHED", Awaits.awaitTerminal(processId).status)
@@ -300,11 +296,11 @@ class AgentCatalogTest : E2eTestBase() {
     @Test
     fun `reload refuses an agent whose onStop holds a runnerCmd the load rules reject`() =
         runBlocking {
-            val name = uniqueAgentName("stopdeny")
-            assertEquals(HttpStatusCode.Created, createAgent(name).status)
+            val name = HomerApi.uniqueAgentName("stopdeny")
+            assertEquals(HttpStatusCode.Created, HomerApi.createAgent(name).status)
             try {
                 // A local onStop runnerCmd loads: the stop phase gets no extra rejection.
-                assertEquals(HttpStatusCode.OK, putFile(name, "agent.yaml", stopRunnerCmdDef(name, "local")).status)
+                assertEquals(HttpStatusCode.OK, HomerApi.putFile(name, "agent.yaml", stopRunnerCmdDef(name, "local")).status)
                 var reload: ReloadResult = HomerApi.decode(E2e.client.post("/api/v1/agents/reload"))
                 // The catalog always holds load-error-sysenv, so the reload is never error-free:
                 // the local onStop runnerCmd must simply add no error of its own.
@@ -317,7 +313,7 @@ class AgentCatalogTest : E2eTestBase() {
                 // An absolute syncToRemote path on an onStop runnerCmd is denied at load, naming the path.
                 assertEquals(
                     HttpStatusCode.OK,
-                    putFile(name, "agent.yaml", stopRunnerCmdDef(name, "local", syncToRemote = "/etc/passwd")).status,
+                    HomerApi.putFile(name, "agent.yaml", stopRunnerCmdDef(name, "local", syncToRemote = "/etc/passwd")).status,
                 )
                 reload = HomerApi.decode(E2e.client.post("/api/v1/agents/reload"))
                 assertTrue(
@@ -326,7 +322,7 @@ class AgentCatalogTest : E2eTestBase() {
                 )
 
                 // An unknown runner alias on an onStop runnerCmd is denied at load, naming the alias.
-                assertEquals(HttpStatusCode.OK, putFile(name, "agent.yaml", stopRunnerCmdDef(name, "ghost")).status)
+                assertEquals(HttpStatusCode.OK, HomerApi.putFile(name, "agent.yaml", stopRunnerCmdDef(name, "ghost")).status)
                 reload = HomerApi.decode(E2e.client.post("/api/v1/agents/reload"))
                 assertTrue(
                     reload.errors.any { name in it && "references unknown runner 'ghost' in a runnerCmd" in it },
@@ -334,7 +330,7 @@ class AgentCatalogTest : E2eTestBase() {
                 )
 
                 // The local-only rule keys on the agent's own runner filter, not the step's runner:.
-                assertEquals(HttpStatusCode.OK, putFile(name, "agent.yaml", offLocalStopRunnerCmdDef(name)).status)
+                assertEquals(HttpStatusCode.OK, HomerApi.putFile(name, "agent.yaml", offLocalStopRunnerCmdDef(name)).status)
                 reload = HomerApi.decode(E2e.client.post("/api/v1/agents/reload"))
                 assertTrue(
                     reload.errors.any { name in it && "contains a runnerCmd command but uses runner 'e2e-ext'" in it },
@@ -343,7 +339,7 @@ class AgentCatalogTest : E2eTestBase() {
             } finally {
                 // A directory that failed to load stays in the catalog as the stale agent, so its
                 // definition stays writable: repair it, or every later reload reports the scan error.
-                putFile(name, "agent.yaml", stopRunnerCmdDef(name, "local"))
+                HomerApi.putFile(name, "agent.yaml", stopRunnerCmdDef(name, "local"))
             }
         }
 
@@ -378,26 +374,4 @@ class AgentCatalogTest : E2eTestBase() {
             runner: local
             execute: echo stop-done
         """.trimIndent() + "\n"
-
-    private var counter = 0
-
-    /** Unique per run: agent dirs persist in the volume between suite runs without `down -v`. */
-    private fun uniqueAgentName(prefix: String): String {
-        counter += 1
-        return "e2e-$prefix-${System.currentTimeMillis()}-$counter"
-    }
-
-    private suspend fun createAgent(name: String): HttpResponse =
-        E2e.client.post("/api/v1/agents") {
-            setBody(TextContent("""{"name":${E2e.json.encodeToString(name)}}""", ContentType.Application.Json))
-        }
-
-    private suspend fun putFile(
-        agent: String,
-        path: String,
-        content: String,
-    ): HttpResponse =
-        E2e.client.put("/api/v1/agents/$agent/files/$path") {
-            setBody(TextContent("""{"content":${E2e.json.encodeToString(content)}}""", ContentType.Application.Json))
-        }
 }

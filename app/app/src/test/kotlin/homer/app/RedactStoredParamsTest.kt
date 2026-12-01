@@ -2,8 +2,13 @@ package homer.app
 
 import homer.app.fixtures.AgentFixtures
 import homer.app.models.Param
+import homer.app.services.Dispatch
+import homer.app.services.DispatchStatus
+import homer.app.services.redactDispatchAnswer
+import homer.app.services.redactStoredParams
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * Redaction of the parameters stored on a dispatch or continuation row, which hold them until an operator answers or
@@ -205,5 +210,92 @@ class RedactStoredParamsTest {
                 storedSecretParamNames = setOf("token"),
             ),
         )
+    }
+
+    // ---------- redactDispatchAnswer ----------
+
+    private fun dispatch(
+        answerParam: String = "answer",
+        secretInputKeys: Set<String>? = emptySet(),
+        secretParamNames: Set<String>? = emptySet(),
+    ) = Dispatch(
+        id = 1,
+        questionId = "q-1",
+        status = DispatchStatus.PENDING,
+        agentName = "handler",
+        answerParam = answerParam,
+        params = emptyMap(),
+        originProcessId = 1,
+        originAgentName = "asker",
+        expiresAt = null,
+        createdAt = 0,
+        secretInputKeys = secretInputKeys,
+        secretParamNames = secretParamNames,
+    )
+
+    @Test
+    fun `the answer is masked when the answerParam is secret in the registration snapshot alone`() {
+        // The target was flipped to `secret: false` since registration; the snapshot keeps the door shut (ADR-0052).
+        val agent = agentWith(Param(paramName = "answer", envName = "ANSWER", secret = false))
+
+        assertEquals(
+            "***",
+            redactDispatchAnswer("tok-secret", dispatch(secretInputKeys = setOf("ANSWER"), secretParamNames = setOf("answer")), agent),
+        )
+    }
+
+    @Test
+    fun `the answer is masked when the answerParam is secret in the current flags alone`() {
+        val agent = agentWith(Param(paramName = "answer", envName = "ANSWER", secret = true))
+
+        assertEquals("***", redactDispatchAnswer("tok-secret", dispatch(), agent))
+    }
+
+    @Test
+    fun `the answer is masked when the answerParam is secret in the snapshot and the current flags`() {
+        val agent = agentWith(Param(paramName = "answer", envName = "ANSWER", secret = true))
+
+        assertEquals(
+            "***",
+            redactDispatchAnswer("tok-secret", dispatch(secretInputKeys = setOf("ANSWER"), secretParamNames = setOf("answer")), agent),
+        )
+    }
+
+    @Test
+    fun `a non-secret answerParam is served in the clear`() {
+        val agent = agentWith(Param(paramName = "answer", envName = "ANSWER", secret = false))
+
+        assertEquals("yes, go", redactDispatchAnswer("yes, go", dispatch(), agent))
+    }
+
+    @Test
+    fun `the answer is masked when the target agent is gone`() {
+        assertEquals("***", redactDispatchAnswer("tok-secret", dispatch(), agent = null))
+    }
+
+    @Test
+    fun `the answer is masked when the dispatch row is gone`() {
+        val agent = agentWith(Param(paramName = "answer", envName = "ANSWER", secret = false))
+
+        assertEquals("***", redactDispatchAnswer("tok-secret", dispatch = null, agent = agent))
+    }
+
+    @Test
+    fun `a pre-snapshot row whose answerParam is undeclared fails closed`() {
+        // A row registered before v16 has no snapshots, so an answerParam absent from the current definition
+        // cannot be proven non-secret and is masked (ADR-0052).
+        val agent = agentWith()
+
+        assertEquals(
+            "***",
+            redactDispatchAnswer("tok-secret", dispatch(secretInputKeys = null, secretParamNames = null), agent),
+        )
+    }
+
+    @Test
+    fun `an unanswered question stays unanswered`() {
+        val agent = agentWith(Param(paramName = "answer", envName = "ANSWER", secret = true))
+
+        assertNull(redactDispatchAnswer(null, dispatch(), agent))
     }
 }

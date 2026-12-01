@@ -157,6 +157,7 @@ internal class QuestionsMcpToolFactory(
                 "Asked the operator question ${question.id} (status OPEN). Poll with " +
                     "check_answer(questionId=\"${question.id}\", waitSec=$CHECK_MAX_WAIT_SEC) until it is ANSWERED.",
                 question,
+                dispatchService.maskedAnswer(question),
             )
         }
 
@@ -216,6 +217,7 @@ internal class QuestionsMcpToolFactory(
                         "check_answer(questionId=\"${question.id}\", waitSec=$CHECK_MAX_WAIT_SEC) repeatedly " +
                         "to keep waiting — the question and its eventual answer are not lost.",
                     latest,
+                    dispatchService.maskedAnswer(latest),
                 )
             } else {
                 questionResult(latest)
@@ -273,16 +275,18 @@ internal class QuestionsMcpToolFactory(
         }
     }
 
-    private fun questionResult(question: QuestionsService.Question): CallToolResult =
-        when (question.status) {
+    private suspend fun questionResult(question: QuestionsService.Question): CallToolResult {
+        val answer = dispatchService.maskedAnswer(question)
+        return when (question.status) {
             QuestionsService.QuestionStatus.ANSWERED -> {
-                questionToolResult("The operator answered question ${question.id}: ${question.answer}", question)
+                questionToolResult("The operator answered question ${question.id}: $answer", question, answer)
             }
 
             QuestionsService.QuestionStatus.EXPIRED -> {
                 questionToolResult(
                     "Question ${question.id} EXPIRED without an answer: the run reached a terminal state. Do not re-ask.",
                     question,
+                    answer,
                 )
             }
 
@@ -292,9 +296,11 @@ internal class QuestionsMcpToolFactory(
                         "check_answer(questionId=\"${question.id}\", waitSec=$CHECK_MAX_WAIT_SEC) again — " +
                         "the question and its eventual answer are not lost.",
                     question,
+                    answer,
                 )
             }
         }
+    }
 
     internal suspend fun askAndDispatch(
         processId: Int,
@@ -332,17 +338,19 @@ internal class QuestionsMcpToolFactory(
             )
         }
 
-    /** A tool result whose structured content is [question]'s id, status and answer. */
+    /** A tool result whose structured content is [question]'s id, status and [answer], the value the caller
+     * already took from `DispatchService.maskedAnswer` — a dispatch-bound answer is the target's secret input. */
     private fun questionToolResult(
         text: String,
         question: QuestionsService.Question,
+        answer: String?,
     ): CallToolResult =
         toolResult(
             text,
             buildJsonObject {
                 put("questionId", question.id)
                 put("status", question.status.name)
-                question.answer?.let { put("answer", it) }
+                answer?.let { put("answer", it) }
             },
         )
 
