@@ -18,6 +18,7 @@
 ### Console
 
 - **Security: the console sends `Permissions-Policy` and `Cross-Origin-Opener-Policy`** — Every response now denies the browser features the console never uses (camera, microphone, geolocation and others) and refuses a cross-origin opener. See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Fixed: a malformed process id in the URL shows not-found** — The detail page validates the route id and renders its not-found state instead of sending the bad value on to the API.
 - **Security: "Copy as curl" shell-quotes extra headers** — A header name/value pair is single-quoted as a whole and a header containing a CR or LF or an `@`-prefixed name is left out, so a pasted command can no longer run text an agent definition put in a header (CWE-78, CWE-88). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 
 ## [1.45.0] - 2026-11-27

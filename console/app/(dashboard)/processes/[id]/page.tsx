@@ -229,8 +229,8 @@ function useExecutionsView(processId: number, process: ProcessInfo | undefined) 
   return { expansion, lg, toggleLiveWorkflow: () => setLiveWorkflowExpanded((v) => !v) };
 }
 
-// Direct children of this run (ADR-0058). Gated on a real id: an unusable route id
-// reads as 0, whose filter would drop and list unrelated runs as children.
+// Direct children of this run (ADR-0058). Disabled unless the route id is a positive
+// number, so an unusable id queries nothing.
 function useChildRuns(processId: number) {
   return useProcesses(
     { parentProcessId: processId, order: 'asc', limit: CHILD_RUNS_SHOWN },
@@ -341,7 +341,7 @@ function ExecutionsCard({ process, processId, now, expansion, download, lg, onTo
 }
 
 /** A run id is a positive safe integer; `abc`, `0`, `-1`, `1.5` and `1e3` are not. */
-function parseProcessId(raw: string): number | null {
+export function parseProcessId(raw: string): number | null {
   if (!/^[1-9]\d*$/.test(raw)) return null;
   const id = Number(raw);
   return Number.isSafeInteger(id) ? id : null;
@@ -350,24 +350,30 @@ function parseProcessId(raw: string): number | null {
 /** What an unusable route id shows: not found, with the raw id never echoed. */
 function ProcessNotFound() {
   return (
-    <div className="p-6 space-y-6">
-      <BackButton fallbackHref="/processes" label="Processes" />
-      <ApiErrorAlert
-        title="Process not found"
-        error={new Error('The run id in the address is not a valid run number.')}
-      />
-    </div>
+    <ProcessPlaceholder
+      processId={0}
+      errorTitle="Process not found"
+      error={new Error('The run id in the address is not a valid run number.')}
+    />
   );
 }
 
 /** What the page shows before the process loads: the loading line, or why it cannot load. */
-function ProcessPlaceholder({ processId, error }: { processId: number; error: Error | null }) {
+function ProcessPlaceholder({
+  processId,
+  error,
+  errorTitle,
+}: {
+  processId: number;
+  error: Error | null;
+  errorTitle?: string;
+}) {
   if (error) {
     return (
       <div className="p-6 space-y-6">
         <BackButton fallbackHref="/processes" label="Processes" />
         <ApiErrorAlert
-          title="Failed to load the process"
+          title={errorTitle ?? 'Failed to load the process'}
           error={error}
           notFound={`Process ${processId} does not exist, or you cannot see it.`}
         />

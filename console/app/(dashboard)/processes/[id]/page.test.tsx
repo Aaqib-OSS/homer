@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
-import ProcessDetailPage from './page';
+import ProcessDetailPage, { parseProcessId } from './page';
 import type { ProcessInfo } from '@/types/homer';
 
 // Children that pull query hooks / auth context / Radix state irrelevant
@@ -487,5 +488,25 @@ describe('ProcessDetailPage with an unusable route id', () => {
     expect(useProcessMock).toHaveBeenCalledWith(7, true);
     expect(screen.getByText('first-cmd')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('parseProcessId properties', () => {
+  it('returns null or a positive safe integer for every string', async () => {
+    await fc.assert(
+      fc.property(fc.string(), (raw) => {
+        const id = parseProcessId(raw);
+        return id === null || (Number.isSafeInteger(id) && id > 0);
+      }),
+    );
+  });
+
+  it('accepts exactly the canonical decimal forms it can echo back', async () => {
+    await fc.assert(
+      fc.property(fc.stringMatching(/^[-+0]*[0-9]{1,25}e?[0-9]{0,3}$/), (raw) => {
+        const id = parseProcessId(raw);
+        return id === null || parseProcessId(String(id)) === id;
+      }),
+    );
   });
 });
