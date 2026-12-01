@@ -141,6 +141,23 @@ class RunMessageRoutesTest {
         }
 
     @Test
+    fun `a caller without control sending a malformed body gets 404, same body as a valid one`() =
+        testApplication {
+            val f = fixture()
+            mount(f)
+            val path = "/api/v1/status/${f.processId}/messages"
+
+            // The gate runs before the body is read (ADR-0047 rule 3), so a malformed body cannot turn it into a 400.
+            val malformed = client.send(path, "read-token", """{not json""")
+            val valid = client.send(path, "read-token")
+
+            assertEquals(HttpStatusCode.NotFound, malformed.status)
+            assertEquals(valid.status, malformed.status)
+            assertEquals(valid.bodyAsText(), malformed.bodyAsText())
+            assertTrue(runBlocking { f.service.list(f.processId) }.isEmpty(), "a denied send must store nothing")
+        }
+
+    @Test
     fun `a non-owner with read and control grants on the agent sends with 202`() =
         testApplication {
             val f = fixture()

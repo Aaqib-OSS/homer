@@ -1413,7 +1413,9 @@ cmd: "/opt/claude/bin/claude"   # default: claude / codex / opencode</code></pre
 
         <article class="f">
           <h3>Input transformers <span class="where">agent.yaml</span></h3>
-          <p>Extract a field out of a structured parameter before it becomes an env var.</p>
+          <p>Extract a field out of a structured parameter before it becomes an env var. A <code>jsonPath</code>
+            evaluation is bounded like on the output side, and an over-budget or shed evaluation reads as an invalid
+            parameter; each input is evaluated on its own, with no shed-then-skip of the rest of the list.</p>
           <pre><code>- paramName: config
   envName: SERVICE_ID
   transformer: !&lt;jsonPath&gt; { path: "$.service.id" }</code></pre>
@@ -1479,7 +1481,9 @@ cmd: "/opt/claude/bin/claude"   # default: claude / codex / opencode</code></pre
         <article class="f">
           <h3>JSONPath transformer <span class="where">transformer</span></h3>
           <p>Extracts from JSON output — single fields, array elements, wildcards and filters. A
-            selected object or array arrives as compact JSON.</p>
+            selected object or array arrives as compact JSON. Evaluated with a wall-clock bound, so a path whose
+            filter exceeds it, or finds the evaluation pool busy, omits its value instead of pinning a CPU, and
+            later <code>jsonPath</code> transformers of the same list are skipped without being evaluated.</p>
           <pre><code>transformer: !&lt;jsonPath&gt;
   path: "$.users[?(@.active == true)].name"</code></pre>
         </article>

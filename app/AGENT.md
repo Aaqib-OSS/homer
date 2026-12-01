@@ -1232,9 +1232,9 @@ Each entry in `queryParams` maps a value from the current execution environment 
 |-------|------|----------|---------|-------------|
 | `envName` | `String` | Yes | - | Name of the environment variable in the current execution context |
 | `paramName` | `String` | Yes | - | Query parameter name to pass to the child agent |
-| `transformer` | `ResultTransformer` | No | `pass` | Transform the value before passing (pass, jsonPath, regex). A `regex` match is evaluated with a wall-clock time bound; a match that exceeds it is aborted and the parameter is omitted, like a non-match. Once one `regex` match is shed, later `regex` transformers in the same `queryParams` list are omitted without being evaluated |
+| `transformer` | `ResultTransformer` | No | `pass` | Transform the value before passing (pass, jsonPath, regex). A `regex` match and a `jsonPath` evaluation are each bounded by a wall-clock time bound; one that exceeds it is aborted and the parameter is omitted, like a non-match. Once one `regex` match or `jsonPath` evaluation is shed (the bound exceeded or the evaluation pool saturated), later transformers of that same kind in the same `queryParams` list are omitted without being evaluated |
 
-If an env var referenced by `envName` is not present in the execution environment, or its `transformer` yields no value (a `jsonPath` whose document fails to parse or whose **definite** path matches nothing, a `regex` that does not match, times out or does not compile), that parameter is silently omitted from the child agent call — the dispatch proceeds without it. On a document that parsed, an indefinite `jsonPath` (filter, wildcard) that matches nothing instead forwards the literal `[]`; a selected object or array arrives as compact JSON — the same value shape as a `resultEnvParam` transformer. After a `regex` match is shed (its time bound exceeded), the remaining `regex` transformers of that `queryParams` list are omitted without being evaluated — including ones whose own match would have succeeded; the other transformer kinds still run. Forwarded values are routed to the child's declared input src: query inputs arrive as query params, body inputs as JSON body fields (validated against the child's inputSchema when present, as strings). header inputs can never be satisfied by a parent agent.
+If an env var referenced by `envName` is not present in the execution environment, or its `transformer` yields no value (a `jsonPath` whose document fails to parse or whose **definite** path matches nothing, times out or is shed, a `regex` that does not match, times out or does not compile), that parameter is silently omitted from the child agent call — the dispatch proceeds without it. On a document that parsed, an indefinite `jsonPath` (filter, wildcard) that matches nothing instead forwards the literal `[]`; a selected object or array arrives as compact JSON — the same value shape as a `resultEnvParam` transformer. After a `regex` match or a `jsonPath` evaluation is shed (its time bound exceeded, or the evaluation pool saturated), the remaining transformers of that same kind in that `queryParams` list are omitted without being evaluated — including ones whose own evaluation would have succeeded; the other transformer kinds still run. Forwarded values are routed to the child's declared input src: query inputs arrive as query params, body inputs as JSON body fields (validated against the child's inputSchema when present, as strings). header inputs can never be satisfied by a parent agent.
 
 #### Example: Orchestrating Agents
 
@@ -2071,7 +2071,9 @@ resultEnvParam:
 </details>
 
 **Fields:**
-- `path`: JSONPath expression
+- `path`: JSONPath expression, evaluated under a wall-clock bound. A path that exceeds it, or finds the
+  evaluation pool saturated, has its value omitted like a definite path that matches nothing, and the later
+  `jsonPath` transformers of the same list are skipped without being evaluated.
 
 **Value shape:** a path that selects a JSON **object** or **array** yields compact JSON
 (`{"a":1,"b":"x"}`, `[1,2]`) — text a later command can pass to a tool or a graph node
@@ -2308,7 +2310,11 @@ transformer: !<jsonPath>
 
 An input `jsonPath` transformer has the same value shape as a `resultEnvParam` one: an object
 or array it selects becomes compact JSON, a string stays raw, and a number or boolean is its
-JSON text.
+JSON text. Its evaluation is bounded like every other `jsonPath` evaluation: a path that exceeds
+the time bound, or finds the evaluation pool saturated, omits the value, and the omitted value
+reads as an invalid input — rejected with the other validation failures when strict, dropped when
+lenient. Unlike `resultEnvParam` and `queryParams`, input parameters are shed without skipping
+their siblings: each input's `jsonPath` transformer is evaluated on its own.
 
 ### Parameter Examples
 
