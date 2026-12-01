@@ -2,24 +2,20 @@ package homer.app.services
 
 import homer.app.infra.ArtifactRetention
 import homer.app.infra.PathSafety
+import homer.app.infra.PeriodicSweep
 import homer.app.infra.coRunCatching
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import org.slf4j.Logger
 import java.nio.file.Path
 
-class WorkspacePurgeService(
+internal class WorkspacePurgeService(
     private val processManager: ProcessManager,
     private val questionsService: QuestionsService,
     private val workspaceRoot: Path,
     private val maxRetainedArtifactBytes: Long,
     private val logger: Logger,
-) {
+) : PeriodicSweep(intervalSec = 60, logger = logger, failureMessage = "Workspace purge failed: {}") {
     private val terminalStatuses =
         setOf(
             ProcessStatus.FINISHED,
@@ -29,23 +25,8 @@ class WorkspacePurgeService(
             ProcessStatus.UNKNOWN,
         )
 
-    private var job: Job? = null
-
-    /** Launches the loop on [scope]; returns the job so a caller can watch it end with the scope. */
-    fun start(scope: CoroutineScope): Job {
-        val started =
-            scope.launch {
-                while (isActive) {
-                    delay(60_000L)
-                    purgeExpired()
-                }
-            }
-        job = started
-        return started
-    }
-
-    fun stop() {
-        job?.cancel()
+    override suspend fun sweep() {
+        purgeExpired()
     }
 
     /**

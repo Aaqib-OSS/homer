@@ -408,7 +408,7 @@ private fun Application.subscribeShutdownDrain(
         // requests until their own wait expires, burning the whole drain window. See ADR-0092.
         background.maintenanceModeService.stop()
         background.workspacePurgeService.stop()
-        // Before the drain: the hourly loop never ends on its own, so joining it would burn the whole window.
+        // Before the drain: the hourly loop never ends on its own, so joining it would burn the whole window. See ADR-0102.
         databaseService.stopMaintenance()
         background.dispatchSweepService.stop()
         background.continuationSweepService.stop()

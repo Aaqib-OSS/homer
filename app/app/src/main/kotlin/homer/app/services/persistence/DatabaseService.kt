@@ -151,7 +151,7 @@ class DatabaseService(
         return started
     }
 
-    /** Cancels the hourly loop before the shutdown drain, which would otherwise join it. [close] cancels it too. */
+    /** Cancels the hourly loop before the shutdown drain, which would otherwise join it. [close] cancels it too. See ADR-0102. */
     fun stopMaintenance() {
         maintenance?.cancel()
     }

@@ -92,7 +92,12 @@ admission plus a `503` refusal**.
   > therefore cancelled with the scope, so nothing outlives it. Parentage is not an exemption from
   > the invariant above, though: the drain joins every child it does not find in `excluded`, so each
   > sweep's `stop()` (or `stopMaintenance()`) must still run before it — a sweep whose stop is
-  > dropped burns the whole `shutdownDrainSec` window on a loop that never ends.
+  > dropped burns the whole `shutdownDrainSec` window on a loop that never ends. Stop-before-drain
+  > rather than `excluded` is deliberate, not incidental: the sweeps owe no work during shutdown —
+  > every due row, purge and expiry is swept again at the next boot's reconciliation — so stopping
+  > them early keeps their writes out of the drain window, and only the consumer loops earn the
+  > `excluded` treatment, because a run already queued for a static runner must still be claimed
+  > until the drain ends.
 - **The consumers.** `RunnerRegistry.consumerJobs()` exposes the consumer and heartbeat-sweeper loops
   `start` launched, and the drain excludes them from what it joins — their `while (isActive)` loops
   never complete on their own, so counting them would make every drain burn its whole budget.

@@ -1,5 +1,7 @@
 package homer.app
 
+import homer.app.fixtures.TestFixtures
+import homer.app.infra.PeriodicSweep
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.LangfuseConfig
@@ -19,8 +21,10 @@ import io.mockk.mockkConstructor
 import io.mockk.unmockkAll
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,6 +34,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.qualifier.named
 import org.koin.ktor.ext.get
+import org.slf4j.Logger
 import java.io.File
 import kotlin.system.measureTimeMillis
 import kotlin.test.assertEquals
@@ -195,6 +200,64 @@ class ShutdownWiringTest {
                 val joined = withTimeoutOrNull(1_000) { sweepJobs.joinAll() }
                 assertTrue(joined != null, "a sweep job had not finished 1s after the application scope was cancelled")
             }
+        }
+    }
+
+    /**
+     * An `Error` from a sweep tick is terminal for that loop but must not cancel the scope the four sweeps
+     * share, or the run jobs on it: with the application scope's `SupervisorJob`, a sibling loop and the
+     * runner consumers keep running (ADR-0102).
+     */
+    @Test
+    fun `a failing sweep tick leaves the application scope, its sweeps and the runner consumers running`() {
+        testApplication {
+            application {
+                configureServer(config())
+                val applicationScope = get<CoroutineScope>(qualifier = named("applicationScope"))
+                val scopeJob = applicationScope.coroutineContext.job
+                val consumerJobs = get<RunnerRegistry>().consumerJobs()
+                assertTrue(consumerJobs.isNotEmpty(), "no runner consumer runs on the application scope")
+
+                val failing = TestSweep(TestFixtures.mockLogger(), failure = Error("boom"))
+                val sibling = TestSweep(TestFixtures.mockLogger())
+                // The handler keeps the terminal Error out of the test runner's uncaught-exception report;
+                // the loop is still a child of the scope's own job.
+                val failingScope =
+                    CoroutineScope(applicationScope.coroutineContext + CoroutineExceptionHandler { _, _ -> })
+                val failingJob = failing.start(failingScope)
+                assertSame(scopeJob, failingJob.parent, "the failing sweep is not a child of the application scope")
+                sibling.start(applicationScope)
+
+                val ticks =
+                    withTimeoutOrNull(8_000) {
+                        while (sibling.ticks < 2) delay(50)
+                        sibling.ticks
+                    }
+
+                assertTrue(failingJob.isCancelled, "an Error thrown by a tick must end that sweep's loop")
+                assertTrue((ticks ?: 0) >= 2, "the sibling sweep stopped ticking after another sweep's tick failed")
+                assertTrue(scopeJob.isActive, "a failed sweep tick cancelled the application scope")
+                consumerJobs.forEach { assertTrue(it.isActive, "a failed sweep tick cancelled a runner consumer") }
+
+                // The drain joins every scope child it does not find in `excluded`, so this test's own loop
+                // must not outlive it. ADR-0102.
+                sibling.stop()
+            }
+        }
+    }
+
+    /** A sweep whose tick can be made to fail terminally; [ticks] counts the completed ones. */
+    private class TestSweep(
+        logger: Logger,
+        private val failure: Throwable? = null,
+    ) : PeriodicSweep(intervalSec = 1, logger = logger, failureMessage = "Test sweep failed: {}") {
+        @Volatile
+        var ticks = 0
+            private set
+
+        override suspend fun sweep() {
+            failure?.let { throw it }
+            ticks++
         }
     }
 
