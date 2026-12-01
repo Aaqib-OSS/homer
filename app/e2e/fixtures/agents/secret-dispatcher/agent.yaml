@@ -1,11 +1,13 @@
 name: secret-dispatcher
-description: Registers an ask-and-dispatch of `secret-echo`, then reads the answer back through its own callback outlets
+description: Registers a grouped ask-and-dispatch of `secret-echo`, then reads a member answer back through its own callback outlets
 commands:
   - !<script>
     label: register-and-poll
     timeout: 120
     content: |
-      registered=$(homer-ask ask-and-dispatch "Which message should secret-echo print?" \
+      registered=$(homer-ask ask-and-dispatch-group \
+        --question "Which message should secret-echo print?" \
+        --question "And which second message?" \
         --agent secret-echo \
         --answer-param message)
       qid=$(printf '%s\n' "$registered" | sed -n 2p)

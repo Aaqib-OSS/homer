@@ -142,39 +142,35 @@ class DispatchTest : E2eTestBase() {
         runBlocking {
             val askerId = HomerApi.startRun("secret-dispatcher")
 
-            val dispatch =
-                Awaits.awaitNotNull("PENDING dispatch registered by process $askerId") {
+            val group =
+                Awaits.awaitNotNull("PENDING group registered by process $askerId") {
                     HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
                 }
-            assertEquals("secret-echo", dispatch.agentName)
-            assertEquals("message", dispatch.answerParam)
+            assertEquals("GROUP", group.kind)
+            assertEquals("secret-echo", group.agentName)
+            assertEquals("message", group.answerParam)
 
-            // The asker's script is still polling its own question, so the answer lands while it runs.
-            val answer = "whisper-${System.nanoTime()}"
-            assertEquals(HttpStatusCode.OK, HomerApi.answer(dispatch.questionId, answer).status)
-
-            val fired =
-                Awaits.awaitNotNull("dispatch ${dispatch.id} to fire") {
-                    HomerApi
-                        .dispatches()
-                        .dispatches
-                        .firstOrNull { it.id == dispatch.id && it.status == "DISPATCHED" && it.dispatchedProcessId != null }
+            val members =
+                Awaits.awaitNotNull("the two OPEN members of group ${group.id}") {
+                    val byId = HomerApi.questions(processId = askerId).questions.associateBy { it.id }
+                    group.questionIds
+                        .map { byId[it] }
+                        .takeIf { found -> found.all { it != null && it.status == "OPEN" } }
+                        ?.map { it!! }
                 }
-            val target = Awaits.awaitTerminal(fired.dispatchedProcessId!!)
-            assertEquals("FINISHED", target.status, "the secret-input target must run: ${target.failureReason}")
-            assertEquals("***", target.inputParams["MESSAGE"], "the target run's status must mask the secret input")
-            assertTrue(
-                HomerApi.artifact(target.id, "cmd_0.out").bodyAsText().contains("got: $answer"),
-                "the target run itself must still receive the real value",
-            )
+
+            // The asker's script is still polling its first question, so the answer lands while it
+            // runs; the group stays short of its gate, so the answered member's row stays readable.
+            val answer = "whisper-${System.nanoTime()}"
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(members[0].id, answer).status)
 
             // Read outlet: the questions list.
             val listed =
-                Awaits.awaitNotNull("ANSWERED question ${dispatch.questionId}") {
+                Awaits.awaitNotNull("ANSWERED question ${members[0].id}") {
                     HomerApi
                         .questions(processId = askerId)
                         .questions
-                        .firstOrNull { it.id == dispatch.questionId && it.status == "ANSWERED" }
+                        .firstOrNull { it.id == members[0].id && it.status == "ANSWERED" }
                 }
             assertEquals("***", listed.answer, "the questions list must mask the answer: $listed")
 
@@ -184,10 +180,67 @@ class DispatchTest : E2eTestBase() {
             val askerOut = HomerApi.artifact(askerId, "cmd_0.out").bodyAsText()
             assertTrue(askerOut.contains("poll: ***"), "the callback poll must mask the answer: $askerOut")
             assertTrue(
-                askerOut.contains("The operator answered question ${dispatch.questionId}: ***"),
+                askerOut.contains("The operator answered question ${members[0].id}: ***"),
                 "the question tool must mask the answer: $askerOut",
             )
             assertFalse(askerOut.contains(answer), "no asking-run outlet may serve the plaintext answer: $askerOut")
+
+            // The group's last answer fires the target once, with both answers in ask order.
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(members[1].id, "second").status)
+            val fired =
+                Awaits.awaitNotNull("group ${group.id} to fire") {
+                    HomerApi.dispatch(group.id).takeIf { it.status == "DISPATCHED" && it.dispatchedProcessId != null }
+                }
+            val target = Awaits.awaitTerminal(fired.dispatchedProcessId!!)
+            assertEquals("FINISHED", target.status, "the secret-input target must run: ${target.failureReason}")
+            assertEquals("***", target.inputParams["MESSAGE"], "the target run's status must mask the secret input")
+            assertTrue(
+                HomerApi.artifact(target.id, "cmd_0.out").bodyAsText().contains("""got: ["$answer","second"]"""),
+                "the target run itself must still receive the real value",
+            )
+        }
+
+    @Test
+    fun `a non-secret dispatch answer reads back as plaintext on the questions list`() =
+        runBlocking {
+            val askerId = HomerApi.startRun("group-dispatcher")
+            // The asker registers the group and returns — it outlives the run.
+            assertEquals("FINISHED", Awaits.awaitTerminal(askerId).status)
+
+            val group =
+                Awaits.awaitNotNull("PENDING group registered by process $askerId") {
+                    HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
+                }
+            assertEquals("echo", group.agentName)
+            assertEquals("message", group.answerParam)
+
+            val members =
+                Awaits.awaitNotNull("the three OPEN members of group ${group.id}") {
+                    val byId = HomerApi.questions(processId = askerId).questions.associateBy { it.id }
+                    group.questionIds
+                        .map { byId[it] }
+                        .takeIf { found -> found.all { it != null && it.status == "OPEN" } }
+                        ?.map { it!! }
+                }
+
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(members[0].id, "one").status)
+
+            // The group still waits on its remaining answers, so the answered member's row is on the
+            // list: a non-secret answerParam must read back as given, not masked.
+            val listed =
+                Awaits.awaitNotNull("ANSWERED question ${members[0].id}") {
+                    HomerApi
+                        .questions(processId = askerId)
+                        .questions
+                        .firstOrNull { it.id == members[0].id && it.status == "ANSWERED" }
+                }
+            assertEquals("one", listed.answer, "a non-secret dispatch answer must not be masked: $listed")
+            val byText = HomerApi.questions(processId = askerId).questions.associateBy { it.text }
+            assertEquals(
+                mapOf("First message?" to "one", "Second message?" to null, "Third message?" to null),
+                byText.mapValues { it.value.answer },
+                "only the answered member carries an answer",
+            )
         }
 
     @Test

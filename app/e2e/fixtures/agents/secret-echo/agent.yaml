@@ -1,5 +1,5 @@
 name: secret-echo
-description: Dispatch target whose `message` input is `secret: true`; echoes the value it was started with
+description: Dispatch target whose `message` input is secret; echoes the value it was started with
 dispatch:
   enabled: true
 commands:
