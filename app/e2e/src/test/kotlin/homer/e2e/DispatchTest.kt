@@ -330,6 +330,14 @@ class DispatchTest : E2eTestBase() {
                     ).status,
             )
 
+            // The write rescanned the catalog: pin that the rewritten definition loaded, or a
+            // refused load would answer `***` from the fail-closed path, not the snapshot.
+            val loadErrors = HomerApi.agentLoadErrors().errors
+            assertTrue(
+                loadErrors.none { target in it },
+                "the rewritten definition must load: $loadErrors",
+            )
+
             // One member answered while the group still waits on the other: a settled dispatch
             // retires its bound question (ADR-0021), so only this member row can serve the answer.
             val answer = "gone-${System.nanoTime()}"
