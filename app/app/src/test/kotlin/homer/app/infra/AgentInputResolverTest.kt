@@ -1,5 +1,6 @@
 package homer.app.infra
 
+import com.jayway.jsonpath.DocumentContext
 import homer.app.exceptions.PayloadSchemaValidationException
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.exceptions.ValidationException
@@ -31,6 +32,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -41,6 +44,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -466,6 +473,129 @@ class AgentInputResolverTest {
             }
         }
     }
+
+    // The denial path of a shed (pool-saturated) evaluation: the shared pool and its queue are full, so the
+    // input's evaluation never runs and reads as an invalid input — rejected when strict, dropped when lenient.
+    @Test
+    fun `a shed jsonPath input is rejected when strict`() {
+        val agent =
+            bodyAgent(
+                Param(
+                    paramName = "config",
+                    envName = "CONFIG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("$.id"),
+                ),
+            )
+        val release = CountDownLatch(1)
+
+        try {
+            saturateSharedEvaluationPool(release)
+
+            assertTimeoutPreemptively(Duration.ofSeconds(30)) {
+                assertThrows<QueryParamValidationException> {
+                    resolver.resolveDebug(
+                        createParameters(mapOf("config" to """{"id":"alpha"}""")),
+                        null,
+                        emptyMap(),
+                        agent,
+                        enforceRequired = true,
+                    )
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    // Unlike `resultEnvParam` and `queryParams`, a shed does not skip sibling inputs: the input after the
+    // shed one is still resolved and mapped, only the shed parameter's own value is dropped.
+    @Test
+    fun `a shed jsonPath input drops only its own value when lenient - a following input still resolves`() {
+        val agent =
+            bodyAgent(
+                Param(
+                    paramName = "config",
+                    envName = "CONFIG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("$.id"),
+                ),
+                Param(
+                    paramName = "tag",
+                    envName = "TAG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.Pass,
+                ),
+            )
+        val release = CountDownLatch(1)
+
+        try {
+            saturateSharedEvaluationPool(release)
+
+            assertTimeoutPreemptively(Duration.ofSeconds(30)) {
+                val result =
+                    resolver.resolveDebug(
+                        createParameters(mapOf("config" to """{"id":"alpha"}""", "tag" to "plain")),
+                        null,
+                        emptyMap(),
+                        agent,
+                        enforceRequired = false,
+                    )
+
+                assertFalse(result.containsKey("CONFIG"), "the shed input's value must be dropped")
+                assertEquals("plain", result["TAG"], "a following input must still resolve after a shed")
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
+     * Fills the shared evaluation pool and its queue with reads that block until [release] opens, and returns once
+     * a further submission is refused: a resolve running after this sheds its JsonPath evaluation at once.
+     */
+    private fun saturateSharedEvaluationPool(release: CountDownLatch) {
+        val document = blockingUntil(release)
+        val sheds = AtomicInteger()
+        val callers = Executors.newFixedThreadPool(25)
+        try {
+            repeat(25) {
+                callers.submit {
+                    try {
+                        BoundedJsonPath.shared.read(document, "$.SHED_PROBE")
+                    } catch (_: BoundedJsonPath.JsonPathShedException) {
+                        sheds.incrementAndGet()
+                    }
+                }
+            }
+            // A submission is refused only once the pool and its queue are both full, so the first shed proves
+            // saturation; the blocked reads hold the pool until [release] opens.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (sheds.get() == 0 && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue(sheds.get() > 0, "the shared evaluation pool must be saturated by the test")
+        } finally {
+            callers.shutdownNow()
+        }
+    }
+
+    /** A document whose every read blocks until [release] opens, as an uninterruptible `=~` match would (AR-18). */
+    private fun blockingUntil(release: CountDownLatch): DocumentContext =
+        mockk {
+            every { read<Any>(any<String>()) } answers {
+                while (true) {
+                    try {
+                        release.await()
+                        break
+                    } catch (_: InterruptedException) {
+                        // keep waiting
+                    }
+                }
+                "blocked"
+            }
+        }
 
     @Test
     fun `enforceRequired=false keeps dropping invalid values silently`() {
