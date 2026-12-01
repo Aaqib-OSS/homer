@@ -148,6 +148,14 @@ describe('generateAgentCurlCommand', () => {
     expect(headerArgs(cmd)).toEqual([AUTH, 'X-Ok: yes']);
   });
 
+  it('omits a header whose name starts with @ (CWE-88 denial path)', () => {
+    const cmd = generateAgentCurlCommand('foo', {
+      headers: { '@/home/op/.ssh/id_rsa': 'v', 'X-Ok': 'yes' },
+    });
+    expect(headerArgs(cmd)).toEqual([AUTH, 'X-Ok: yes']);
+    expect(cmd).not.toContain('id_rsa');
+  });
+
   it('still skips a header with a blank value', () => {
     const cmd = generateAgentCurlCommand('foo', { headers: { 'X-Blank': '   ', 'X-Ok': 'yes' } });
     expect(headerArgs(cmd)).toEqual([AUTH, 'X-Ok: yes']);
@@ -156,17 +164,27 @@ describe('generateAgentCurlCommand', () => {
 
 describe('generateAgentCurlCommand properties', () => {
   const plain = fc.string().filter((s) => !/[\r\n]/.test(s));
+  const plainName = plain.filter((s) => !s.startsWith('@'));
   const nonBlank = plain.filter((s) => s.trim() !== '');
 
   it('quotes any header so its -H argument parses back to exactly "name: value"', () => {
     fc.assert(
-      fc.property(plain, nonBlank, (name, value) => {
+      fc.property(plainName, nonBlank, (name, value) => {
         const cmd = generateAgentCurlCommand('foo', { headers: { [name]: value } });
         expect(splitShellWords(cmd)).toEqual([
           'curl', '-X', 'POST', URL,
           '-H', AUTH,
           '-H', `${name}: ${value}`,
         ]);
+      }),
+    );
+  });
+
+  it('emits no -H argument for a header whose name starts with @', () => {
+    fc.assert(
+      fc.property(fc.string().map((s) => `@${s}`), nonBlank, (atName, ok) => {
+        const cmd = generateAgentCurlCommand('foo', { headers: { [atName]: 'v', 'X-Ok': ok } });
+        expect(headerArgs(cmd)).toEqual([AUTH, `X-Ok: ${ok}`]);
       }),
     );
   });

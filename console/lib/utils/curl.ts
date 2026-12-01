@@ -6,7 +6,8 @@ function shellSingleQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-// No quoting keeps a CR or LF inside one -H argument, so such a header is dropped (ADR-0047 rule 2).
+// A CR or LF would reach the request as an HTTP header injection via curl, so such a header is dropped
+// (CWE-78, ADR-0047 rule 2).
 function hasLineBreak(s: string): boolean {
   return /[\r\n]/.test(s);
 }
@@ -22,7 +23,9 @@ export function generateAgentCurlCommand(
   const lines: string[] = [`curl -X POST ${shellSingleQuote(url)}`];
   lines.push('-H "Authorization: Bearer $HOMER_AUTH_TOKEN"');
   Object.entries(opts.headers ?? {}).forEach(([k, v]) => {
-    if (!v.trim() || hasLineBreak(k) || hasLineBreak(v)) return;
+    // curl reads a -H argument starting with @ as a file of headers, so an @-named header is dropped too
+    // (CWE-88, ADR-0047 rule 2).
+    if (!v.trim() || k.startsWith('@') || hasLineBreak(k) || hasLineBreak(v)) return;
     lines.push(`-H ${shellSingleQuote(`${k}: ${v}`)}`);
   });
 
