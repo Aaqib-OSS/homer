@@ -1,7 +1,6 @@
 package homer.app.infra
 
 import com.jayway.jsonpath.DocumentContext
-import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.PathNotFoundException
 import homer.app.models.CommandResult
 import homer.app.models.ResultEnvParam
@@ -11,11 +10,13 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import org.slf4j.LoggerFactory
 import kotlin.io.path.readText
+import kotlin.reflect.KClass
 
 class ResultToEnvMapper internal constructor(
     private val exitCode: Int,
     readStdOut: () -> String,
     readStdErr: () -> String,
+    private val boundedJsonPath: BoundedJsonPath = BoundedJsonPath.shared,
 ) {
     constructor(result: CommandResult) : this(result.exitCode, { result.stdOut.readText() }, { result.stdErr.readText() })
 
@@ -28,19 +29,20 @@ class ResultToEnvMapper internal constructor(
 
     fun mapToEnv(resultEnvParams: List<ResultEnvParam>): Map<String, String> =
         buildMap {
-            // After one regex param is shed, later ones are skipped unevaluated: the stall is one bounded match,
-            // not one per param (ADR-0047 rule 4).
-            var regexShed = false
+            // After one regex or JsonPath evaluation is shed, later params of that kind are skipped unevaluated:
+            // the stall is one bounded evaluation, not one per param (ADR-0047 rule 4).
+            val shedKinds = mutableSetOf<KClass<out ResultTransformer>>()
             resultEnvParams.forEach { param ->
-                if (regexShed && param.transformer is ResultTransformer.Regex) return@forEach
+                val kind = param.transformer::class
+                if (kind in shedKinds) return@forEach
                 val value =
                     when (val transformer = param.transformer) {
                         is ResultTransformer.JsonPath -> {
-                            jsonPathValue(param, transformer)
+                            jsonPathValue(param, transformer) { shedKinds += kind }
                         }
 
                         is ResultTransformer.Regex -> {
-                            regexValue(param, transformer) { regexShed = true }
+                            regexValue(param, transformer) { shedKinds += kind }
                         }
 
                         ResultTransformer.Pass -> {
@@ -62,6 +64,7 @@ class ResultToEnvMapper internal constructor(
     private fun jsonPathValue(
         param: ResultEnvParam,
         transformer: ResultTransformer.JsonPath,
+        onShed: () -> Unit,
     ): String? {
         val jsonPath =
             when (param.src) {
@@ -69,8 +72,10 @@ class ResultToEnvMapper internal constructor(
                 SrcType.STD_ERR -> stdErrJsonPath
                 SrcType.RESULT_CODE -> null
             }
+        // A caller-supplied path over agent-written output is a ReDoS vector, so the evaluation is bounded; a
+        // timeout or shed omits the value like an unmatched path (ADR-0047 rule 4).
         return try {
-            jsonPathText(jsonPath?.read<Any>(transformer.path))
+            jsonPathText(boundedJsonPath.readOrOmit(jsonPath, transformer.path, param.envName, logger, onShed))
         } catch (_: PathNotFoundException) {
             null
         }
@@ -102,7 +107,7 @@ class ResultToEnvMapper internal constructor(
         // A single JSON value parses strictly; NDJSON fails on the data after its first line's value, which
         // tells the two apart.
         if (runCatching { Json.parseToJsonElement(content) }.isSuccess) {
-            return runCatching { JsonPath.parse(content) }.getOrNull()
+            return BoundedJsonPath.parse(content)
         }
         return runCatching {
             val events =
@@ -111,7 +116,7 @@ class ResultToEnvMapper internal constructor(
                     .filter { it.isNotBlank() }
                     .map { LlmOutputJson.parseToJsonElement(it) }
                     .toList()
-            if (events.isEmpty()) null else JsonPath.parse(JsonArray(events).toString())
+            if (events.isEmpty()) null else BoundedJsonPath.parse(JsonArray(events).toString())
         }.getOrNull()
     }
 
