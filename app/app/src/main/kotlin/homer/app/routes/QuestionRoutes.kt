@@ -75,8 +75,6 @@ private fun Route.questionAnswerRoute(deps: QuestionRouteDeps) {
     with(deps) {
         post("/questions/{id}/answer") {
             val id = call.pathParameter("id")
-            val request = call.receiveOr400<AnswerQuestionRequest>("Invalid JSON body: expected { answer }")
-
             val question = questionsService.get(id)
             if (question == null) {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Question not found"))
@@ -91,6 +89,9 @@ private fun Route.questionAnswerRoute(deps: QuestionRouteDeps) {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Question not found"))
                 return@post
             }
+            // Authorize before the body is read (ADR-0047 rule 3): a denial is the unknown-id 404 whatever the body,
+            // so a caller who cannot control the question learns nothing from whether it decoded.
+            val request = call.receiveOr400<AnswerQuestionRequest>("Invalid JSON body: expected { answer }")
 
             val answered = questionsService.answer(id, request.answer)
             val dispatch =

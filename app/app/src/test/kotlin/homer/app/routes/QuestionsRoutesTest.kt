@@ -90,6 +90,17 @@ class QuestionsRoutesTest {
         setBody("""{"answer":"$answer"}""")
     }
 
+    /** The same call as [answer], with the raw [body] the caller sends instead of a decodable answer. */
+    private suspend fun HttpClient.answerRaw(
+        token: String,
+        questionId: String,
+        body: String,
+    ) = post("/api/v1/questions/$questionId/answer") {
+        header(HttpHeaders.Authorization, "Bearer $token")
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+
     /** A two-question group on origin process 7, with the services the answer route resolves. */
     private class GroupFixture(
         val questions: QuestionsService,
@@ -386,10 +397,46 @@ class QuestionsRoutesTest {
 
             val denied = client.answer("read-token", question.id)
             val unknown = client.answer("read-token", "nope")
+            // The body is decoded only after the gate, so a malformed body cannot turn the denial into a 400.
+            val deniedMalformed = client.answerRaw("read-token", question.id, """{not json""")
+            val unknownMalformed = client.answerRaw("read-token", "nope", """{not json""")
 
             assertEquals(HttpStatusCode.NotFound, denied.status)
             assertEquals(HttpStatusCode.NotFound, unknown.status)
+            assertEquals(HttpStatusCode.NotFound, deniedMalformed.status)
+            assertEquals(HttpStatusCode.NotFound, unknownMalformed.status)
+            assertEquals("Question not found", apiJson.decodeFromString<ErrorResponse>(deniedMalformed.bodyAsText()).msg)
             assertEquals(unknown.bodyAsText(), denied.bodyAsText())
+            assertEquals(denied.bodyAsText(), deniedMalformed.bodyAsText())
+            assertEquals(denied.bodyAsText(), unknownMalformed.bodyAsText())
+            assertEquals("OPEN", runBlocking { service.get(question.id) }?.status?.name)
+        }
+
+    @Test
+    fun `POST answer with control still rejects a malformed body with 400`() =
+        testApplication {
+            val service = newService()
+            val question =
+                runBlocking {
+                    service.registerProcess(7, "deploy")
+                    service.ask(7, "Proceed?")
+                }
+            val tokens =
+                mapOf(
+                    "bob" to
+                        TokenConfig(
+                            token = "control-token",
+                            grants = listOf(Grant(listOf("deploy"), listOf(Action.READ, Action.CONTROL))),
+                        ),
+                )
+            val processManager = mockk<ProcessManager>(relaxed = true) { coEvery { getProcessInfo(any()) } returns null }
+            application { installGrantsApp(tokens, grantsDeps(authorizerFor(tokens), service, processManager)) }
+
+            // The gate passes, so the body is read and its decode failure is the caller's own 400.
+            val response = client.answerRaw("control-token", question.id, """{not json""")
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals("Invalid JSON body: expected { answer }", apiJson.decodeFromString<ErrorResponse>(response.bodyAsText()).msg)
             assertEquals("OPEN", runBlocking { service.get(question.id) }?.status?.name)
         }
 
