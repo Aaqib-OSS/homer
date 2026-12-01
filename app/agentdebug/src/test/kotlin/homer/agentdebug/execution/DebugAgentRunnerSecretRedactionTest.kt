@@ -198,23 +198,26 @@ class DebugAgentRunnerSecretRedactionTest {
     fun `a real run masks a declared secret input supplied via inputMap and captured through resultEnvParam`(
         @TempDir tempDir: Path,
     ) {
+        // Its own name and value: the needle must come from the declared secret input alone, not from the
+        // default `TOKEN` global that `@SYSENV:REPO_TOKEN` folds into the redactor independently (ADR-0052).
+        val inputSecret = "in-put-s3cr3t-value"
         val (_, out) =
             realRun(
                 tempDir,
                 listOf(
                     Command.Cmd(
-                        cmd = listOf("sh", "-c", "printf %s \"\$TOKEN\""),
+                        cmd = listOf("sh", "-c", "printf %s \"\$INPUT_TOKEN\""),
                         label = "capture",
                         resultEnvParam = listOf(ResultEnvParam(SrcType.STD_OUT, "CAPTURED")),
                     ),
                 ),
-                inputs = listOf(Param(paramName = "TOKEN", src = ParamSource.QUERY, secret = true)),
-                inputMap = mapOf("TOKEN" to secret),
+                inputs = listOf(Param(paramName = "INPUT_TOKEN", src = ParamSource.QUERY, secret = true)),
+                inputMap = mapOf("INPUT_TOKEN" to inputSecret),
             )
 
         val envLines = out.lines().filter { it.startsWith("[ENV ]") }
         assertContains(envLines.single(), "CAPTURED=***")
-        assertFalse(envLines.any { secret in it }, out)
+        assertFalse(envLines.any { inputSecret in it }, out)
     }
 
     @Test
