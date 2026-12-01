@@ -582,7 +582,7 @@ class DatabaseServiceTest {
     }
 
     @Test
-    fun `a database stamped by a newer release runs no upgrade step and keeps its stamp`(
+    fun `a database stamped by a newer release is refused, runs no upgrade step and keeps its stamp`(
         @TempDir dir: Path,
     ) = runTest {
         val path = dir.resolve("homer.db").toString()
@@ -590,12 +590,12 @@ class DatabaseServiceTest {
         val newer = DatabaseService.SCHEMA_VERSION + 1
         DriverManager.getConnection("jdbc:sqlite:$path").use { c -> c.createStatement().use { it.execute("PRAGMA user_version = $newer") } }
         val recorded = RecordingWriterConnection()
+        val svc = DatabaseService(path, logger, wrapWriterConnection = recorded.wrap)
 
-        DatabaseService(path, logger, wrapWriterConnection = recorded.wrap).also {
-            it.migrate()
-            it.close()
-        }
+        val failure = assertFailsWith<IllegalStateException> { svc.migrate() }
+        svc.close()
 
+        assertTrue("$newer" in failure.message.orEmpty(), failure.message)
         assertEquals(emptyList(), recorded.matching("CREATE INDEX") + recorded.matching("ALTER TABLE"), "ran: ${recorded.statements}")
         val stamp =
             DriverManager.getConnection("jdbc:sqlite:$path").use { c ->

@@ -9,6 +9,7 @@
 - **Security: `homer-runner` stops packing a download at 1 GiB** — A workspace whose archive, symlink repeats included, would exceed it fails the download and its temporary archive is deleted, instead of being built and sent for Homer to refuse (CWE-400, CWE-405). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Security: the per-caller cap on concurrent SSE streams holds under parallel open and close** — A caller opening and closing streams in parallel could lose count and hold more than the cap; each open and close now changes the count in one atomic step (CWE-362, CWE-770). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Added: an `ask_claude` example agent** — Answers one question with Claude on a token from `claude setup-token`, which the compose stack hands to that agent only; for personal use.
+- **Changed: a database schema newer than the binary stops startup** — Rolling back to an older release over an upgraded database now fails boot, naming both versions, instead of opening and writing tables it does not know.
 
 ## [1.45.0] - 2026-11-27
 
