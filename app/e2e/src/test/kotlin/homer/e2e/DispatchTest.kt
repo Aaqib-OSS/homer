@@ -6,16 +6,9 @@ import homer.e2e.support.E2eTestBase
 import homer.e2e.support.HomerApi
 import homer.e2e.support.ProcessList
 import io.ktor.client.request.get
-import io.ktor.client.request.post
-import io.ktor.client.request.put
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.TextContent
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -267,103 +260,94 @@ class DispatchTest : E2eTestBase() {
         runBlocking {
             // A dispatchable target the suite creates itself, so its definition can be rewritten
             // mid-test without touching a shared fixture.
-            val target = uniqueAgentName("gone-echo")
-            assertEquals(HttpStatusCode.Created, createAgent(target).status)
+            val target = HomerApi.uniqueAgentName("gone-echo")
+            assertEquals(HttpStatusCode.Created, HomerApi.createAgent(target).status)
             assertEquals(
                 HttpStatusCode.OK,
-                putFile(
-                    target,
-                    "agent.yaml",
-                    """
-                    name: $target
-                    description: Created by the E2E suite as a dispatch target
-                    dispatch:
-                      enabled: true
-                    commands:
-                      - !<cmd>
-                        cmd: [echo, never-runs]
-                    inputs:
-                      - paramName: message
-                        envName: MESSAGE
-                        src: query
-                        type: ANY
-                        required: true
-                    """.trimIndent() + "\n",
-                ).status,
+                HomerApi
+                    .putFile(
+                        target,
+                        "agent.yaml",
+                        """
+                        name: $target
+                        description: Created by the E2E suite as a dispatch target
+                        dispatch:
+                          enabled: true
+                        commands:
+                          - !<cmd>
+                            cmd: [echo, never-runs]
+                        inputs:
+                          - paramName: message
+                            envName: MESSAGE
+                            src: query
+                            type: ANY
+                            required: true
+                        """.trimIndent() + "\n",
+                    ).status,
             )
 
             val askerId = HomerApi.startRun("dispatch-to-input", query = mapOf("target" to target))
-            val dispatch =
-                Awaits.awaitNotNull("PENDING dispatch registered by process $askerId") {
+            val group =
+                Awaits.awaitNotNull("PENDING group registered by process $askerId") {
                     HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
                 }
-            assertEquals(target, dispatch.agentName)
-            assertEquals("message", dispatch.answerParam)
+            assertEquals(target, group.agentName)
+            assertEquals("message", group.answerParam)
+
+            val members =
+                Awaits.awaitNotNull("the two OPEN members of group ${group.id}") {
+                    val byId = HomerApi.questions(processId = askerId).questions.associateBy { it.id }
+                    group.questionIds
+                        .map { byId[it] }
+                        .takeIf { found -> found.all { it != null && it.status == "OPEN" } }
+                        ?.map { it!! }
+                }
 
             // The target leaves the catalog before the answer: the refused definition never
             // loads, so the stored answer must mask on read, not fall back (ADR-0047).
             assertEquals(
                 HttpStatusCode.OK,
-                putFile(
-                    target,
-                    "agent.yaml",
-                    """
-                    name: $target
-                    description: Never loads — a captured result chooses the LLM executable, which the load-time checks refuse
-                    commands:
-                      - !<cmd>
-                        label: fetch
-                        cmd: [echo, never-runs]
-                        resultEnvParam:
-                          - src: STD_OUT
-                            envName: TOOL
-                      - !<claude>
-                        label: run
-                        cmd: "{{TOOL}}"
-                        prompt: !<prompt>
-                          prompt: never runs
-                        options: {}
-                    """.trimIndent() + "\n",
-                ).status,
+                HomerApi
+                    .putFile(
+                        target,
+                        "agent.yaml",
+                        """
+                        name: $target
+                        description: Never loads — a captured result chooses the LLM executable, which the load-time checks refuse
+                        commands:
+                          - !<cmd>
+                            label: fetch
+                            cmd: [echo, never-runs]
+                            resultEnvParam:
+                              - src: STD_OUT
+                                envName: TOOL
+                          - !<claude>
+                            label: run
+                            cmd: "{{TOOL}}"
+                            prompt: !<prompt>
+                              prompt: never runs
+                            options: {}
+                        """.trimIndent() + "\n",
+                    ).status,
             )
             assertFalse(
                 HomerApi.agents().agents.any { it.name == target },
                 "the refused definition must leave the catalog",
             )
 
+            // One member answered while the group still waits on the other: a settled dispatch
+            // retires its bound question (ADR-0021), so only this member row can serve the answer.
             val answer = "gone-${System.nanoTime()}"
-            assertEquals(HttpStatusCode.OK, HomerApi.answer(dispatch.questionId, answer).status)
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(members[0].id, answer).status)
 
             val listed =
-                Awaits.awaitNotNull("ANSWERED question ${dispatch.questionId}") {
+                Awaits.awaitNotNull("ANSWERED question ${members[0].id}") {
                     HomerApi
                         .questions(processId = askerId)
                         .questions
-                        .firstOrNull { it.id == dispatch.questionId && it.status == "ANSWERED" }
+                        .firstOrNull { it.id == members[0].id && it.status == "ANSWERED" }
                 }
             assertEquals("***", listed.answer, "an unknown target agent must mask the answer: $listed")
-        }
-
-    private var counter = 0
-
-    /** Unique per run: agent dirs persist in the volume between suite runs without `down -v`. */
-    private fun uniqueAgentName(prefix: String): String {
-        counter += 1
-        return "e2e-$prefix-${System.currentTimeMillis()}-$counter"
-    }
-
-    private suspend fun createAgent(name: String): HttpResponse =
-        E2e.client.post("/api/v1/agents") {
-            setBody(TextContent("""{"name":${E2e.json.encodeToString(name)}}""", ContentType.Application.Json))
-        }
-
-    private suspend fun putFile(
-        agent: String,
-        path: String,
-        content: String,
-    ): HttpResponse =
-        E2e.client.put("/api/v1/agents/$agent/files/$path") {
-            setBody(TextContent("""{"content":${E2e.json.encodeToString(content)}}""", ContentType.Application.Json))
         }
 
     @Test
