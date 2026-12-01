@@ -2,6 +2,7 @@ package homer.app.infra
 
 import com.jayway.jsonpath.Configuration
 import com.jayway.jsonpath.DocumentContext
+import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.spi.json.JsonSmartJsonProvider
 import org.slf4j.Logger
 import java.util.concurrent.ArrayBlockingQueue
@@ -123,6 +124,12 @@ internal class BoundedJsonPath(
 
         /** Documents a bounded read evaluates: parsed with the interrupt-checking provider, results unchanged. */
         val configuration: Configuration = Configuration.builder().jsonProvider(InterruptibleJsonProvider()).build()
+
+        /**
+         * Parses [content] with [configuration], the only documents a bounded [read] can interrupt (AR-18);
+         * `null` when it does not parse. Every document handed to [read] must come through here.
+         */
+        fun parse(content: String): DocumentContext? = runCatching { JsonPath.using(configuration).parse(content) }.getOrNull()
 
         val shared = BoundedJsonPath()
     }

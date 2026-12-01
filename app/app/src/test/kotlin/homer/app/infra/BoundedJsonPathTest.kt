@@ -47,6 +47,15 @@ class BoundedJsonPathTest {
         )
     }
 
+    // A RESULT_CODE src pairs a JsonPath transformer with no document at all: the null branch returns
+    // before any pool submission, so it can never fail with a timeout-shaped error.
+    @Test
+    fun `a read of a null document returns null without submitting to the pool`() {
+        val bounded = BoundedJsonPath(timeoutMs = 200)
+
+        assertEquals(null, bounded.read(null, "\$.a"))
+    }
+
     @Test
     fun `a catastrophic filter fails its evaluation within the budget instead of blocking the caller`() {
         val bounded = BoundedJsonPath(timeoutMs = 200)

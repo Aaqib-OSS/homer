@@ -98,7 +98,17 @@ internal object BoundedRegex {
     ): T {
         val future =
             try {
-                executor.submit(Callable { block() })
+                // The flag is cleared before the worker is reused: a match that outlives its cancel would
+                // otherwise abort the next match on that thread (AR-18).
+                executor.submit(
+                    Callable {
+                        try {
+                            block()
+                        } finally {
+                            Thread.interrupted()
+                        }
+                    },
+                )
             } catch (_: RejectedExecutionException) {
                 // Pool and queue are full: shed the caller rather than let the backlog grow.
                 throw RegexShedException(timeoutMs)

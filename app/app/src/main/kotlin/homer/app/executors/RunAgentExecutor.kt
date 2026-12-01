@@ -1,6 +1,5 @@
 package homer.app.executors
 
-import com.jayway.jsonpath.JsonPath
 import homer.app.EnvConstants
 import homer.app.SpanAttributes
 import homer.app.exceptions.HomerException
@@ -126,7 +125,7 @@ internal class RunAgentExecutor(
                 runCatching {
                     jsonPathText(
                         boundedJsonPath.readOrOmit(
-                            JsonPath.using(BoundedJsonPath.configuration).parse(value),
+                            BoundedJsonPath.parse(value),
                             transformer.path,
                             envName,
                             logger,

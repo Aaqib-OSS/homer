@@ -39,6 +39,8 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
+import java.time.Duration
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -434,6 +436,33 @@ class AgentInputResolverTest {
             )
         assertThrows<QueryParamValidationException> {
             resolver.resolveDebug(parametersOf("config", """{"other":1}"""), null, emptyMap(), agent, enforceRequired = true)
+        }
+    }
+
+    // The denial path of the caller-supplied document under an author-written path: a filter that backtracks is
+    // bounded like `resultEnvParam`'s, and the over-budget value reads as invalid, not as a pinned thread.
+    fun `a catastrophic jsonPath filter over a caller-supplied value is rejected within the bound`() {
+        val agent =
+            bodyAgent(
+                Param(
+                    paramName = "config",
+                    envName = "CONFIG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("\$[?(@.v =~ /(a+)+\\1b/)]"),
+                ),
+            )
+
+        assertTimeoutPreemptively(Duration.ofSeconds(30)) {
+            assertThrows<QueryParamValidationException> {
+                resolver.resolveDebug(
+                    parametersOf("config", """{"v":"${"a".repeat(32)}"}"""),
+                    null,
+                    emptyMap(),
+                    agent,
+                    enforceRequired = true,
+                )
+            }
         }
     }
 

@@ -1,6 +1,5 @@
 package homer.app.infra
 
-import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.PathNotFoundException
 import homer.app.exceptions.PayloadSchemaValidationException
 import homer.app.exceptions.QueryParamValidationException
@@ -23,6 +22,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.slf4j.LoggerFactory
 
 /**
  * Resolves agent inputs from query parameters, JSON request body, and HTTP headers
@@ -190,7 +190,7 @@ class AgentInputResolver(
         skipTransform: Boolean = false,
     ): String? {
         // A stored value is already transformed; transforming again would reject it (ADR-0101).
-        val transformed = if (skipTransform) raw else transform(param.transformer, raw)
+        val transformed = if (skipTransform) raw else transform(param.transformer, raw, param.paramName)
         val invalidMessage: String =
             if (transformed == null) {
                 "Parameter '${param.paramName}' is not valid ${param.type.wireName}"
@@ -388,12 +388,21 @@ private fun parseJsonObject(text: String): JsonObject =
 private fun transform(
     transformer: Transformer,
     raw: String,
+    paramName: String,
 ): String? =
     when (transformer) {
         is Transformer.JsonPath -> {
-            val parsed = runCatching { JsonPath.parse(raw) }.getOrNull()
+            // A caller-supplied document under an author-written path is a ReDoS vector (CWE-1333), so the
+            // evaluation is bounded like `resultEnvParam`'s; an omitted value reads as invalid (ADR-0047 rule 4).
             try {
-                jsonPathText(parsed?.read<Any>(transformer.path))
+                jsonPathText(
+                    BoundedJsonPath.shared.readOrOmit(
+                        BoundedJsonPath.parse(raw),
+                        transformer.path,
+                        paramName,
+                        logger,
+                    ),
+                )
             } catch (_: PathNotFoundException) {
                 null
             }
@@ -403,6 +412,8 @@ private fun transform(
             raw
         }
     }
+
+private val logger = LoggerFactory.getLogger(AgentInputResolver::class.java)
 
 private fun stringifyJsonValue(value: JsonElement): String? =
     when (value) {

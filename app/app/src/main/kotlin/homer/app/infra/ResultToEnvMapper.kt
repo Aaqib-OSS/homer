@@ -1,7 +1,6 @@
 package homer.app.infra
 
 import com.jayway.jsonpath.DocumentContext
-import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.PathNotFoundException
 import homer.app.models.CommandResult
 import homer.app.models.ResultEnvParam
@@ -108,7 +107,7 @@ class ResultToEnvMapper internal constructor(
         // A single JSON value parses strictly; NDJSON fails on the data after its first line's value, which
         // tells the two apart.
         if (runCatching { Json.parseToJsonElement(content) }.isSuccess) {
-            return runCatching { JsonPath.using(BoundedJsonPath.configuration).parse(content) }.getOrNull()
+            return BoundedJsonPath.parse(content)
         }
         return runCatching {
             val events =
@@ -117,7 +116,7 @@ class ResultToEnvMapper internal constructor(
                     .filter { it.isNotBlank() }
                     .map { LlmOutputJson.parseToJsonElement(it) }
                     .toList()
-            if (events.isEmpty()) null else JsonPath.using(BoundedJsonPath.configuration).parse(JsonArray(events).toString())
+            if (events.isEmpty()) null else BoundedJsonPath.parse(JsonArray(events).toString())
         }.getOrNull()
     }
 
