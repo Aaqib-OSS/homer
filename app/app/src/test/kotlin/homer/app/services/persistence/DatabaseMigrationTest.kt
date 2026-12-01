@@ -102,6 +102,22 @@ class DatabaseMigrationTest {
     }
 
     @Test
+    fun `migrate refuses a database newer than the binary`(
+        @TempDir dir: Path,
+    ) = runTest {
+        val dbPath = dir.resolve("newer.db").toString()
+        val newer = DatabaseService.SCHEMA_VERSION + 1
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
+            c.createStatement().use { st -> st.execute("PRAGMA user_version = $newer") }
+        }
+        val message = assertFailsWith<IllegalStateException> { DatabaseService(dbPath, logger).migrate() }.message
+        assertTrue(message != null && "$newer" in message && "${DatabaseService.SCHEMA_VERSION}" in message && dbPath !in message, message)
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
+            c.createStatement().use { st -> assertEquals(newer, userVersion(st)) }
+        }
+    }
+
+    @Test
     fun `every process-list count shape is planned on an index`(
         @TempDir dir: Path,
     ) = runTest {

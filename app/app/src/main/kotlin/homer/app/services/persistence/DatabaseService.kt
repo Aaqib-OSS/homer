@@ -115,6 +115,12 @@ class DatabaseService(
             )
             rawStatement { st ->
                 val current = st.executeQuery("PRAGMA user_version").use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+                if (current > SCHEMA_VERSION) {
+                    throw IllegalStateException(
+                        "Database schema version $current is newer than this Homer's $SCHEMA_VERSION; " +
+                            "run the newer release or restore a backup taken before the upgrade",
+                    )
+                }
                 if (current < SCHEMA_VERSION) {
                     upgradeSchema(st, current)
                     st.execute("PRAGMA user_version = $SCHEMA_VERSION")

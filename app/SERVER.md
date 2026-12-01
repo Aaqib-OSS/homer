@@ -1874,6 +1874,11 @@ databasePath: "./homer.db"
 - The file (and its WAL sidecar files) is created automatically if absent.
 - The value supports `@SYSENV:VAR_NAME` resolution, like other config secrets.
 - Relative paths are resolved from Homer's current working directory at startup.
+- **Newer schema refused:** a database whose schema version is newer than this
+  binary's — an older release started over an upgraded database, typically
+  after a rollback — fails startup with a message naming both versions, instead
+  of opening tables whose shape it does not know. Run the newer release, or
+  restore a backup taken before the upgrade.
 - **Restart semantics:** process records and questions survive restarts. On
   boot, any process still `CREATED`/`WORKING` from a previous run — whose
   driving coroutine is gone — is marked **`UNKNOWN`** (a terminal status) and

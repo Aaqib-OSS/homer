@@ -139,15 +139,15 @@ process query falls back to a table scan once statistics exist.
 
 `SCHEMA_VERSION` in
 [`DatabaseService.kt`](DatabaseService.kt) is the single source for the
-current version; `DatabaseService.migrate()` upgrades in place, running the
-per-version steps in [`SchemaMigrations.kt`](SchemaMigrations.kt), and stamps
-`PRAGMA user_version`. One row per version — a new migration adds its step
-there and a row here (SQLite rule 1 in
+current version; `DatabaseService.migrate()` upgrades in place via the
+per-version steps in [`SchemaMigrations.kt`](SchemaMigrations.kt) and stamps
+`PRAGMA user_version`. A higher `user_version` is refused: `migrate()` throws,
+naming both versions, and boot aborts (ADR-0020). One row per version — a new
+migration adds its step there and a row here (SQLite rule 1 in
 [`app/CLAUDE.md`](../../../../../../../../CLAUDE.md) § SQLite rules). The table is
-an index, not the reasoning: why a version exists, what it measured and left
-alone are in the ADR the row names, and § Schema constraints keeps only the
-constraints that ADR does not state. Five rows name none — v1, v9, v11, v28 and v34 —
-so for those the row's phrase is the whole reasoning.
+an index, not the reasoning: the ADR the row names holds the why; § Schema
+constraints keeps what it leaves out. Five rows name no ADR — v1, v9, v11, v28,
+v34 — their phrase is the reasoning.
 `SchemaEquivalenceTest` fails when a database the steps upgraded differs from a fresh one
 (columns, indexes, CHECK constraints; drift not yet fixed is listed there) or when this table's
 rows are not unique, ascending and ending at `SCHEMA_VERSION`. It seeds v1 and v4 only, so a table
