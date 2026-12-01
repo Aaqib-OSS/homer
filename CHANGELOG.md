@@ -10,6 +10,10 @@
 - **Security: the per-caller cap on concurrent SSE streams holds under parallel open and close** — A caller opening and closing streams in parallel could lose count and hold more than the cap; each open and close now changes the count in one atomic step (CWE-362, CWE-770). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Added: an `ask_claude` example agent** — Answers one question with Claude on a token from `claude setup-token`, which the compose stack hands to that agent only; for personal use.
 
+### Console
+
+- **Security: "Copy as curl" shell-quotes extra headers** — A header name/value pair is single-quoted as a whole and a header containing a CR or LF is left out, so a pasted command can no longer run text an agent definition put in a header (CWE-78). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ## [1.45.0] - 2026-11-27
 
 ### Homer
