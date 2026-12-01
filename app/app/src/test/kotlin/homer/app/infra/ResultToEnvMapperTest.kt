@@ -3,6 +3,7 @@ package homer.app.infra
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.fixtures.TestFixtures
+import homer.app.models.CommandResult
 import homer.app.models.ResultEnvParam
 import homer.app.models.ResultTransformer
 import homer.app.models.SrcType
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.readText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -718,6 +720,95 @@ class ResultToEnvMapperTest {
         }
     }
 
+    // ========== Bounded JsonPath Tests ==========
+
+    /** A mapper whose JsonPath evaluations run on a 200 ms budget, so an over-budget path fails inside a test's patience. */
+    private fun boundedMapper(result: CommandResult): ResultToEnvMapper =
+        ResultToEnvMapper(
+            result.exitCode,
+            { result.stdOut.readText() },
+            { result.stdErr.readText() },
+            BoundedJsonPath(timeoutMs = 200),
+        )
+
+    // The JsonPath sibling of the bounded regex above: a caller-supplied filter over agent-written output is a
+    // ReDoS vector, so an evaluation past the budget omits its value instead of pinning a CPU (ADR-0047 rule 4).
+    @Test
+    fun `mapToEnv should omit a value whose JsonPath exceeds the time bound`() {
+        Files.writeString(stdOutFile, """{"v":"${"a".repeat(26)}"}""")
+        Files.writeString(stdErrFile, "")
+        val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOutFile, stdErr = stdErrFile)
+
+        val params =
+            listOf(
+                ResultEnvParam(
+                    src = SrcType.STD_OUT,
+                    envName = "SLOW",
+                    transformer = ResultTransformer.JsonPath(path = CATASTROPHIC_PATH),
+                ),
+            )
+
+        val started = System.nanoTime()
+        val env = boundedMapper(result).mapToEnv(params)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertFalse(env.containsKey("SLOW"), "an over-budget JsonPath must omit the value")
+        assertTrue(elapsedMs < 1_000, "the mapper must return at the budget, not after the filter: ${elapsedMs}ms")
+    }
+
+    // The shed-then-skip contract of `resultEnvParam`: after one JsonPath evaluation is over budget the rest are
+    // omitted without a second bounded evaluation, while the other kinds still run (ADR-0047 rule 4).
+    @Test
+    fun `mapToEnv omits the remaining JsonPath params after one is shed without evaluating them`() {
+        val mapperLogger = LoggerFactory.getLogger(ResultToEnvMapper::class.java) as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        mapperLogger.addAppender(appender)
+        try {
+            val run = "a".repeat(26)
+            Files.writeString(stdOutFile, """{"v":"$run","fast":"kept"}""")
+            Files.writeString(stdErrFile, "")
+            val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOutFile, stdErr = stdErrFile)
+
+            val params =
+                listOf(
+                    ResultEnvParam(
+                        src = SrcType.STD_OUT,
+                        envName = "SLOW",
+                        transformer = ResultTransformer.JsonPath(path = CATASTROPHIC_PATH),
+                    ),
+                    ResultEnvParam(
+                        src = SrcType.STD_OUT,
+                        envName = "FAST",
+                        transformer = ResultTransformer.JsonPath(path = "$.fast"),
+                    ),
+                    ResultEnvParam(
+                        src = SrcType.STD_OUT,
+                        envName = "VERSION",
+                        transformer = ResultTransformer.Regex(regex = "a{5}"),
+                    ),
+                    ResultEnvParam(
+                        src = SrcType.STD_OUT,
+                        envName = "RAW",
+                        transformer = ResultTransformer.Pass,
+                    ),
+                )
+
+            val env = boundedMapper(result).mapToEnv(params)
+
+            assertFalse(env.containsKey("SLOW"), "the over-budget JsonPath param is omitted")
+            assertFalse(env.containsKey("FAST"), "the later JsonPath param is skipped, not evaluated")
+            assertEquals("aaaaa", env["VERSION"], "a regex param after a shed JsonPath one still resolves")
+            assertTrue(env.containsKey("RAW"), "a Pass param after a shed JsonPath one still resolves")
+            val logged = appender.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
+            assertTrue(logged.any { it.contains("SLOW") }, "expected a WARN naming the over-budget param, got $logged")
+            assertTrue(logged.none { it.contains("FAST") }, "the second JsonPath param should not be evaluated: $logged")
+            assertTrue(logged.none { it.contains(CATASTROPHIC_PATH) }, "the WARN must not carry the path: $logged")
+            assertTrue(logged.none { it.contains(run) }, "the WARN must not carry the document content: $logged")
+        } finally {
+            mapperLogger.detachAppender(appender)
+        }
+    }
+
     // ========== Multiple Parameters Tests ==========
 
     @Test
@@ -826,5 +917,11 @@ class ResultToEnvMapperTest {
         // Only the Pass transformer should succeed
         assertTrue(env.containsKey("GOOD") || env.isEmpty())
         assertFalse(env.containsKey("BAD_REGEX"))
+    }
+
+    private companion object {
+        // The JDK engine linearizes the ticket's `(a+)+$`; a backreference cannot be, so this is the pattern the
+        // bound is measured against — the same one BoundedRegexTest bounds.
+        const val CATASTROPHIC_PATH = "\$[?(@.v =~ /(a+)+\\1b/)]"
     }
 }

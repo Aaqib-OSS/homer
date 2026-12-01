@@ -1,0 +1,14 @@
+name: secret-echo
+description: Dispatch target whose `message` input is secret; echoes the value it was started with
+dispatch:
+  enabled: true
+commands:
+  - !<cmd>
+    cmd: "sh -c 'echo \"got: $MESSAGE\"'"
+inputs:
+  - paramName: message
+    envName: MESSAGE
+    src: query
+    type: ANY
+    required: true
+    secret: true

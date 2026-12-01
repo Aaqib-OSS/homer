@@ -3,6 +3,7 @@ package homer.app.routes
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.all
+import homer.app.fixtures.passthroughDispatchService
 import homer.app.models.NewRunRecord
 import homer.app.models.QuestionsConfig
 import homer.app.models.RunMessagesConfig
@@ -70,7 +71,7 @@ class QuestionsMcpRoutesTest {
             QuestionsMcpToolFactory(
                 questionsService = service,
                 questionsConfig = QuestionsConfig(),
-                dispatchService = mockk(relaxed = true),
+                dispatchService = passthroughDispatchService(),
                 dispatchGroupService = mockk(relaxed = true),
                 runMessagesService = runMessages,
                 logger = TestFixtures.mockLogger(),
