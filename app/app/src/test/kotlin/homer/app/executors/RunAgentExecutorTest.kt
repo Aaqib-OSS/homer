@@ -8,6 +8,7 @@ import homer.app.exceptions.InvocationCycleDetectedException
 import homer.app.exceptions.RunInputsTooLargeException
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.AgentInputResolver
+import homer.app.infra.BoundedJsonPath
 import homer.app.infra.TextCompiler
 import homer.app.models.Agent
 import homer.app.models.AgentCommandParam
@@ -134,10 +135,12 @@ class RunAgentExecutorTest {
     private fun newExecutor(
         authorizer: Authorizer,
         agentRunStarter: () -> AgentRunStarter = { this.agentRunStarter },
+        boundedJsonPath: BoundedJsonPath = BoundedJsonPath.shared,
     ) = RunAgentExecutor(
         subRuns = AgentSubRunStarter(agentRunStarter, agentsService, authorizer, processManager),
         agentInputResolver = agentInputResolver,
         textCompiler = textCompiler,
+        boundedJsonPath = boundedJsonPath,
     )
 
     @Test
@@ -580,6 +583,94 @@ class RunAgentExecutorTest {
         val logged = warnings()
         assertTrue(logged.any { it.contains("EVIL_A") }, "expected a WARN naming the env var, got $logged")
         assertTrue(logged.none { it.contains(subject) }, "the WARN must not carry the env value: $logged")
+    }
+
+    // The sibling clause of the same rule: a JsonPath query param is a caller-influenced env value read through an
+    // author-written path, so it is bounded too, and an over-budget evaluation drops the param like a non-match.
+    @Test
+    fun `catastrophic JsonPath queryParam is dropped within the bound and the dispatch proceeds`() {
+        val context = contextWithEnv(mapOf("SLOW_JSON" to """{"v":"${"a".repeat(26)}"}"""))
+        val command =
+            Command.RunAgent(
+                agentName = "target_agent",
+                queryParams =
+                    listOf(
+                        AgentCommandParam(
+                            envName = "SLOW_JSON",
+                            paramName = "evil",
+                            transformer = ResultTransformer.JsonPath("\$[?(@.v =~ /(a+)+\\1b/)]"),
+                        ),
+                    ),
+            )
+
+        val result =
+            assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+                runBlocking {
+                    newExecutor(
+                        authorizer,
+                        boundedJsonPath = BoundedJsonPath(timeoutMs = 200),
+                    ).execute(command, context, TestFixtures.mockSpan())
+                }
+            }
+
+        assertEquals(0, result.exitCode)
+        assertNull(resolvedParams.captured["evil"])
+        coVerify { agentRunStarter.start(match { it.source == "agent" }, any(), any(), any()) }
+        assertTrue(warnings().any { it.contains("SLOW_JSON") }, "expected a WARN naming the env var, got ${warnings()}")
+    }
+
+    // The per-kind shed cap of `queryParams`: after one JsonPath evaluation is shed the later JsonPath params
+    // are dropped without being evaluated, while the other kinds still run (ADR-0047 rule 4).
+    @Test
+    fun `a JsonPath queryParam after a shed one is dropped unevaluated while a regex param still resolves`() {
+        val context =
+            contextWithEnv(
+                mapOf(
+                    "SLOW_JSON" to """{"v":"${"a".repeat(26)}"}""",
+                    "FAST_JSON" to """{"fast":"kept"}""",
+                    "VERSION" to "2.0",
+                ),
+            )
+        val command =
+            Command.RunAgent(
+                agentName = "target_agent",
+                queryParams =
+                    listOf(
+                        AgentCommandParam(
+                            envName = "SLOW_JSON",
+                            paramName = "slow",
+                            transformer = ResultTransformer.JsonPath("\$[?(@.v =~ /(a+)+\\1b/)]"),
+                        ),
+                        AgentCommandParam(
+                            envName = "FAST_JSON",
+                            paramName = "fast",
+                            transformer = ResultTransformer.JsonPath("$.fast"),
+                        ),
+                        AgentCommandParam(envName = "VERSION", paramName = "version", transformer = ResultTransformer.Regex("\\d+\\.\\d+")),
+                    ),
+            )
+
+        val result =
+            assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+                runBlocking {
+                    newExecutor(
+                        authorizer,
+                        boundedJsonPath = BoundedJsonPath(timeoutMs = 200),
+                    ).execute(command, context, TestFixtures.mockSpan())
+                }
+            }
+
+        assertEquals(0, result.exitCode)
+        assertNull(resolvedParams.captured["slow"])
+        assertNull(resolvedParams.captured["fast"], "the second JsonPath param is skipped, not evaluated")
+        assertEquals("2.0", resolvedParams.captured["version"], "a regex param after a shed JsonPath one still resolves")
+        val logged = warnings()
+        assertEquals(
+            1,
+            logged.count { it.contains("SLOW_JSON") },
+            "exactly one WARN: the first JsonPath's shed, not one per param: $logged",
+        )
+        assertTrue(logged.none { it.contains("FAST_JSON") }, "the second JsonPath param should not be evaluated: $logged")
     }
 
     @Test
