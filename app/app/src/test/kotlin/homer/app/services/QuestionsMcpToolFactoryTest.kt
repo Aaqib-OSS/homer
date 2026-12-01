@@ -1,9 +1,12 @@
 package homer.app.services
 
+import homer.app.fixtures.DispatchAnswerFixture
 import homer.app.fixtures.PersistenceTestSupport
+import homer.app.fixtures.SECRET_ANSWER
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.TestFixtures.firstText
 import homer.app.fixtures.all
+import homer.app.fixtures.passthroughDispatchService
 import homer.app.models.NewRunRecord
 import homer.app.models.QuestionsConfig
 import homer.app.models.RunMessagesConfig
@@ -20,6 +23,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.RequestMeta
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -48,7 +52,7 @@ class QuestionsMcpToolFactoryTest {
     private fun factory(
         service: QuestionsService,
         config: QuestionsConfig = QuestionsConfig(),
-        dispatchService: DispatchService = mockk(relaxed = true),
+        dispatchService: DispatchService = passthroughDispatchService(),
         dispatchGroupService: DispatchGroupService = mockk(relaxed = true),
         runMessagesService: RunMessagesService = mockk(relaxed = true),
     ) = QuestionsMcpToolFactory(
@@ -390,6 +394,61 @@ class QuestionsMcpToolFactoryTest {
 
             assertEquals("EXPIRED", structured(result, "status"))
             assertTrue("EXPIRED" in firstText(result))
+        }
+
+    @Test
+    fun `check_answer masks a dispatch-bound answer whose answerParam is secret for the target`() =
+        runBlocking {
+            val f = DispatchAnswerFixture()
+            val factory = factory(f.questions, dispatchService = f.dispatches)
+
+            val result = factory.checkAnswer(7, request(buildJsonObject { put("questionId", f.questionId) }))
+
+            assertEquals("ANSWERED", structured(result, "status"))
+            assertEquals("***", structured(result, "answer"))
+            assertFalse(SECRET_ANSWER in firstText(result), firstText(result))
+        }
+
+    @Test
+    fun `check_answer masks a group member's answer under the group's secret answerParam`() =
+        runBlocking {
+            val f = DispatchAnswerFixture(group = true)
+            val factory = factory(f.questions, dispatchService = f.dispatches)
+
+            val result = factory.checkAnswer(7, request(buildJsonObject { put("questionId", f.questionId) }))
+
+            assertEquals("ANSWERED", structured(result, "status"))
+            assertEquals("***", structured(result, "answer"))
+            assertFalse(SECRET_ANSWER in firstText(result), firstText(result))
+        }
+
+    @Test
+    fun `check_answer serves a dispatch-bound answer whose answerParam is not secret unchanged`() =
+        runBlocking {
+            val f = DispatchAnswerFixture(secretAtRegistration = false, secretNow = false)
+            val factory = factory(f.questions, dispatchService = f.dispatches)
+
+            val result = factory.checkAnswer(7, request(buildJsonObject { put("questionId", f.questionId) }))
+
+            assertEquals(SECRET_ANSWER, structured(result, "answer"))
+            assertTrue(SECRET_ANSWER in firstText(result))
+        }
+
+    @Test
+    fun `ask_user_and_wait masks a dispatch-bound answer whose answerParam is secret for the target`() =
+        runBlocking {
+            val f = DispatchAnswerFixture()
+            // The tool mints its own question, never dispatch-bound, so `ask` hands it the fixture's
+            // answered one: the outlet masks whatever question it returns (ADR-0052).
+            val questions = spyk(f.questions)
+            coEvery { questions.ask(7, any(), any()) } returns assertNotNull(f.questions.get(f.questionId))
+            val factory = factory(questions, dispatchService = f.dispatches)
+
+            val result = factory.askUserAndWait(connection, 7, request(askArgs()))
+
+            assertEquals("ANSWERED", structured(result, "status"))
+            assertEquals("***", structured(result, "answer"))
+            assertFalse(SECRET_ANSWER in firstText(result), firstText(result))
         }
 
     @Test

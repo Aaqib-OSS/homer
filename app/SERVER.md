@@ -195,7 +195,7 @@ llmPrice:
 | `langfuse` | `LangfuseConfig` | No | empty | Langfuse integration configuration |
 | `globalEnv` | `Map<String, String>` | No | `{}` | Global environment variables for all processes; a run on an `ssh` or `kubernetes` runner fails on a key that is not a shell identifier (`^[A-Za-z_][A-Za-z0-9_]*$`) |
 | `parentEnvAllowlist` | `List<String>` | No | `["PATH","HOME","LANG","TZ"]` | Host JVM env keys layered under `globalEnv` for the `local` runner only — remote runners never receive them — see [`parentEnvAllowlist`](#parentenvallowlist) |
-| `agentSysEnvAllowlist` | `List<String>` | No | `[]` | Host variable names an agent's `env` may reference with `@SYSENV:`, beside the names `globalEnv` already references; an agent naming any other variable fails to load — see [`agentSysEnvAllowlist`](#agentsysenvallowlist) |
+| `agentSysEnvAllowlist` | `List<String>` | No | `[]` | Host variable names an agent's `env` or `cron.enabled` may reference with `@SYSENV:`, beside the names `globalEnv` already references; an agent naming any other variable fails to load — see [`agentSysEnvAllowlist`](#agentsysenvallowlist) |
 | `openTelemetryExport` | `OpenTelemetryExport` | No | `LANGFUSE` | OpenTelemetry export destination |
 | `runners` | `Map<String, RunnerConfig>` | No | `{}` | Named pluggable execution backends — see [Runners](#runners-pluggable-execution-backends) |
 | `costLimits` | `CostLimits` | No | `{}` | Soft caps on LLM harness spend (`claude`, `codex`, `opencode`) — see [Cost Limits](#cost-limits) |
@@ -2198,11 +2198,11 @@ See [ADR-0065](../docs/adr/0065-remote-runner-env-composition.md) for the ration
 
 ### `agentSysEnvAllowlist`
 
-The host variable names an agent definition's `env` may reference with
-`@SYSENV:`. An agent definition is not operator-owned the way this file is: a
-caller holding the `edit` grant writes it through the agent-file API, so without
-this list a definition alone could pull any variable in Homer's environment into
-the agent's runs, on any runner. The names
+The host variable names an agent definition's `env` — or its `cron.enabled` —
+may reference with `@SYSENV:`. An agent definition is not operator-owned the way
+this file is: a caller holding the `edit` grant writes it through the agent-file
+API, so without this list a definition alone could pull any variable in Homer's
+environment into the agent's runs, on any runner. The names
 allowed are the ones listed here **plus** every host variable `globalEnv`
 already references with `@SYSENV:` — a variable the operator already hands to
 every agent stays usable from an agent's own `env`. The `globalEnv` keys do not

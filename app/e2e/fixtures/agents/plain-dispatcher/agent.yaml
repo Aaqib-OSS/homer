@@ -1,0 +1,19 @@
+name: plain-dispatcher
+description: Registers a grouped ask-and-dispatch of `echo`, then reads a member answer back through its own callback outlets
+commands:
+  - !<script>
+    label: register-and-poll
+    timeout: 120
+    content: |
+      registered=$(homer-ask ask-and-dispatch-group \
+        --question "Which message should echo print?" \
+        --question "And which second message?" \
+        --agent echo \
+        --answer-param message)
+      qid=$(printf '%s\n' "$registered" | sed -n 2p)
+      # The asking run's own read outlets (callback poll, question MCP tool). The
+      # token reaches curl on stdin (a -K config), never argv (CWE-214).
+      echo "poll: $(homer-ask check "$qid" --wait 100)"
+      printf 'url = "%s/mcp/questions"\nheader = "Authorization: Bearer %s"\nheader = "Accept: application/json, text/event-stream"\nheader = "Content-Type: application/json"\ndata = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_answer","arguments":{"questionId":"%s"}}}\n' \
+        "$HMR_API_URL" "$HMR_CALLBACK_TOKEN" "$qid" |
+        curl -sS --max-time 30 -K -

@@ -553,6 +553,62 @@ class CronSchedulerServiceTest {
             assertNotNull(status.nextRunAt)
         }
 
+    // --- a schedule that is off (ADR-0037, ADR-0080) ---
+
+    @Test
+    fun `tick never fires an agent whose schedule is off`() =
+        runTest {
+            val agent =
+                AgentFixtures.simpleAgent(name = "off_agent").copy(
+                    cron = CronConfig(expression = "* * * * *", enabled = "false"),
+                )
+            every { agentsService.agents } returns mapOf("off_agent" to agent)
+            coEvery { agentRunStarter.start(any(), any(), any(), any()) } returns 42
+
+            service.tick(ZonedDateTime.now(ZoneId.of("UTC")))
+
+            coVerify(exactly = 0) { agentRunStarter.start(any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun `getScheduleStatus reports no next run for a schedule that is off and keeps its past runs`() =
+        runTest {
+            val agent =
+                AgentFixtures.simpleAgent(name = "off_agent").copy(
+                    cron = CronConfig(expression = "* * * * *", enabled = "false"),
+                )
+            coEvery { agentRunStarter.start(any(), any(), any(), any()) } returns 88
+
+            service.fireAgent(agent, ZonedDateTime.now(ZoneId.of("UTC")))
+
+            val status = service.getScheduleStatus(agent)
+            assertNotNull(status)
+            assertNull(status.nextRunAt)
+            assertEquals(88, status.lastRunProcessId)
+            assertNotNull(status.lastRunAt)
+        }
+
+    @Test
+    fun `fireNow still starts an agent whose schedule is off`() =
+        runTest {
+            val agent =
+                AgentFixtures.simpleAgent(name = "off_agent").copy(
+                    cron = CronConfig(expression = "* * * * *", enabled = "false"),
+                )
+            coEvery { agentRunStarter.start(any(), any(), any(), any()) } returns 99
+
+            service.fireNow(agent)
+
+            coVerify(exactly = 1) {
+                agentRunStarter.start(
+                    match { it.agent == agent && it.source == "cron" && it.owner == "system:cron" },
+                    any(),
+                    any(),
+                    any(),
+                )
+            }
+        }
+
     // --- start / tick alignment ---
 
     /**

@@ -1,5 +1,8 @@
 package homer.app.infra
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import com.jayway.jsonpath.DocumentContext
 import homer.app.exceptions.PayloadSchemaValidationException
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.exceptions.ValidationException
@@ -31,6 +34,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -39,11 +44,19 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
+import org.slf4j.LoggerFactory
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 /**
  * Unit tests for AgentInputResolver
@@ -436,6 +449,167 @@ class AgentInputResolverTest {
             resolver.resolveDebug(parametersOf("config", """{"other":1}"""), null, emptyMap(), agent, enforceRequired = true)
         }
     }
+
+    // The denial path of the caller-supplied document under an author-written path: a filter that backtracks is
+    // bounded like `resultEnvParam`'s, and the over-budget value reads as invalid, not as a pinned thread.
+    @Test
+    fun `a catastrophic jsonPath filter over a caller-supplied value is rejected within the bound`() {
+        val agent =
+            bodyAgent(
+                Param(
+                    paramName = "config",
+                    envName = "CONFIG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("\$[?(@.v =~ /(a+)+\\1b/)]"),
+                ),
+            )
+
+        assertTimeoutPreemptively(Duration.ofSeconds(30)) {
+            assertThrows<QueryParamValidationException> {
+                resolver.resolveDebug(
+                    parametersOf("config", """{"v":"${"a".repeat(32)}"}"""),
+                    null,
+                    emptyMap(),
+                    agent,
+                    enforceRequired = true,
+                )
+            }
+        }
+    }
+
+    // The denial path of a shed (pool-saturated) evaluation: the shared pool and its queue are full, so the
+    // input's evaluation never runs and reads as an invalid input — rejected when strict, dropped when lenient.
+    @Test
+    fun `a shed jsonPath input is rejected when strict`() {
+        val agent =
+            bodyAgent(
+                Param(
+                    paramName = "config",
+                    envName = "CONFIG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("$.id"),
+                ),
+            )
+        val release = CountDownLatch(1)
+
+        try {
+            saturateSharedEvaluationPool(release)
+
+            assertTimeoutPreemptively(Duration.ofSeconds(30)) {
+                assertThrows<QueryParamValidationException> {
+                    resolver.resolveDebug(
+                        createParameters(mapOf("config" to """{"id":"alpha"}""")),
+                        null,
+                        emptyMap(),
+                        agent,
+                        enforceRequired = true,
+                    )
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    // Unlike `resultEnvParam` and `queryParams`, a shed does not skip sibling inputs: the following input's own
+    // jsonPath evaluation still runs, and sheds at the same saturated pool — its WARN names it; a skip guard would not.
+    @Test
+    fun `a shed jsonPath input drops only its own value when lenient - a following jsonPath input is still evaluated`() {
+        val resolverLogger = LoggerFactory.getLogger(AgentInputResolver::class.java) as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        resolverLogger.addAppender(appender)
+        val agent =
+            bodyAgent(
+                Param(
+                    paramName = "config",
+                    envName = "CONFIG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("$.id"),
+                ),
+                Param(
+                    paramName = "tag",
+                    envName = "TAG",
+                    type = ParamType.ANY,
+                    required = false,
+                    transformer = Transformer.JsonPath("$.id"),
+                ),
+            )
+        val release = CountDownLatch(1)
+
+        try {
+            saturateSharedEvaluationPool(release)
+
+            assertTimeoutPreemptively(Duration.ofSeconds(30)) {
+                val result =
+                    resolver.resolveDebug(
+                        createParameters(mapOf("config" to """{"id":"alpha"}""", "tag" to """{"id":"beta"}""")),
+                        null,
+                        emptyMap(),
+                        agent,
+                        enforceRequired = false,
+                    )
+
+                assertFalse(result.containsKey("CONFIG"), "the shed input's value must be dropped")
+                assertFalse(result.containsKey("TAG"), "the follower sheds at the same saturated pool, so it is dropped too")
+                val logged = appender.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
+                assertTrue(
+                    logged.any { it.contains("'tag'") },
+                    "the follower's own evaluation must still run after the shed, not be skipped: $logged",
+                )
+                assertTrue(logged.none { it.contains("beta") }, "the WARN must not carry the document content: $logged")
+            }
+        } finally {
+            release.countDown()
+            resolverLogger.detachAppender(appender)
+        }
+    }
+
+    /**
+     * Fills the shared evaluation pool and its queue with reads that block until [release] opens, and returns once
+     * a further submission is refused: a resolve running after this sheds its JsonPath evaluation at once.
+     */
+    private fun saturateSharedEvaluationPool(release: CountDownLatch) {
+        val document = blockingUntil(release)
+        val sheds = AtomicInteger()
+        val callers = Executors.newFixedThreadPool(25)
+        try {
+            repeat(25) {
+                callers.submit {
+                    try {
+                        BoundedJsonPath.shared.read(document, "$.SHED_PROBE")
+                    } catch (_: BoundedJsonPath.JsonPathShedException) {
+                        sheds.incrementAndGet()
+                    }
+                }
+            }
+            // A submission is refused only once the pool and its queue are both full, so the first shed proves
+            // saturation; the blocked reads hold the pool until [release] opens.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (sheds.get() == 0 && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue(sheds.get() > 0, "the shared evaluation pool must be saturated by the test")
+        } finally {
+            callers.shutdownNow()
+        }
+    }
+
+    /** A document whose every read blocks until [release] opens, as an uninterruptible `=~` match would (AR-18). */
+    private fun blockingUntil(release: CountDownLatch): DocumentContext =
+        mockk {
+            every { read<Any>(any<String>()) } answers {
+                while (true) {
+                    try {
+                        release.await()
+                        break
+                    } catch (_: InterruptedException) {
+                        // keep waiting
+                    }
+                }
+                "blocked"
+            }
+        }
 
     @Test
     fun `enforceRequired=false keeps dropping invalid values silently`() {

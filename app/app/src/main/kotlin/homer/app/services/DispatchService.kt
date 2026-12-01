@@ -353,6 +353,23 @@ internal class DispatchService(
 
     suspend fun findByQuestionIds(ids: Collection<String>): Map<String, Dispatch> = repository.findByQuestionIds(ids)
 
+    /** The answer [question] is served with, given its dispatch row [dispatch] — the batch a page already
+     * reads. A dispatch-bound answer is the target run's input under the dispatch's `answerParam`, masked by
+     * [redactDispatchAnswer]; a plain question keeps its own answer. See ADR-0052. */
+    fun maskedAnswer(
+        question: QuestionsService.Question,
+        dispatch: Dispatch?,
+    ): String? =
+        if (question.dispatchBound) {
+            redactDispatchAnswer(question.answer, dispatch, dispatch?.let { agentsService.agents[it.agentName] })
+        } else {
+            question.answer
+        }
+
+    /** The answer [question] is served with on a single-question outlet; its dispatch row is read here. */
+    suspend fun maskedAnswer(question: QuestionsService.Question): String? =
+        maskedAnswer(question, if (question.dispatchBound) repository.findByQuestionId(question.id) else null)
+
     suspend fun cancel(id: Int) {
         // The pre-read only tells 404 from 409; cancelWithQuestion re-checks PENDING atomically,
         // so a claim racing this read still resolves correctly.

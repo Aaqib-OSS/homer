@@ -60,7 +60,10 @@ private fun Route.questionListRoute(deps: QuestionRouteDeps) {
             val dispatches = dispatchService.findByQuestionIds(page.items.map { it.id })
             call.respond(
                 QuestionsListResponse(
-                    questions = page.items.map { it.toResponse(dispatches[it.id]?.toSummary()) },
+                    questions =
+                        page.items.map {
+                            it.toResponse(dispatchService.maskedAnswer(it, dispatches[it.id]), dispatches[it.id]?.toSummary())
+                        },
                     total = page.total,
                     offset = offset,
                     limit = limit,
@@ -75,8 +78,6 @@ private fun Route.questionAnswerRoute(deps: QuestionRouteDeps) {
     with(deps) {
         post("/questions/{id}/answer") {
             val id = call.pathParameter("id")
-            val request = call.receiveOr400<AnswerQuestionRequest>("Invalid JSON body: expected { answer }")
-
             val question = questionsService.get(id)
             if (question == null) {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Question not found"))
@@ -91,6 +92,9 @@ private fun Route.questionAnswerRoute(deps: QuestionRouteDeps) {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Question not found"))
                 return@post
             }
+            // Authorize before the body is read (ADR-0047 rule 3): a denial is the unknown-id 404 whatever the body,
+            // so a caller who cannot control the question learns nothing from whether it decoded.
+            val request = call.receiveOr400<AnswerQuestionRequest>("Invalid JSON body: expected { answer }")
 
             val answered = questionsService.answer(id, request.answer)
             val dispatch =
@@ -100,7 +104,8 @@ private fun Route.questionAnswerRoute(deps: QuestionRouteDeps) {
                     logger.warn("Dispatch fire failed for answered question {}: {}", id, e.message)
                     null
                 }
-            call.respond(answered.toResponse(dispatch?.toSummary()))
+            // The caller supplied this answer, so it is echoed unmasked; ADR-0052 masks the read outlets.
+            call.respond(answered.toResponse(answered.answer, dispatch?.toSummary()))
         }
     }
 }

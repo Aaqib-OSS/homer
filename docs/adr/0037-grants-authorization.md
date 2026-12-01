@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-11
 deciders: Lukáš Vlk
-amended: 2026-10-09, 2026-11-21
+amended: 2026-10-09, 2026-11-21, 2026-12-01
 ---
 # ADR-0037: Grants-based authorization replaces path allowlists
 
@@ -171,6 +171,15 @@ still reach is everything Homer's user can read (the config file, the database, 
 workspaces, credential files the server uses), the environment of concurrent runs, and the server's
 environment on a host without `prctl` or where the call fails. That remainder is accepted as AR-13
 in [`SECURITY.md`](../../SECURITY.md).
+
+## Amendment (2026-12-01): the allowlist also governs `cron.enabled`
+
+The agent `cron` block gained an optional `enabled` field, which accepts a `@SYSENV:NAME`
+reference resolved when the agent loads. It is a fourth declarative site where a definition names
+a host variable, so the 2026-11-21 decision applies unchanged: the reference must name a variable
+in `agentSysEnvAllowlist` (or one `globalEnv` already references), the check runs before the
+variable is read — at agent load and at the agent-file write — and a refusal names the variable,
+never its value or whether it is set. Nothing else in that decision changes.
 
 ## More Information
 

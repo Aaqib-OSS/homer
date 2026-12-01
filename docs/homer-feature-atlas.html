@@ -1413,7 +1413,9 @@ cmd: "/opt/claude/bin/claude"   # default: claude / codex / opencode</code></pre
 
         <article class="f">
           <h3>Input transformers <span class="where">agent.yaml</span></h3>
-          <p>Extract a field out of a structured parameter before it becomes an env var.</p>
+          <p>Extract a field out of a structured parameter before it becomes an env var. A <code>jsonPath</code>
+            evaluation is bounded like on the output side, and an over-budget or shed evaluation reads as an invalid
+            parameter; each input is evaluated on its own, with no shed-then-skip of the rest of the list.</p>
           <pre><code>- paramName: config
   envName: SERVICE_ID
   transformer: !&lt;jsonPath&gt; { path: "$.service.id" }</code></pre>
@@ -1479,7 +1481,9 @@ cmd: "/opt/claude/bin/claude"   # default: claude / codex / opencode</code></pre
         <article class="f">
           <h3>JSONPath transformer <span class="where">transformer</span></h3>
           <p>Extracts from JSON output — single fields, array elements, wildcards and filters. A
-            selected object or array arrives as compact JSON.</p>
+            selected object or array arrives as compact JSON. Evaluated with a wall-clock bound, so a path whose
+            filter exceeds it, or finds the evaluation pool busy, omits its value instead of pinning a CPU, and
+            later <code>jsonPath</code> transformers of the same list are skipped without being evaluated.</p>
           <pre><code>transformer: !&lt;jsonPath&gt;
   path: "$.users[?(@.active == true)].name"</code></pre>
         </article>
@@ -1763,10 +1767,12 @@ GET /api/v1/status/all?roots=true              # one row per flow</code></pre>
         <article class="f">
           <h3>Cron schedule <span class="where">agent.yaml</span></h3>
           <p>Standard 5-field UNIX syntax with an IANA timezone. A malformed expression is rejected at agent load, not on
-            the first tick.</p>
+            the first tick. <code>enabled</code> switches one schedule off per deployment — a literal boolean, or one
+            <code>@SYSENV:</code> reference resolved at load like any other.</p>
           <pre><code>cron:
   expression: "0 9 * * 1-5"      # weekdays 09:00
-  timezone: "Europe/Warsaw"</code></pre>
+  timezone: "Europe/Warsaw"
+  enabled: "@SYSENV:NIGHTLY_ENABLED"</code></pre>
         </article>
 
         <article class="f">
@@ -2730,7 +2736,7 @@ apk add --no-cache tar gzip curl</code></pre>
               <tr><td class="verb">POST</td><td class="path">/api/v1/processes/{id}/resume</td><td>Resume a failed LangGraph run from its checkpoint.</td></tr>
               <tr><td class="verb">GET</td><td class="path">/api/v1/artifacts</td><td>Stream one artifact file; carries <code>X-Process-Status</code> and <code>X-File-Complete</code>.</td></tr>
               <tr><td class="verb">GET</td><td class="path">/api/v1/artifacts/list</td><td>List a run's artifacts (capped, with a <code>truncated</code> flag).</td></tr>
-              <tr><td class="verb">GET</td><td class="path">/api/v1/questions</td><td>Questions by status or process, paged, with dispatch annotations.</td></tr>
+              <tr><td class="verb">GET</td><td class="path">/api/v1/questions</td><td>Questions by status or process, paged, with dispatch annotations; an answer bound for the dispatch's <code>answerParam</code> comes back masked when that input is <code>secret: true</code> (flagged now or when the dispatch was registered) or the target agent is no longer loaded, as on <code>/dispatches</code>.</td></tr>
               <tr><td class="verb">POST</td><td class="path">/api/v1/questions/{id}/answer</td><td>Answer an open question and fire any bound dispatch.</td></tr>
               <tr><td class="verb">GET/DELETE</td><td class="path">/api/v1/dispatches[/{id}]</td><td>List newest first (<code>status</code>, <code>agentName</code>, <code>limit</code> default 100 and max 1000, <code>offset</code>; the reply carries <code>total</code>), inspect and cancel ask-and-dispatch records; secret parameter values come back masked.</td></tr>
               <tr><td class="verb">GET/DELETE</td><td class="path">/api/v1/continuations[/{id}]</td><td>List newest first (<code>status</code>, <code>agentName</code>, <code>limit</code> default 100 and max 1000, <code>offset</code>; the reply carries <code>total</code>), inspect and cancel completion continuations; secret parameter values come back masked.</td></tr>
@@ -2743,7 +2749,7 @@ apk add --no-cache tar gzip curl</code></pre>
               <tr><td class="verb">GET</td><td class="path">/api/v1/stream/processes/{id}/logs</td><td>SSE: live stdout/stderr tail, resumable via <code>Last-Event-ID</code>.</td></tr>
               <tr><td class="verb">GET</td><td class="path">/api/v1/stream/agents</td><td>SSE: agent reload diffs (added / updated / removed).</td></tr>
               <tr><td class="verb">POST</td><td class="path">/api/v1/callback/questions</td><td>Workspace callback: ask a question (per-process token).</td></tr>
-              <tr><td class="verb">GET</td><td class="path">/api/v1/callback/questions/{id}</td><td>Workspace callback: read or long-poll the answer (<code>waitSec</code>).</td></tr>
+              <tr><td class="verb">GET</td><td class="path">/api/v1/callback/questions/{id}</td><td>Workspace callback: read or long-poll the answer (<code>waitSec</code>); an answer bound for the dispatch's <code>answerParam</code> comes back masked when that input is <code>secret: true</code> (flagged now or when the dispatch was registered) or the target agent is no longer loaded, as on <code>/dispatches</code>.</td></tr>
               <tr><td class="verb">POST</td><td class="path">/api/v1/callback/dispatches</td><td>Workspace callback: register an ask-and-dispatch.</td></tr>
               <tr><td class="verb">POST</td><td class="path">/api/v1/callback/runs</td><td>Workspace callback: dispatch now, optionally with a continuation.</td></tr>
               <tr><td class="verb">POST</td><td class="path">/api/v1/callback/joins</td><td>Workspace callback: parallel fan-out with one join continuation.</td></tr>
@@ -3507,9 +3513,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
         <article class="f">
           <h3>Schedules overview <span class="where">console</span></h3>
           <p>An admin list of every agent with a <code>cron</code> field — expression, timezone, next and last run —
-            sorted by whichever fires soonest. Each row's <strong>Run</strong> button fires the agent immediately with
-            cron semantics (source <code>cron</code>, owner <code>system:cron</code>, no parameters), behind a
-            confirmation step; the row's last run then links to the new process.</p>
+            sorted by whichever fires soonest; a schedule switched off shows <strong>Off</strong> in place of a next run.
+            Each row's <strong>Run</strong> button fires the agent immediately with cron semantics (source
+            <code>cron</code>, owner <code>system:cron</code>, no parameters), behind a confirmation step, and works
+            whether or not the schedule is on; the row's last run then links to the new process.</p>
           <pre><code>/schedules</code></pre>
         </article>
 

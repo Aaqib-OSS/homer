@@ -1,10 +1,10 @@
 package homer.app.executors
 
-import com.jayway.jsonpath.JsonPath
 import homer.app.EnvConstants
 import homer.app.SpanAttributes
 import homer.app.exceptions.HomerException
 import homer.app.infra.AgentInputResolver
+import homer.app.infra.BoundedJsonPath
 import homer.app.infra.BoundedRegex
 import homer.app.infra.TextCompiler
 import homer.app.infra.jsonPathText
@@ -16,6 +16,7 @@ import io.opentelemetry.api.trace.Span
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import kotlin.io.path.writeText
+import kotlin.reflect.KClass
 
 /**
  * Runs `!<agent>` by dispatching the target in-process through [SubRunStarter], the core the HTTP route and
@@ -26,6 +27,7 @@ internal class RunAgentExecutor(
     private val subRuns: SubRunStarter,
     private val agentInputResolver: AgentInputResolver,
     private val textCompiler: TextCompiler,
+    private val boundedJsonPath: BoundedJsonPath = BoundedJsonPath.shared,
 ) : CommandExecutor<Command.RunAgent> {
     override suspend fun execute(
         command: Command.RunAgent,
@@ -84,15 +86,16 @@ internal class RunAgentExecutor(
         command: Command.RunAgent,
         context: ExecutionContext,
     ): Map<String, String> {
-        // One bounded regex stall per dispatch, not one per param: once a match is shed, the later
-        // regex params are dropped too, the other kinds still run (ADR-0047 rule 4).
-        var regexTimedOut = false
+        // One bounded stall per dispatch, not one per param: once a regex or JsonPath evaluation is shed,
+        // the later params of that kind are dropped too, the other kinds still run (ADR-0047 rule 4).
+        val shedKinds = mutableSetOf<KClass<out ResultTransformer>>()
         return command.queryParams
             .mapNotNull { param ->
                 val envValue = context.workspace.config.env[param.envName] ?: return@mapNotNull null
-                if (regexTimedOut && param.transformer is ResultTransformer.Regex) return@mapNotNull null
+                val kind = param.transformer::class
+                if (kind in shedKinds) return@mapNotNull null
                 val transformed =
-                    applyTransformer(param.envName, envValue, param.transformer) { regexTimedOut = true }
+                    applyTransformer(param.envName, envValue, param.transformer) { shedKinds += kind }
                         ?: return@mapNotNull null
                 param.paramName to transformed
             }.toMap()
@@ -109,7 +112,7 @@ internal class RunAgentExecutor(
         envName: String,
         value: String,
         transformer: ResultTransformer,
-        onRegexTimeout: () -> Unit,
+        onShed: () -> Unit,
     ): String? =
         when (transformer) {
             ResultTransformer.Pass -> {
@@ -117,15 +120,25 @@ internal class RunAgentExecutor(
             }
 
             is ResultTransformer.JsonPath -> {
+                // Caller-influenced env value, author-written path: evaluated under the same bound as
+                // `resultEnvParam`, and a shed evaluation drops the param as an unmatched path does (ADR-0047 rule 4).
                 runCatching {
-                    jsonPathText(JsonPath.parse(value).read<Any>(transformer.path))
+                    jsonPathText(
+                        boundedJsonPath.readOrOmit(
+                            BoundedJsonPath.parse(value),
+                            transformer.path,
+                            envName,
+                            logger,
+                            onShed,
+                        ),
+                    )
                 }.getOrNull()
             }
 
             is ResultTransformer.Regex -> {
                 // Author-written pattern, caller-influenced subject: matched under `resultEnvParam`'s
                 // bound, and a shed match drops the param as a non-match does (ADR-0047 rule 4).
-                BoundedRegex.findOrOmit(transformer.regex, value, envName, logger, onRegexTimeout)?.let { match ->
+                BoundedRegex.findOrOmit(transformer.regex, value, envName, logger, onShed)?.let { match ->
                     if (transformer.group != null) match.groupValues.getOrNull(transformer.group) else match.value
                 }
             }

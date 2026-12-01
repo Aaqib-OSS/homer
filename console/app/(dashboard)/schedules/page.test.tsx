@@ -194,6 +194,31 @@ describe('SchedulesPage last run', () => {
   });
 });
 
+describe('SchedulesPage disabled schedule', () => {
+  beforeEach(() => {
+    mockCan(true);
+    useFireAgentCronMock.mockReturnValue({ mutateAsync: vi.fn(), isPending: false, error: null });
+  });
+
+  it('shows Off in the next run cell and keeps the Run button usable', async () => {
+    const agent = makeCronAgent('paused');
+    useAgentsMock.mockReturnValue({
+      data: { agents: [{ ...agent, cron: { ...agent.cron, enabled: false, nextRunAt: null } }] },
+      isLoading: false,
+      error: null,
+    });
+    const user = userEvent.setup();
+    render(<SchedulesPage />);
+
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    const run = screen.getByRole('button', { name: /run agent paused now/i });
+    expect(run).toBeEnabled();
+
+    await user.click(run);
+    expect(screen.getByText('Run paused now?')).toBeInTheDocument();
+  });
+});
+
 describe('SchedulesPage dialog dismissal', () => {
   it('closes the confirmation dialog on Escape', async () => {
     mockCan(true);

@@ -1,7 +1,9 @@
 package homer.app.routes
 
 import homer.app.apiJson
+import homer.app.fixtures.DispatchAnswerFixture
 import homer.app.fixtures.PersistenceTestSupport
+import homer.app.fixtures.SECRET_ANSWER
 import homer.app.fixtures.authorizerFor
 import homer.app.fixtures.installGrantsApp
 import homer.app.fixtures.mountApiV1Routes
@@ -61,16 +63,20 @@ class QuestionsRoutesTest {
     private fun newService(broadcaster: ProcessEventBroadcaster = ProcessEventBroadcaster()) =
         PersistenceTestSupport.questionsService(broadcaster = broadcaster)
 
-    /** The ApiDeps an [installGrantsApp] mount needs: grants, questions and process rows only. */
+    /** The ApiDeps an [installGrantsApp] mount needs: grants, questions, answer masking and process rows. */
     private fun grantsDeps(
         authorizer: Authorizer,
         questionsService: QuestionsService,
         processManager: ProcessManager,
+        dispatchService: DispatchService = mockk(relaxed = true),
+        agentsService: AgentsService = mockk(relaxed = true),
     ): ApiDeps =
         mockk(relaxed = true) {
             every { this@mockk.authorizer } returns authorizer
             every { this@mockk.questionsService } returns questionsService
             every { this@mockk.processManager } returns processManager
+            every { this@mockk.dispatchService } returns dispatchService
+            every { this@mockk.agentsService } returns agentsService
         }
 
     private suspend fun HttpClient.answer(
@@ -90,6 +96,17 @@ class QuestionsRoutesTest {
         setBody("""{"answer":"$answer"}""")
     }
 
+    /** The same call as [answer], with the raw [body] the caller sends instead of a decodable answer. */
+    private suspend fun HttpClient.answerRaw(
+        token: String,
+        questionId: String,
+        body: String,
+    ) = post("/api/v1/questions/$questionId/answer") {
+        header(HttpHeaders.Authorization, "Bearer $token")
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+
     /** A two-question group on origin process 7, with the services the answer route resolves. */
     private class GroupFixture(
         val questions: QuestionsService,
@@ -101,17 +118,23 @@ class QuestionsRoutesTest {
 
     /**
      * A group of two questions to a dispatch-enabled `handler`, created at [createdAt] and swept at [sweepAt];
-     * the real clock keeps a default-TTL group unlapsed.
+     * the real clock keeps a default-TTL group unlapsed. [secretAnswer] makes the group's `answerParam` a
+     * `secret: true` input of the target.
      */
     private fun groupFixture(
         ttlSec: Int? = null,
         createdAt: Long = System.currentTimeMillis() / 1000,
         sweepAt: Long = createdAt,
+        secretAnswer: Boolean = false,
     ): GroupFixture {
         val db = PersistenceTestSupport.tempDatabase()
         val questions = PersistenceTestSupport.questionsService(db = db)
         val handler = mockk<Agent>(relaxed = true)
         every { handler.dispatch } returns AgentDispatchConfig(enabled = true)
+        if (secretAnswer) {
+            every { handler.secretEnvNames } returns setOf("ANSWER")
+            every { handler.secretParamNames } returns setOf("answer")
+        }
         val agents = mockk<AgentsService> { every { this@mockk.agents } returns mapOf("handler" to handler) }
         val runStarter = mockk<AgentRunStarter>()
         val dispatches =
@@ -204,6 +227,104 @@ class QuestionsRoutesTest {
 
             assertEquals(HttpStatusCode.NotFound, client.answerWith(f.created.questionIds.first(), "one").status)
             coVerify(exactly = 0) { f.runStarter.start(any(), any(), any(), any()) }
+        }
+
+    // ---------- a dispatch-bound answer is the target's input: masked on the read outlets ----------
+
+    /** A READ grant on [agent] alone, the viewer the questions list serves. */
+    private fun readOnlyTokens(agent: String = "asker") =
+        mapOf("bob" to TokenConfig(token = "read-token", grants = listOf(Grant(listOf(agent), listOf(Action.READ)))))
+
+    @Test
+    fun `GET questions masks a dispatch-bound answer whose answerParam is secret for the target`() =
+        testApplication {
+            val f = DispatchAnswerFixture()
+            val tokens = readOnlyTokens()
+            application {
+                installGrantsApp(
+                    tokens,
+                    grantsDeps(authorizerFor(tokens), f.questions, mockk(relaxed = true), f.dispatches, f.agents),
+                )
+            }
+
+            val response = client.get("/api/v1/questions") { header(HttpHeaders.Authorization, "Bearer read-token") }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            val body = apiJson.decodeFromString<QuestionsListResponse>(response.bodyAsText())
+            assertEquals(listOf(f.questionId), body.questions.map { it.id })
+            assertEquals("***", body.questions.single().answer)
+            assertTrue(SECRET_ANSWER !in response.bodyAsText(), response.bodyAsText())
+        }
+
+    @Test
+    fun `GET questions masks a dispatch-bound answer the registration snapshot alone marks secret`() =
+        testApplication {
+            // The target's `secret: true` flag was removed before the read: the snapshot still masks.
+            val f = DispatchAnswerFixture(secretAtRegistration = true, secretNow = false)
+            mountApiV1Routes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+
+            val body = apiJson.decodeFromString<QuestionsListResponse>(client.get("/api/v1/questions").bodyAsText())
+
+            assertEquals("***", body.questions.single().answer)
+        }
+
+    @Test
+    fun `GET questions masks a dispatch-bound answer when the target agent is gone`() =
+        testApplication {
+            val f = DispatchAnswerFixture()
+            f.agentsByName.remove("handler")
+            mountApiV1Routes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+
+            val body = apiJson.decodeFromString<QuestionsListResponse>(client.get("/api/v1/questions").bodyAsText())
+
+            assertEquals("***", body.questions.single().answer)
+        }
+
+    @Test
+    fun `GET questions serves a non-secret dispatch answer and a plain question unchanged`() =
+        testApplication {
+            val f = DispatchAnswerFixture(secretAtRegistration = false, secretNow = false)
+            runBlocking {
+                val plain = f.questions.ask(7, "Plain?")
+                f.questions.answer(plain.id, "plain answer")
+            }
+            mountApiV1Routes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+
+            val body = apiJson.decodeFromString<QuestionsListResponse>(client.get("/api/v1/questions").bodyAsText())
+
+            assertEquals(
+                mapOf("Proceed?" to SECRET_ANSWER, "Plain?" to "plain answer"),
+                body.questions.associate { it.text to it.answer },
+            )
+        }
+
+    @Test
+    fun `GET questions masks a group member's answer under the group's secret answerParam`() =
+        testApplication {
+            val f = groupFixture(secretAnswer = true)
+            mountApiV1Routes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+            assertEquals(HttpStatusCode.OK, client.answerWith(f.created.questionIds.first(), SECRET_ANSWER).status)
+
+            val body = apiJson.decodeFromString<QuestionsListResponse>(client.get("/api/v1/questions").bodyAsText())
+
+            // The answered member is masked; the still-OPEN one has no answer to serve.
+            assertEquals(listOf("***", null), body.questions.map { it.answer })
         }
 
     @Test
@@ -307,6 +428,24 @@ class QuestionsRoutesTest {
         }
 
     @Test
+    fun `POST answer echoes the answer the caller just supplied even when the target declares it secret`() =
+        testApplication {
+            val f = DispatchAnswerFixture(answered = false)
+            mountApiV1Routes {
+                every { questionsService } returns f.questions
+                every { dispatchService } returns f.dispatches
+                every { agentsService } returns f.agents
+            }
+
+            val response = client.answerWith(f.questionId, SECRET_ANSWER)
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            val body = apiJson.decodeFromString<QuestionResponse>(response.bodyAsText())
+            assertEquals("ANSWERED", body.status)
+            assertEquals(SECRET_ANSWER, body.answer)
+        }
+
+    @Test
     fun `POST answer still succeeds without a dispatch when the dispatch fire fails`() =
         testApplication {
             val service = newService()
@@ -386,10 +525,46 @@ class QuestionsRoutesTest {
 
             val denied = client.answer("read-token", question.id)
             val unknown = client.answer("read-token", "nope")
+            // The body is decoded only after the gate, so a malformed body cannot turn the denial into a 400.
+            val deniedMalformed = client.answerRaw("read-token", question.id, """{not json""")
+            val unknownMalformed = client.answerRaw("read-token", "nope", """{not json""")
 
             assertEquals(HttpStatusCode.NotFound, denied.status)
             assertEquals(HttpStatusCode.NotFound, unknown.status)
+            assertEquals(HttpStatusCode.NotFound, deniedMalformed.status)
+            assertEquals(HttpStatusCode.NotFound, unknownMalformed.status)
+            assertEquals("Question not found", apiJson.decodeFromString<ErrorResponse>(deniedMalformed.bodyAsText()).msg)
             assertEquals(unknown.bodyAsText(), denied.bodyAsText())
+            assertEquals(denied.bodyAsText(), deniedMalformed.bodyAsText())
+            assertEquals(denied.bodyAsText(), unknownMalformed.bodyAsText())
+            assertEquals("OPEN", runBlocking { service.get(question.id) }?.status?.name)
+        }
+
+    @Test
+    fun `POST answer with control still rejects a malformed body with 400`() =
+        testApplication {
+            val service = newService()
+            val question =
+                runBlocking {
+                    service.registerProcess(7, "deploy")
+                    service.ask(7, "Proceed?")
+                }
+            val tokens =
+                mapOf(
+                    "bob" to
+                        TokenConfig(
+                            token = "control-token",
+                            grants = listOf(Grant(listOf("deploy"), listOf(Action.READ, Action.CONTROL))),
+                        ),
+                )
+            val processManager = mockk<ProcessManager>(relaxed = true) { coEvery { getProcessInfo(any()) } returns null }
+            application { installGrantsApp(tokens, grantsDeps(authorizerFor(tokens), service, processManager)) }
+
+            // The gate passes, so the body is read and its decode failure is the caller's own 400.
+            val response = client.answerRaw("control-token", question.id, """{not json""")
+
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals("Invalid JSON body: expected { answer }", apiJson.decodeFromString<ErrorResponse>(response.bodyAsText()).msg)
             assertEquals("OPEN", runBlocking { service.get(question.id) }?.status?.name)
         }
 
