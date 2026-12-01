@@ -2856,7 +2856,7 @@ The retry handler opens a span named `agent_retry_request` with attribute `retry
 
 Four read-only SSE endpoints under `/api/v1/stream/*` stream realtime updates to clients. All require the same bearer authentication as other `/api/v1/*` endpoints. All emit a `: ping` comment line immediately on connect — flushing the response headers, which Netty otherwise defers until the first body byte — and every 15 seconds thereafter to keep idle connections open through proxies.
 
-**Concurrent streams are capped per caller.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints; a further stream request gets `429 Too Many Requests` without opening the stream.
+**Concurrent streams are capped per caller and server-wide.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints, and all callers together at most 1000; a further stream request gets `429 Too Many Requests` without opening the stream.
 
 **Single-instance only.** Events are broadcast in-process via a `MutableSharedFlow`; there is no cross-node pub/sub. Horizontal scaling (running multiple Homer replicas behind a load balancer) would require adding Redis/Kafka as a backplane — not currently supported.
 

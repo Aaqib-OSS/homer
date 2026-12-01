@@ -2777,8 +2777,8 @@ apk add --no-cache tar gzip curl</code></pre>
         <article class="f">
           <h3>Server-sent events <span class="where">http</span></h3>
           <p>Four read-only streams, each filtered to what the caller may see, with a heartbeat comment every 15 s to
-            survive proxies. At most 100 open streams per caller across the four; the next is <code>429</code>.
-            Single-instance only.</p>
+            survive proxies. At most 100 open streams per caller and 1000 across all callers; the next is
+            <code>429</code>. Single-instance only.</p>
           <pre><code>curl -N "$HOMER/api/v1/stream/processes" -H "Authorization: Bearer $T"</code></pre>
         </article>
 
