@@ -6,9 +6,16 @@ import homer.e2e.support.E2eTestBase
 import homer.e2e.support.HomerApi
 import homer.e2e.support.ProcessList
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -201,21 +208,20 @@ class DispatchTest : E2eTestBase() {
         }
 
     @Test
-    fun `a non-secret dispatch answer reads back as plaintext on the questions list`() =
+    fun `a non-secret dispatch answer reads back as plaintext on every read outlet`() =
         runBlocking {
-            val askerId = HomerApi.startRun("group-dispatcher")
-            // The asker registers the group and returns — it outlives the run.
-            assertEquals("FINISHED", Awaits.awaitTerminal(askerId).status)
+            val askerId = HomerApi.startRun("plain-dispatcher")
 
             val group =
                 Awaits.awaitNotNull("PENDING group registered by process $askerId") {
                     HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
                 }
+            assertEquals("GROUP", group.kind)
             assertEquals("echo", group.agentName)
             assertEquals("message", group.answerParam)
 
             val members =
-                Awaits.awaitNotNull("the three OPEN members of group ${group.id}") {
+                Awaits.awaitNotNull("the two OPEN members of group ${group.id}") {
                     val byId = HomerApi.questions(processId = askerId).questions.associateBy { it.id }
                     group.questionIds
                         .map { byId[it] }
@@ -223,10 +229,12 @@ class DispatchTest : E2eTestBase() {
                         ?.map { it!! }
                 }
 
-            assertEquals(HttpStatusCode.OK, HomerApi.answer(members[0].id, "one").status)
+            // The group still waits on its second answer, so the answered member's row stays on the
+            // list; the asker's script reads the same answer through its own callback outlets.
+            val answer = "plain-${System.nanoTime()}"
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(members[0].id, answer).status)
 
-            // The group still waits on its remaining answers, so the answered member's row is on the
-            // list: a non-secret answerParam must read back as given, not masked.
+            // Read outlet: the questions list.
             val listed =
                 Awaits.awaitNotNull("ANSWERED question ${members[0].id}") {
                     HomerApi
@@ -234,13 +242,128 @@ class DispatchTest : E2eTestBase() {
                         .questions
                         .firstOrNull { it.id == members[0].id && it.status == "ANSWERED" }
                 }
-            assertEquals("one", listed.answer, "a non-secret dispatch answer must not be masked: $listed")
+            assertEquals(answer, listed.answer, "a non-secret dispatch answer must not be masked: $listed")
             val byText = HomerApi.questions(processId = askerId).questions.associateBy { it.text }
             assertEquals(
-                mapOf("First message?" to "one", "Second message?" to null, "Third message?" to null),
+                mapOf("Which message should echo print?" to answer, "And which second message?" to null),
                 byText.mapValues { it.value.answer },
                 "only the answered member carries an answer",
             )
+
+            // Read outlets: the asking run's callback poll and its question MCP tool — the fixture
+            // script drives both with the run's own callback token and prints them to its stdout.
+            Awaits.awaitTerminal(askerId)
+            val askerOut = HomerApi.artifact(askerId, "cmd_0.out").bodyAsText()
+            assertTrue(askerOut.contains("poll: $answer"), "the callback poll must serve the plaintext answer: $askerOut")
+            assertTrue(
+                askerOut.contains("The operator answered question ${members[0].id}: $answer"),
+                "the question tool must serve the plaintext answer: $askerOut",
+            )
+            assertFalse(askerOut.contains("poll: ***"), "a non-secret answer must not be masked: $askerOut")
+        }
+
+    @Test
+    fun `a dispatch whose target agent is gone masks the answer (fail closed)`() =
+        runBlocking {
+            // A dispatchable target the suite creates itself, so its definition can be rewritten
+            // mid-test without touching a shared fixture.
+            val target = uniqueAgentName("gone-echo")
+            assertEquals(HttpStatusCode.Created, createAgent(target).status)
+            assertEquals(
+                HttpStatusCode.OK,
+                putFile(
+                    target,
+                    "agent.yaml",
+                    """
+                    name: $target
+                    description: Created by the E2E suite as a dispatch target
+                    dispatch:
+                      enabled: true
+                    commands:
+                      - !<cmd>
+                        cmd: [echo, never-runs]
+                    inputs:
+                      - paramName: message
+                        envName: MESSAGE
+                        src: query
+                        type: ANY
+                        required: true
+                    """.trimIndent() + "\n",
+                ).status,
+            )
+
+            val askerId = HomerApi.startRun("dispatch-to-input", query = mapOf("target" to target))
+            val dispatch =
+                Awaits.awaitNotNull("PENDING dispatch registered by process $askerId") {
+                    HomerApi.dispatches(status = "PENDING").dispatches.firstOrNull { it.originProcessId == askerId }
+                }
+            assertEquals(target, dispatch.agentName)
+            assertEquals("message", dispatch.answerParam)
+
+            // The target leaves the catalog before the answer: the refused definition never
+            // loads, so the stored answer must mask on read, not fall back (ADR-0047).
+            assertEquals(
+                HttpStatusCode.OK,
+                putFile(
+                    target,
+                    "agent.yaml",
+                    """
+                    name: $target
+                    description: Never loads — a captured result chooses the LLM executable, which the load-time checks refuse
+                    commands:
+                      - !<cmd>
+                        label: fetch
+                        cmd: [echo, never-runs]
+                        resultEnvParam:
+                          - src: STD_OUT
+                            envName: TOOL
+                      - !<claude>
+                        label: run
+                        cmd: "{{TOOL}}"
+                        prompt: !<prompt>
+                          prompt: never runs
+                        options: {}
+                    """.trimIndent() + "\n",
+                ).status,
+            )
+            assertFalse(
+                HomerApi.agents().agents.any { it.name == target },
+                "the refused definition must leave the catalog",
+            )
+
+            val answer = "gone-${System.nanoTime()}"
+            assertEquals(HttpStatusCode.OK, HomerApi.answer(dispatch.questionId, answer).status)
+
+            val listed =
+                Awaits.awaitNotNull("ANSWERED question ${dispatch.questionId}") {
+                    HomerApi
+                        .questions(processId = askerId)
+                        .questions
+                        .firstOrNull { it.id == dispatch.questionId && it.status == "ANSWERED" }
+                }
+            assertEquals("***", listed.answer, "an unknown target agent must mask the answer: $listed")
+        }
+
+    private var counter = 0
+
+    /** Unique per run: agent dirs persist in the volume between suite runs without `down -v`. */
+    private fun uniqueAgentName(prefix: String): String {
+        counter += 1
+        return "e2e-$prefix-${System.currentTimeMillis()}-$counter"
+    }
+
+    private suspend fun createAgent(name: String): HttpResponse =
+        E2e.client.post("/api/v1/agents") {
+            setBody(TextContent("""{"name":${E2e.json.encodeToString(name)}}""", ContentType.Application.Json))
+        }
+
+    private suspend fun putFile(
+        agent: String,
+        path: String,
+        content: String,
+    ): HttpResponse =
+        E2e.client.put("/api/v1/agents/$agent/files/$path") {
+            setBody(TextContent("""{"content":${E2e.json.encodeToString(content)}}""", ContentType.Application.Json))
         }
 
     @Test

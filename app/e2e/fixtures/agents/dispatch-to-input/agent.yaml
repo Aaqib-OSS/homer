@@ -1,0 +1,15 @@
+name: dispatch-to-input
+description: Registers an ask-and-dispatch to the agent its `target` input names, for tests that create their own dispatch target
+inputs:
+  - paramName: target
+    envName: DISPATCH_TARGET
+    src: query
+    type: string
+    required: true
+commands:
+  - !<script>
+    label: register-dispatch
+    content: |
+      homer-ask ask-and-dispatch "Which message should $DISPATCH_TARGET print?" \
+        --agent "$DISPATCH_TARGET" \
+        --answer-param message
