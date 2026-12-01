@@ -221,7 +221,8 @@ either is missing, the agent is skipped and an error is printed to stderr.
 
 Agents are listed by `name`; one without a `description` shows only the
 command count, a multi-line `description` is printed as written, and an agent
-with a `cron` schedule gets `, cron: <expression>` after its command count.
+with a `cron` schedule gets `, cron: <expression>` after its command count,
+plus `, schedule off` when the schedule is switched off with `cron.enabled`.
 
 ### validate
 

@@ -291,7 +291,7 @@
           "default": true,
           "oneOf": [
             { "type": "boolean" },
-            { "type": "string", "pattern": "^(?i:true|false)$|^@SYSENV:[A-Za-z_][A-Za-z0-9_]*$" }
+            { "type": "string", "pattern": "^(?:[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee])$|^@SYSENV:[A-Za-z_][A-Za-z0-9_]*$" }
           ]
         }
       }

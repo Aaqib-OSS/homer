@@ -9,6 +9,7 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertContains
+import kotlin.test.assertTrue
 
 /**
  * `agentdebug` builds its own [homer.app.services.AgentsService], so it inherits
@@ -87,6 +88,31 @@ class ListCommandTest {
         val out = capture { ListCommand(appConfig(tempDir)).run() }
 
         assertContains(out, "cron: * * * * *, schedule off")
+    }
+
+    @Test
+    fun `list prints the plain cron form for a schedule that is on`(
+        @TempDir tempDir: Path,
+    ) {
+        val scheduled = tempDir.resolve("scheduled")
+        scheduled.createDirectories()
+        scheduled.resolve("agent.yaml").writeText(
+            """
+            name: scheduled
+            description: fixture
+            commands:
+              - !<cmd>
+                cmd: "echo hi"
+            cron:
+              expression: "* * * * *"
+            """.trimIndent(),
+        )
+
+        val out = capture { ListCommand(appConfig(tempDir)).run() }
+
+        // The closing paren pins the end of the line: no `, schedule off` suffix follows.
+        assertContains(out, "(1 command, cron: * * * * *)")
+        assertTrue(!out.contains(", schedule off"))
     }
 
     @Test
