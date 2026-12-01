@@ -294,6 +294,9 @@ export type AgentQueryParam = AgentInput;
 export interface AgentCronInfo {
   expression: string;
   timezone: string;
+  // False when `cron.enabled` resolved to false: the scheduler skips this agent,
+  // but a manual cron-run still works. Absent on a response from an older backend.
+  enabled?: boolean;
   nextRunAt?: number | null;       // Unix epoch seconds
   lastRunAt?: number | null;       // Unix epoch seconds
   lastRunProcessId?: number | null;

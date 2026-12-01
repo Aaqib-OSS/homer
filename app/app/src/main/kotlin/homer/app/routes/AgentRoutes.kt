@@ -44,6 +44,7 @@ internal fun Route.agentListRoutes(deps: AgentRouteDeps) {
                                 CronInfo(
                                     expression = agent.cron.expression,
                                     timezone = agent.cron.timezone,
+                                    enabled = agent.cron.scheduled,
                                     nextRunAt = status.nextRunAt,
                                     lastRunAt = status.lastRunAt,
                                     lastRunProcessId = status.lastRunProcessId,

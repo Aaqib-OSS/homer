@@ -228,6 +228,8 @@ data class AgentsListResponse(
 data class CronInfo(
     val expression: String,
     val timezone: String,
+    // False when `cron.enabled` resolved to false: the schedule is off, the agent stays runnable by hand.
+    val enabled: Boolean = true,
     val nextRunAt: Long?,
     val lastRunAt: Long?,
     val lastRunProcessId: Int?,

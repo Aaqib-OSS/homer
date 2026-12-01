@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Play } from 'lucide-react';
 import { useAgents, useFireAgentCron } from '@/lib/api/queries';
 import { useCan } from '@/lib/auth/use-can';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -56,13 +57,14 @@ function SchedulesLoadState({ isLoading, error }: { isLoading: boolean; error: E
   );
 }
 
-function NextRunCell({ nextRunAt }: { nextRunAt: number | null | undefined }) {
-  if (nextRunAt == null) return <span className="text-muted-foreground">—</span>;
+function NextRunCell({ cron }: { cron: AgentCronInfo }) {
+  if (cron.enabled === false) return <Badge variant="secondary">Off</Badge>;
+  if (cron.nextRunAt == null) return <span className="text-muted-foreground">—</span>;
   return (
     <div className="flex flex-col">
-      <span>{formatTimeUntil(nextRunAt)}</span>
+      <span>{formatTimeUntil(cron.nextRunAt)}</span>
       <span className="text-xs text-muted-foreground">
-        {formatTimestamp(nextRunAt)}
+        {formatTimestamp(cron.nextRunAt)}
       </span>
     </div>
   );
@@ -108,7 +110,7 @@ function ScheduleRow({
         {cron.timezone}
       </TableCell>
       <TableCell>
-        <NextRunCell nextRunAt={cron.nextRunAt} />
+        <NextRunCell cron={cron} />
       </TableCell>
       <TableCell>
         <LastRunCell cron={cron} />

@@ -116,4 +116,31 @@ class AgentDefinitionWriteGateTest {
 
         assertNull(gate.denial("agent.yaml", "agent.yaml", content) { true })
     }
+
+    @Test
+    fun `a definition whose cron enabled names an unlisted host variable is schema-invalid, naming it`() {
+        val content =
+            AgentFixtures.validAgentYaml() +
+                "\ncron:\n  expression: \"* * * * *\"\n  enabled: \"@SYSENV:UNLISTED\"\n"
+
+        val denial = gate.denial("agent.yaml", "agent.yaml", content) { true }
+
+        val errors = assertIs<FileOpResult.SchemaInvalid>(denial).errors
+        assertEquals(1, errors.size, errors.toString())
+        assertTrue(
+            "'UNLISTED'" in errors.single() &&
+                "cron.enabled" in errors.single() &&
+                "agentSysEnvAllowlist" in errors.single(),
+            errors.toString(),
+        )
+    }
+
+    @Test
+    fun `a definition whose cron enabled names only a listed host variable passes`() {
+        val content =
+            AgentFixtures.validAgentYaml() +
+                "\ncron:\n  expression: \"* * * * *\"\n  enabled: \"@SYSENV:LISTED\"\n"
+
+        assertNull(gate.denial("agent.yaml", "agent.yaml", content) { true })
+    }
 }

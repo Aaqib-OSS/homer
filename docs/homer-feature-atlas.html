@@ -1767,10 +1767,12 @@ GET /api/v1/status/all?roots=true              # one row per flow</code></pre>
         <article class="f">
           <h3>Cron schedule <span class="where">agent.yaml</span></h3>
           <p>Standard 5-field UNIX syntax with an IANA timezone. A malformed expression is rejected at agent load, not on
-            the first tick.</p>
+            the first tick. <code>enabled</code> switches one schedule off per deployment — a literal boolean, or one
+            <code>@SYSENV:</code> reference resolved at load like any other.</p>
           <pre><code>cron:
   expression: "0 9 * * 1-5"      # weekdays 09:00
-  timezone: "Europe/Warsaw"</code></pre>
+  timezone: "Europe/Warsaw"
+  enabled: "@SYSENV:NIGHTLY_ENABLED"</code></pre>
         </article>
 
         <article class="f">
@@ -3511,9 +3513,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
         <article class="f">
           <h3>Schedules overview <span class="where">console</span></h3>
           <p>An admin list of every agent with a <code>cron</code> field — expression, timezone, next and last run —
-            sorted by whichever fires soonest. Each row's <strong>Run</strong> button fires the agent immediately with
-            cron semantics (source <code>cron</code>, owner <code>system:cron</code>, no parameters), behind a
-            confirmation step; the row's last run then links to the new process.</p>
+            sorted by whichever fires soonest; a schedule switched off shows <strong>Off</strong> in place of a next run.
+            Each row's <strong>Run</strong> button fires the agent immediately with cron semantics (source
+            <code>cron</code>, owner <code>system:cron</code>, no parameters), behind a confirmation step, and works
+            whether or not the schedule is on; the row's last run then links to the new process.</p>
           <pre><code>/schedules</code></pre>
         </article>
 

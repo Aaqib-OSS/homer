@@ -240,7 +240,7 @@ internal class AgentDefinitionValidator(
         val cron = agent.cron
         var cronDisabled = false
         if (cron != null) {
-            val cronError = CronSupport.validate(cron)
+            val cronError = CronSupport.validate(cron) ?: CronEnabled.checkRaw(cron.enabled)
             if (cronError != null) {
                 logger.error(
                     "Agent '{}' in {} has an invalid cron schedule: {}. Skipping.",

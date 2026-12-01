@@ -342,11 +342,14 @@ like the Questions badge it stays visible when the sidebar is collapsed.
 Navigate to **Schedules** from the sidebar (admin only) for an overview
 of every agent with a `cron` field: its cron expression, timezone, next
 run time, and last run (linking to that run's process detail page when
-one exists). Sorted by soonest next run.
+one exists). Sorted by soonest next run. A schedule switched off with
+`cron.enabled` shows an **Off** badge in the Next run cell instead of a
+time and sorts last.
 
 Each row's **Run** button fires that agent immediately through the same
 path a cron tick uses — source `cron`, owner `system:cron`, and no
-parameter prompt. A required input without a default never shows a Run
+parameter prompt. It stays available when the schedule is switched off
+with `cron.enabled`: manual runs are always allowed. A required input without a default never shows a Run
 button at all: such a schedule is refused when the agent is loaded, so
 the agent has no cron to list. A fire refused by the cost cap or the
 cooldown starts no run and is only logged, never surfaced — the dialog
