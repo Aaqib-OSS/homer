@@ -28,11 +28,11 @@ include = ["homer_langgraph*"]
 target-version = "py312"
 
 [tool.ruff.lint]
-extend-select = ["B", "BLE", "S"]
+extend-select = ["B", "BLE", "S", "PLR0913"]
 
 [tool.ruff.lint.per-file-ignores]
-# pytest asserts, dummy token literals as test data, and subprocesses of the interpreter under test.
-"**/tests/**" = ["S101", "S105", "S603"]
+# pytest asserts, dummy token literals as test data, subprocesses of the interpreter under test, and test helpers taking fixtures.
+"**/tests/**" = ["S101", "S105", "S603", "PLR0913"]
 # Homer's own helpers on PATH: fixed names, argv as a list.
 "homer_langgraph/homer_cli.py" = ["S603"]
 # A bad argument raises ValueError by contract (ADR-0105), not TypeError.

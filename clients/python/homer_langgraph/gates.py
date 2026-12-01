@@ -111,7 +111,7 @@ def _log_retry(agent: str, attempt: int, limit: int, status: Any) -> None:
     )
 
 
-def homer_fanout(
+def homer_fanout(  # noqa: PLR0913 - keyword signature is public API (ADR-0105)
     agent: str,
     *,
     params: dict[str, Any] | None = None,
