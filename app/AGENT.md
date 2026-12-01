@@ -2071,7 +2071,9 @@ resultEnvParam:
 </details>
 
 **Fields:**
-- `path`: JSONPath expression
+- `path`: JSONPath expression, evaluated under a wall-clock bound. A path that exceeds it, or finds the
+  evaluation pool saturated, has its value omitted like a definite path that matches nothing, and the later
+  `jsonPath` transformers of the same list are skipped without being evaluated.
 
 **Value shape:** a path that selects a JSON **object** or **array** yields compact JSON
 (`{"a":1,"b":"x"}`, `[1,2]`) — text a later command can pass to a tool or a graph node

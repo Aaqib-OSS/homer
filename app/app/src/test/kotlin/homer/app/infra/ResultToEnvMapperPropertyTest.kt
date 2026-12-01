@@ -1,5 +1,7 @@
 package homer.app.infra
 
+import com.jayway.jsonpath.JsonPath
+import com.jayway.jsonpath.PathNotFoundException
 import homer.app.fixtures.TestFixtures
 import homer.app.models.Agent
 import homer.app.models.Command
@@ -15,6 +17,8 @@ import io.kotest.property.arbitrary.list
 import io.kotest.property.arbitrary.map
 import io.kotest.property.checkAll
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.BeforeEach
@@ -102,6 +106,26 @@ class ResultToEnvMapperPropertyTest {
             Arb.element("", "not json", "a b c", "42\n"),
         ) { document, tail -> document + tail }
 
+    /** A document of a fixed shape — a name, and items carrying a string and a number — for the path properties. */
+    private val document: Arb<JsonObject> =
+        Arb.bind(
+            Arb.element("doc-a", "doc-b"),
+            Arb.list(
+                Arb.bind(Arb.element("alpha", "beta", "ab", "aa"), Arb.int(1, 3)) { s, n ->
+                    buildJsonObject {
+                        put("s", s)
+                        put("n", n)
+                    }
+                },
+                0..3,
+            ),
+        ) { name, items ->
+            buildJsonObject {
+                put("name", name)
+                put("items", JsonArray(items))
+            }
+        }
+
     private data class Capture(
         val exitCode: Int,
         val stdOut: String,
@@ -182,4 +206,74 @@ class ResultToEnvMapperPropertyTest {
             }
         }
     }
+
+    /** An ordinary path over a document of this shape: field access, index, wildcard, `==` and `=~` filters. */
+    private val objectPaths: Arb<String> =
+        Arb.element(
+            "$.name",
+            "$.items[0].s",
+            "$.items[*].n",
+            "$.items[?(@.n == 2)].s",
+            "$.items[?(@.s =~ /a.*/)].s",
+            "$..s",
+            "$.missing",
+            "$.items[9].s",
+        )
+
+    /** Array-root paths, for the array a NDJSON stream is re-assembled into. */
+    private val arrayPaths: Arb<String> =
+        Arb.element(
+            "$[0].name",
+            "$[1].items[0].n",
+            "$[*].name",
+            "$[?(@.name == 'doc-a')].name",
+            "$[?(@.name =~ /doc-.*/)].name",
+            "$[4].name",
+        )
+
+    // The bound must not change what an evaluation finds: a value the bounded mapper maps is the value the same
+    // path returns unbounded, and a path that finds nothing is absent either way (ADR-0047 rule 4).
+    @Test
+    fun `an ordinary path over a generated JSON document maps as an unbounded evaluation does`() {
+        runTest {
+            checkAll(200, document, objectPaths) { doc, path ->
+                val capture = Capture(exitCode = 0, stdOut = doc.toString(), stdErr = "")
+                assertEquals(
+                    unboundedValue(doc.toString(), path),
+                    mapper(capture).mapToEnv(listOf(jsonPathParam(path)))["MAPPED"],
+                    "the bounded evaluation of '$path' must match the unbounded one",
+                )
+            }
+        }
+    }
+
+    // A NDJSON capture is re-assembled into an event array, so the same property holds over array-root paths.
+    @Test
+    fun `an ordinary path over a generated NDJSON document maps as an unbounded evaluation does`() {
+        runTest {
+            checkAll(200, document, document, arrayPaths) { first, second, path ->
+                val events = JsonArray(listOf(first, second))
+                val capture = Capture(exitCode = 0, stdOut = "$first\n$second", stdErr = "")
+                assertEquals(
+                    unboundedValue(events.toString(), path),
+                    mapper(capture).mapToEnv(listOf(jsonPathParam(path)))["MAPPED"],
+                    "the bounded evaluation of '$path' must match the unbounded one",
+                )
+            }
+        }
+    }
+
+    /** The value an unbounded evaluation of [path] yields, or `null` when the path finds nothing. */
+    private fun unboundedValue(
+        document: String,
+        path: String,
+    ): String? =
+        try {
+            jsonPathText(JsonPath.parse(document).read<Any>(path))
+        } catch (_: PathNotFoundException) {
+            null
+        }
+
+    private fun jsonPathParam(path: String) =
+        ResultEnvParam(src = SrcType.STD_OUT, envName = "MAPPED", transformer = ResultTransformer.JsonPath(path))
 }

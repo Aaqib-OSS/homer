@@ -1479,7 +1479,9 @@ cmd: "/opt/claude/bin/claude"   # default: claude / codex / opencode</code></pre
         <article class="f">
           <h3>JSONPath transformer <span class="where">transformer</span></h3>
           <p>Extracts from JSON output — single fields, array elements, wildcards and filters. A
-            selected object or array arrives as compact JSON.</p>
+            selected object or array arrives as compact JSON. Evaluated with a wall-clock bound, so a path whose
+            filter exceeds it, or finds the evaluation pool busy, omits its value instead of pinning a CPU, and
+            later <code>jsonPath</code> transformers of the same list are skipped without being evaluated.</p>
           <pre><code>transformer: !&lt;jsonPath&gt;
   path: "$.users[?(@.active == true)].name"</code></pre>
         </article>
