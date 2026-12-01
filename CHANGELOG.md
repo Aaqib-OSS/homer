@@ -4,6 +4,7 @@
 
 ### Homer
 
+- **Fixed: `agentdebug` masks captured `resultEnvParam` values and stops at a command's `finishExitCode`** — A debug run no longer prints a captured secret, and no longer runs the steps a real run would not reach (CWE-532). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Security: a dispatch-bound answer is masked wherever it is read back** — An answer that becomes a secret target input under the dispatch's `answerParam` now comes back as `***` from the questions list, the asking run's callback poll and the question MCP tools, not only from the target run's status and the dispatch's params (CWE-200, CWE-212, CWE-522). See [ADR-0052](docs/adr/0052-redaction-metadata-is-captured-with-the-run.md).
 - **Security: `POST /api/v1/questions/{id}/answer` authorizes before it reads the body** — A caller without control over the asking run now gets the same `404` whether the answer body is malformed or valid, instead of a `400` that revealed the body did not decode; the body is not read for a caller the handler is about to refuse (CWE-203). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Security: run and step failure messages are redacted before spans, logs and the status API** — A failure whose message quotes a declared secret, an `@SYSENV`-backed value or the callback token now has it masked wherever the reason is served or exported (CWE-532, CWE-209). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
