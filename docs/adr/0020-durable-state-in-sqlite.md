@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-06-14
 deciders: Lukáš Vlk
-amended: 2026-09-24, 2026-09-29, 2026-09-30, 2026-11-15
+amended: 2026-09-24, 2026-09-29, 2026-09-30, 2026-11-15, 2026-12-01
 ---
 # ADR-0020: Durable orchestrator state in SQLite (processes + questions)
 
@@ -421,6 +421,39 @@ of these query shapes to its index (`v24LookupShapes`), planned without
 The admin `?tag=` filter is an `id IN (SELECT …)` subquery driven by
 `process_tags_tag_process_id`; a scoped caller keeps the correlated `EXISTS`, whose
 cost never depends on runs it cannot see (ADR-0060, 2026-09-29 amendment).
+
+## Amendment (2026-12-01): a database stamped by a newer schema version is refused
+
+`migrate()` compared `PRAGMA user_version` with `<` only. A database written by
+a newer Homer — typically after a rollback to an older release — was therefore
+opened silently, and the older binary then read and wrote tables whose shape it
+did not know. That tolerance was even pinned by a test ("a database stamped by
+a newer release runs no upgrade step and keeps its stamp"), but no decision
+recorded it: it was the shape the first implementation happened to have. The
+silence is the defect — a write over a schema the binary does not know can
+corrupt the newer layout or lose rows without a log line, and the operator
+rolling back is not watching for a warning that never names the risk.
+
+Decision: `migrate()` **refuses a `user_version` greater than
+`SCHEMA_VERSION`** — it throws before any upgrade step or stamp write, naming
+both integers and telling the operator to run the newer release or restore a
+backup taken before the upgrade. Boot aborts through the same fail-fast catch
+as any migration failure (2026-09-24 amendment); no second guard is added at
+the call site. **Rolling back to an older release over an upgraded database is
+unsupported by decision**: the stamp is left untouched, so the refusal repeats
+until the operator acts. No schema-version bump and no new migration step.
+
+Rejected alternatives:
+
+- **Tolerate with a warning** — the old behavior plus a log line: the corruption
+  and data loss it would announce still happen, and the write remains one the
+  binary cannot reason about.
+- **Open the database read-only** — reads of a schema the binary does not know
+  can still misinterpret it, and a running-but-useless Homer is a quieter
+  failure than a boot that stops.
+- **A config override to force the open** — it invites exactly the write over an
+  unknown schema the refusal exists to prevent, and outlives the one rollback
+  that wanted it as standing config.
 
 ## More Information
 
