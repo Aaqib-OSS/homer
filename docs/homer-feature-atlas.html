@@ -1413,7 +1413,9 @@ cmd: "/opt/claude/bin/claude"   # default: claude / codex / opencode</code></pre
 
         <article class="f">
           <h3>Input transformers <span class="where">agent.yaml</span></h3>
-          <p>Extract a field out of a structured parameter before it becomes an env var.</p>
+          <p>Extract a field out of a structured parameter before it becomes an env var. A <code>jsonPath</code>
+            evaluation is bounded like on the output side, and an over-budget or shed evaluation reads as an invalid
+            parameter; each input is evaluated on its own, with no shed-then-skip of the rest of the list.</p>
           <pre><code>- paramName: config
   envName: SERVICE_ID
   transformer: !&lt;jsonPath&gt; { path: "$.service.id" }</code></pre>

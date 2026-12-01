@@ -2310,7 +2310,11 @@ transformer: !<jsonPath>
 
 An input `jsonPath` transformer has the same value shape as a `resultEnvParam` one: an object
 or array it selects becomes compact JSON, a string stays raw, and a number or boolean is its
-JSON text.
+JSON text. Its evaluation is bounded like every other `jsonPath` evaluation: a path that exceeds
+the time bound, or finds the evaluation pool saturated, omits the value, and the omitted value
+reads as an invalid input — rejected with the other validation failures when strict, dropped when
+lenient. Unlike `resultEnvParam` and `queryParams`, input parameters are shed without skipping
+their siblings: each input's `jsonPath` transformer is evaluated on its own.
 
 ### Parameter Examples
 

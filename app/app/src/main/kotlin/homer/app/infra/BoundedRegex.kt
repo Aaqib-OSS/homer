@@ -98,10 +98,11 @@ internal object BoundedRegex {
     ): T {
         val future =
             try {
-                // The flag is cleared before the worker is reused: a match that outlives its cancel would
-                // otherwise abort the next match on that thread (AR-18).
+                // The flag is cleared at start and on completion: a cancel landing after the completion
+                // clear would otherwise poison the next match on that thread as a phantom timeout (AR-18).
                 executor.submit(
                     Callable {
+                        Thread.interrupted()
                         try {
                             block()
                         } finally {

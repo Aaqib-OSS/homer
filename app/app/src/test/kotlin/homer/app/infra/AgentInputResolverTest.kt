@@ -441,6 +441,7 @@ class AgentInputResolverTest {
 
     // The denial path of the caller-supplied document under an author-written path: a filter that backtracks is
     // bounded like `resultEnvParam`'s, and the over-budget value reads as invalid, not as a pinned thread.
+    @Test
     fun `a catastrophic jsonPath filter over a caller-supplied value is rejected within the bound`() {
         val agent =
             bodyAgent(
