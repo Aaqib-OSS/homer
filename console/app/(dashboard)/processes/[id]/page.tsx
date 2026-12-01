@@ -229,8 +229,8 @@ function useExecutionsView(processId: number, process: ProcessInfo | undefined) 
   return { expansion, lg, toggleLiveWorkflow: () => setLiveWorkflowExpanded((v) => !v) };
 }
 
-// Direct children of this run (ADR-0058). Gated on a real id: with NaN the filter drops
-// and unrelated runs would list as children.
+// Direct children of this run (ADR-0058). Gated on a real id: an unusable route id
+// reads as 0, whose filter would drop and list unrelated runs as children.
 function useChildRuns(processId: number) {
   return useProcesses(
     { parentProcessId: processId, order: 'asc', limit: CHILD_RUNS_SHOWN },
@@ -340,6 +340,26 @@ function ExecutionsCard({ process, processId, now, expansion, download, lg, onTo
   );
 }
 
+/** A run id is a positive safe integer; `abc`, `0`, `-1`, `1.5` and `1e3` are not. */
+function parseProcessId(raw: string): number | null {
+  if (!/^[1-9]\d*$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/** What an unusable route id shows: not found, with the raw id never echoed. */
+function ProcessNotFound() {
+  return (
+    <div className="p-6 space-y-6">
+      <BackButton fallbackHref="/processes" label="Processes" />
+      <ApiErrorAlert
+        title="Process not found"
+        error={new Error('The run id in the address is not a valid run number.')}
+      />
+    </div>
+  );
+}
+
 /** What the page shows before the process loads: the loading line, or why it cannot load. */
 function ProcessPlaceholder({ processId, error }: { processId: number; error: Error | null }) {
   if (error) {
@@ -400,8 +420,9 @@ export default function ProcessDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const resolvedParams = use(params);
-  const processId = parseInt(resolvedParams.id);
-  const { data: process, error } = useProcess(processId);
+  // Hooks stay unconditional (Rules of Hooks); an unusable id reads as 0 and only gates the queries.
+  const processId = parseProcessId(resolvedParams.id) ?? 0;
+  const { data: process, error } = useProcess(processId, processId > 0);
   const actions = useRunActions(processId);
   const download = useArtifactDownload(processId);
   const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
@@ -409,6 +430,7 @@ export default function ProcessDetailPage({
   const now = useNow();
   const { data: children } = useChildRuns(processId);
 
+  if (processId === 0) return <ProcessNotFound />;
   if (!process) return <ProcessPlaceholder processId={processId} error={error} />;
 
   return (

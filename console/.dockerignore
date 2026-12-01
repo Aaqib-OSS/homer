@@ -3,6 +3,11 @@ node_modules
 .git
 .gitignore
 README.md
+.env
 .env.local
+.env.production
 .env*.local
+coverage/
+reports/
+.stryker-tmp/
 npm-debug.log*

@@ -230,7 +230,7 @@ describe('ProcessDetailPage execution ordering', () => {
     it('does not query children for a non-numeric route id', () => {
       useProcessMock.mockReturnValue({ data: undefined });
       render(<ProcessDetailPage params={fulfilledParams('abc')} />);
-      expect(useProcessesMock).toHaveBeenCalledWith(expect.objectContaining({ parentProcessId: NaN }), false);
+      expect(useProcessesMock).toHaveBeenCalledWith(expect.objectContaining({ parentProcessId: 0 }), false);
     });
 
     it('lists child runs with links and offers the full list when truncated', () => {
@@ -453,5 +453,39 @@ describe('ProcessDetailPage before the process loads', () => {
     render(<ProcessDetailPage params={fulfilledParams('7')} />);
     expect(screen.getByText('first-cmd')).toBeInTheDocument();
     expect(screen.queryByText(/Cannot reach the Homer API/)).not.toBeInTheDocument();
+  });
+});
+
+describe('ProcessDetailPage with an unusable route id', () => {
+  beforeEach(() => {
+    useProcessMock.mockReset();
+    useProcessMock.mockReturnValue({ data: undefined, error: null });
+    useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });
+    flowUseProcessesMock.mockReturnValue({ data: undefined });
+  });
+
+  it.each(['abc', '0', '-1', '1.5', '1e3', ' 7', '9007199254740993'])(
+    'renders not found for %s without asking the API for it',
+    (id) => {
+      render(<ProcessDetailPage params={fulfilledParams(id)} />);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Process not found');
+      expect(alert.textContent).not.toContain(id);
+      expect(screen.queryByText('Loading process details...')).not.toBeInTheDocument();
+
+      expect(useProcessMock).toHaveBeenCalledWith(0, false);
+      expect(useProcessMock.mock.calls.every(([, enabled]) => enabled === false)).toBe(true);
+      expect(useProcessesMock).toHaveBeenCalledWith(expect.objectContaining({ parentProcessId: 0 }), false);
+    },
+  );
+
+  it('still loads a valid positive id', () => {
+    useProcessMock.mockReturnValue({ data: runningProcess });
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    expect(useProcessMock).toHaveBeenCalledWith(7, true);
+    expect(screen.getByText('first-cmd')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
