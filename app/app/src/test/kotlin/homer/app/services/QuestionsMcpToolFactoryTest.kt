@@ -435,6 +435,23 @@ class QuestionsMcpToolFactoryTest {
         }
 
     @Test
+    fun `ask_user_and_wait masks a dispatch-bound answer whose answerParam is secret for the target`() =
+        runBlocking {
+            val f = DispatchAnswerFixture()
+            // The tool mints its own question, never dispatch-bound, so `ask` hands it the fixture's
+            // answered one: the outlet masks whatever question it returns (ADR-0052).
+            val questions = spyk(f.questions)
+            coEvery { questions.ask(7, any(), any()) } returns assertNotNull(f.questions.get(f.questionId))
+            val factory = factory(questions, dispatchService = f.dispatches)
+
+            val result = factory.askUserAndWait(connection, 7, request(askArgs()))
+
+            assertEquals("ANSWERED", structured(result, "status"))
+            assertEquals("***", structured(result, "answer"))
+            assertFalse(SECRET_ANSWER in firstText(result), firstText(result))
+        }
+
+    @Test
     fun `ask_and_dispatch tool creates a dispatch and returns ids`() =
         runTest {
             val dispatchService = mockk<DispatchService>()
