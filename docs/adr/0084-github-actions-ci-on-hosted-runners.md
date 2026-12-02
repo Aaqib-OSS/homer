@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-14
 deciders: Lukáš Vlk
-amended: 2026-11-15, 2026-11-20, 2026-11-22
+amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02
 ---
 
 # ADR-0084: GitHub Actions CI on GitHub-hosted runners, without Artifactory
@@ -164,3 +164,46 @@ every build that passes no such context (compose, the E2E image, a local build) 
   takes several minutes longer.
 - Neutral: the seed is resolved on amd64 and reused on arm64; no dependency of the build differs by
   architecture, and one that did would be fetched by the arm64 build as before.
+
+## Amendment (2026-12-02): CI's image builds seed their Gradle cache, and Gradle retries a `429` longer
+
+Maven Central throttles GitHub's runner IPs after all. Between 2026-11-28 and 2026-12-02 its `429`
+failed 15 CI jobs: `homer-app-tests` 6 times, `homer-e2e` 5, CodeQL's `Analyze (java-kotlin)` 3 and
+`homer-app-detekt` once. The quality gate failed with them whenever E2E left no report. A warm
+cache does not avoid the requests: signature verification still checks each cached `.asc` against the
+repository (the 2026-11-22 amendment above). And the E2E image builds had no cache at all, so every run
+resolved the whole graph from Maven Central in several builds.
+
+Two changes, short of the mirror the Consequences above name as the fallback:
+
+- **Gradle retries for longer.** `app/gradle.properties` sets
+  `org.gradle.internal.repository.max.tentatives=5` and `org.gradle.internal.repository.initial.backoff=2000`
+  as `systemProp.` entries: 5 attempts, waiting 2, 4, 8 and 16 seconds, where the default is 3 attempts
+  from 1 second. Gradle reads both with `Integer.getInteger`, so the file's earlier
+  `org.gradle.internal.repository.max.tentatives=5`, which had no `systemProp.` prefix, never took
+  effect. They are internal properties of Gradle's dependency resolution, verified in Gradle 9.6.1. A
+  Gradle upgrade that renames them falls back to the default, which only costs retries, so a Gradle bump
+  re-checks that the names still exist. The file is copied into every image build, so the retries apply
+  there too.
+- **CI's E2E image builds start from a Gradle cache.** `app/e2e/Dockerfile` gains the empty stage
+  `gradle-home` that `app/Dockerfile` already has, and `docker-compose.e2e.gradle-home.yml`, which only
+  CI layers over the E2E stack, passes each build the matching half of a seed: `app/` to the
+  `app/Dockerfile` services, `e2e/` to the test runner. Job `homer-e2e` restores the seed with
+  `actions/cache/restore`, keyed by the hash of the Gradle build files, and falls back to the newest
+  seed when the key misses. Only a push to `main` whose key missed saves a new one, as only the default
+  branch writes `setup-gradle`'s cache. That run exports stage `gradle-home-export` of the builder, from
+  this run's layers. It copies the test runner's Gradle home out of the stopped container, which also
+  holds the test runtime classpath, and strips the lock files as `gradle-deps` does.
+
+- Good: an E2E run downloads only what changed since `main` last saved a seed, and every Gradle build,
+  inside an image or not, outlasts a `429` that clears within half a minute.
+- Good: a pull request reads the seed and never writes it, so it cannot plant anything that `main`
+  reuses. Dependency verification ([ADR-0115](0115-gradle-dependency-verification.md)) still checks
+  every artifact where it is used.
+- Bad: a throttled build waits up to 30 seconds for each request that keeps failing, before it fails
+  as before.
+- Bad: the signature checks' requests remain, so a long throttle still fails a job. If the `429` keeps
+  coming back, the mirror in the settings scripts is the next step.
+- Neutral: a release that calls `ci.yml` reads the seed in its E2E job too, but never saves it. The
+  images a release publishes come from `release.yml`'s own builds, which take no such cache
+  (`ReleaseWorkflowGateTest`).

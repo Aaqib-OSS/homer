@@ -254,6 +254,12 @@ used: the one-shot `fixtures-init` service breaks its abort detection.) The
 explicit `--name` keeps the runner container addressable for `docker cp` of
 the JUnit results afterwards.
 
+CI layers `docker-compose.e2e.gradle-home.yml` over the stack. It passes each
+image build a Gradle dependency cache as build context `gradle-home`, from the
+directory `E2E_GRADLE_HOME` names. A local run leaves it out, and its builds
+start from an empty Gradle home
+([ADR-0084](docs/adr/0084-github-actions-ci-on-hosted-runners.md)).
+
 **Topology** — seven services:
 
 | Service | Image | Role |
