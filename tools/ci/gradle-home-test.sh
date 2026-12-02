@@ -15,6 +15,7 @@ mkdir -p "$scratch/bin"
 cat >"$scratch/bin/docker" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >>"$STUB_LOG"
+case "$*" in *"${STUB_FAIL:-no call matches this}"*) exit 1 ;; esac
 for arg in "$@"; do
   case $arg in type=local,dest=*) home=${arg#type=local,dest=} ;; esac
 done
@@ -48,6 +49,16 @@ grep -qxF -- "cp runner:/root/.gradle/wrapper/dists $scratch/copied/wrapper/" "$
 no_locks "$scratch/copied" "copy"
 
 if "$script" bogus 2>/dev/null; then fail "an unknown subcommand succeeds"; fi
+
+# Both callers gate on the exit code: release.yml's retry loop and ci.yml's save of the seed. DEST exists, so
+# only docker's failure can fail the call.
+mkdir -p "$scratch/failed"
+if STUB_FAIL=buildx "$script" export "$scratch/failed" 2>/dev/null; then fail "export: a failed docker build succeeds"; fi
+for part in caches/modules-2 wrapper/dists; do
+  if STUB_FAIL=$part "$script" copy runner "$scratch/failed" 2>/dev/null; then fail "copy: a failed docker cp of $part succeeds"; fi
+done
+if "$script" export 2>/dev/null; then fail "export without DEST succeeds"; fi
+if "$script" copy runner 2>/dev/null; then fail "copy without DEST succeeds"; fi
 
 [ "$failures" -eq 0 ] || exit 1
 echo "gradle-home.sh: all checks passed"

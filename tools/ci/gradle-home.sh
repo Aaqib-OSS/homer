@@ -1,6 +1,6 @@
 #!/bin/sh
 # A Gradle user home for an image build's `gradle-home` context (ADR-0084): release.yml's gradle-deps, ci.yml's E2E seed.
-# Usage: gradle-home.sh export DEST [SEED] | copy CONTAINER DEST
+# Usage (from the repository root): gradle-home.sh export DEST [SEED] | copy CONTAINER DEST
 set -eu
 
 # Gradle's cache-copy rules exclude its lock files and gc.properties from a copied cache.
