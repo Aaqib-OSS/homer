@@ -294,8 +294,8 @@ nonce its own scripts.
   `appConfig`. `appConfig.auth.enabled` stays the deployment-wide master
   switch.
 - Bearer tokens live in `localStorage` namespaced per instance
-  (`homer_auth_token::{instanceId}`). A legacy un-namespaced token is
-  copied into a freshly seeded default instance, and deleted on every load.
+  (`homer_auth_token::{instanceId}`). A token the single-instance console
+  left under the bare key is deleted on every load, never carried over.
 - `AuthProvider` probes the active instance's `/auth/me` on mount in both
   modes (ADR-0059; a token an old server can't answer: `/heartbeat`, no grants). `switchInstance(id)` repoints the
   active id, clears the React Query cache, and re-probes; global SSE streams

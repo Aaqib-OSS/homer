@@ -656,9 +656,9 @@ active one (one active at a time — not a merged dashboard).
   active one) if it should be signed out. Cookie sessions are per-origin in
   the browser, so switching back to an already-authed instance needs no re-login.
 - **Per-instance tokens** — bearer tokens are namespaced per instance
-  (`homer_auth_token::{instanceId}`) and deleted with the instance; a legacy
-  single-instance token is migrated into the seeded default instance on first
-  load, so upgrades don't log bearer users out.
+  (`homer_auth_token::{instanceId}`) and deleted with the instance. A token
+  the single-instance console left under the bare key is deleted on load, never
+  carried over, so its users sign in again.
 - **Backend setup for cross-origin** — each instance must allow the console
   origin in `server.corsAllowedOrigins`, and cookie-mode instances must run
   HTTPS with `cookieSameSite: none`. See

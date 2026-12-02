@@ -44,16 +44,8 @@ function seedDefault(): InstancesState {
   };
 }
 
-/**
- * Settles a token under the single-instance console's bare `appConfig.auth.tokenKey`: copies it to the
- * default instance's key when `copy` and that key is empty, then deletes the bare key. @removeIn 1.46.0
- */
-function migrateUnnamespacedToken({ copy }: { copy: boolean }): void {
-  if (typeof window === 'undefined') return;
-  const unnamespaced = localStorage.getItem(appConfig.auth.tokenKey);
-  if (unnamespaced === null) return;
-  const namespaced = tokenKeyFor(DEFAULT_INSTANCE_ID);
-  if (copy && localStorage.getItem(namespaced) === null) localStorage.setItem(namespaced, unnamespaced);
+/** Deletes a token the single-instance console left under the bare `appConfig.auth.tokenKey`, which nothing reads. @removeIn 1.48.0 */
+function deleteBareToken(): void {
   localStorage.removeItem(appConfig.auth.tokenKey);
 }
 
@@ -92,9 +84,8 @@ function storedState(): InstancesState | null {
 
 function readState(): InstancesState {
   if (typeof window === 'undefined') return seedDefault();
+  deleteBareToken();
   const stored = storedState();
-  // A stored state means the copy ran in an earlier session: an empty default key is a sign-out.
-  migrateUnnamespacedToken({ copy: stored === null });
   if (stored) return stored;
   const seeded = seedDefault();
   persist(seeded);

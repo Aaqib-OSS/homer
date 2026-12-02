@@ -177,77 +177,34 @@ describe('instances store', () => {
     expect(getInstanceToken('remote')).toBe('remote-token');
   });
 
-  it('migrates a legacy un-namespaced bearer token into the default instance key', () => {
-    // Simulate an upgrade from the single-instance console.
+  it('deletes a token the single-instance console stored under the bare key, without carrying it over', () => {
     localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    resetInstancesStoreForTests();
-
-    // First store access triggers seed + migration.
-    expect(getActiveToken()).toBe('legacy-token');
-    expect(localStorage.getItem(tokenKeyFor(DEFAULT_INSTANCE_ID))).toBe('legacy-token');
-  });
-
-  it('deletes the un-namespaced token once it is copied', () => {
-    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    resetInstancesStoreForTests();
-
-    expect(getActiveToken()).toBe('legacy-token');
-    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
-  });
-
-  it('does not copy the token again on a later seed, so a signed-out token stays gone', () => {
-    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    resetInstancesStoreForTests();
-    expect(getActiveToken()).toBe('legacy-token');
-    removeActiveToken();
-
-    localStorage.removeItem(INSTANCES_KEY);
-    resetInstancesStoreForTests();
-
-    expect(getActiveToken()).toBeNull();
-  });
-
-  it('does not overwrite an existing namespaced token during migration, and deletes the old key', () => {
-    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    localStorage.setItem(tokenKeyFor(DEFAULT_INSTANCE_ID), 'already-here');
-    resetInstancesStoreForTests();
-
-    expect(getActiveToken()).toBe('already-here');
-    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
-  });
-
-  it('deletes the un-namespaced token without copying it when instance state is already stored', () => {
-    localStorage.setItem(INSTANCES_KEY, STORED_DEFAULT_STATE);
-    localStorage.setItem(appConfig.auth.tokenKey, 'signed-out-token');
     resetInstancesStoreForTests();
 
     expect(getActiveToken()).toBeNull();
     expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
+    expect(localStorage.getItem(tokenKeyFor(DEFAULT_INSTANCE_ID))).toBeNull();
   });
 
-  it('keeps the namespaced token when instance state is already stored, and deletes the old key', () => {
+  it('deletes the bare key and keeps stored instance state and its namespaced token', () => {
     localStorage.setItem(INSTANCES_KEY, STORED_DEFAULT_STATE);
-    localStorage.setItem(appConfig.auth.tokenKey, 'old-token');
     localStorage.setItem(tokenKeyFor(DEFAULT_INSTANCE_ID), 'current-token');
+    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
     resetInstancesStoreForTests();
 
     expect(getActiveToken()).toBe('current-token');
     expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
+    expect(localStorage.getItem(INSTANCES_KEY)).toBe(STORED_DEFAULT_STATE);
   });
 
-  it('keeps the un-namespaced token when the copy fails', () => {
+  it('deletes the bare key without carrying it into the seed that replaces corrupt state', () => {
+    localStorage.setItem(INSTANCES_KEY, '{ not valid json');
     localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
     resetInstancesStoreForTests();
-    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
-      throw new Error('QuotaExceededError');
-    });
-    try {
-      expect(() => getActiveToken()).toThrow('QuotaExceededError');
-    } finally {
-      setItem.mockRestore();
-    }
 
-    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBe('legacy-token');
+    expect(getActiveToken()).toBeNull();
+    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
+    expect(getInstances().map((i) => i.id)).toEqual([DEFAULT_INSTANCE_ID]);
   });
 
   it('falls back to a fresh seed when stored state is corrupt', () => {
