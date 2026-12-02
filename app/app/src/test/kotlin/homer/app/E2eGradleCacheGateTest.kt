@@ -84,6 +84,7 @@ class E2eGradleCacheGateTest {
                 "steps.gradle-home-export.outcome == 'success'" in save,
                 "$ci saves a cache without the main-only export having run:\n$save",
             )
+            assertTrue("continue-on-error: true" in save, "$ci's seed save no longer tolerates a lost race:\n$save")
         }
     }
 }
