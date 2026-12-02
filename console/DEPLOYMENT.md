@@ -334,6 +334,10 @@ additional headers at the proxy, add ones the app does not set (for example
 `Strict-Transport-Security` once you are HTTPS-only) rather than
 `Content-Security-Policy`.
 
+The console also sets `X-Frame-Options`, `X-Content-Type-Options`,
+`Referrer-Policy`, `Permissions-Policy` and `Cross-Origin-Opener-Policy` on
+every route, so do not duplicate or override those at the proxy either.
+
 ### Monitoring
 
 #### Logging

@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
+import { parseProcessId } from '@/lib/utils/process';
 import ProcessDetailPage from './page';
 import type { ProcessInfo } from '@/types/homer';
 
@@ -230,7 +232,7 @@ describe('ProcessDetailPage execution ordering', () => {
     it('does not query children for a non-numeric route id', () => {
       useProcessMock.mockReturnValue({ data: undefined });
       render(<ProcessDetailPage params={fulfilledParams('abc')} />);
-      expect(useProcessesMock).toHaveBeenCalledWith(expect.objectContaining({ parentProcessId: NaN }), false);
+      expect(useProcessesMock).toHaveBeenCalledWith(expect.objectContaining({ parentProcessId: 0 }), false);
     });
 
     it('lists child runs with links and offers the full list when truncated', () => {
@@ -453,5 +455,61 @@ describe('ProcessDetailPage before the process loads', () => {
     render(<ProcessDetailPage params={fulfilledParams('7')} />);
     expect(screen.getByText('first-cmd')).toBeInTheDocument();
     expect(screen.queryByText(/Cannot reach the Homer API/)).not.toBeInTheDocument();
+  });
+});
+
+describe('ProcessDetailPage with an unusable route id', () => {
+  beforeEach(() => {
+    useProcessMock.mockReset();
+    useProcessMock.mockReturnValue({ data: undefined, error: null });
+    useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });
+    flowUseProcessesMock.mockReturnValue({ data: undefined });
+  });
+
+  it.each(['abc', '0', '-1', '1.5', '1e3', ' 7', '9007199254740993', '01', '+7', '007'])(
+    'renders not found for %s without asking the API for it',
+    (id) => {
+      render(<ProcessDetailPage params={fulfilledParams(id)} />);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Process not found');
+      expect(alert.textContent).not.toContain(id);
+      expect(screen.queryByText('Loading process details...')).not.toBeInTheDocument();
+
+      expect(useProcessMock).toHaveBeenCalledWith(0, false);
+      expect(useProcessMock.mock.calls.every(([, enabled]) => enabled === false)).toBe(true);
+      expect(useProcessesMock).toHaveBeenCalledWith(expect.objectContaining({ parentProcessId: 0 }), false);
+    },
+  );
+
+  it('still loads a valid positive id', () => {
+    useProcessMock.mockReturnValue({ data: runningProcess });
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    expect(useProcessMock).toHaveBeenCalledWith(7, true);
+    expect(screen.getByText('first-cmd')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('parseProcessId properties', () => {
+  it('returns null or a positive safe integer for every string', async () => {
+    await fc.assert(
+      fc.property(fc.string(), (raw) => {
+        const id = parseProcessId(raw);
+        return id === null || (Number.isSafeInteger(id) && id > 0);
+      }),
+    );
+  });
+
+  it('accepts exactly the canonical decimal forms it can echo back', async () => {
+    await fc.assert(
+      fc.property(fc.stringMatching(/^[-+0]*[0-9]{1,25}e?[0-9]{0,3}$/), (raw) => {
+        const id = parseProcessId(raw);
+        // Accepted inputs are canonical decimals only: a loosened gate (leading
+        // zeros, a `+` sign) must fail here, not silently roundtrip.
+        return id === null || (/^[1-9]\d*$/.test(raw) && parseProcessId(String(id)) === id);
+      }),
+    );
   });
 });
