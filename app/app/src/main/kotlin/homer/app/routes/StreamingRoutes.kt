@@ -21,11 +21,13 @@ import homer.app.services.ProcessEventBroadcaster
 import homer.app.services.ProcessManager
 import homer.app.services.StreamCursor
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.principal
 import io.ktor.server.request.header
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.Route
@@ -55,10 +57,10 @@ fun Route.streamingRoute(
     authorizer: Authorizer,
     processManager: ProcessManager,
     llmEventStreamService: LlmEventStreamService,
+    sseLimiter: SseConnectionLimiter = SseConnectionLimiter(),
 ) {
-    // One limiter for the app lifetime (streamingRoute is registered once). Bounds
-    // concurrent streams per caller so one principal can't open them without bound.
-    val sseLimiter = SseConnectionLimiter()
+    // One limiter for the app lifetime (streamingRoute is registered once), holding both the
+    // per-caller and the server-wide concurrent-stream caps.
     route("/stream") {
         processEventsStreamRoute(sseLimiter, broadcaster, authorizer, processManager)
         agentEventsStreamRoute(sseLimiter, broadcaster, authorizer)
@@ -372,9 +374,9 @@ private suspend fun ApplicationCall.canSeeStreamedProcess(
 }
 
 /**
- * Acquires a per-caller stream slot, opens the SSE response, and releases the slot
- * when the stream ends (client disconnect / cancellation). Responds 429 without
- * streaming when the caller is already at its concurrent-stream cap.
+ * Takes a stream slot, opens the SSE response and releases the slot when the stream ends (client
+ * disconnect / cancellation). A caller at its per-caller cap, or the server at its server-wide cap,
+ * gets a bodiless uncached `429` naming no caller and no count (ADR-0002, ADR-0047 rule 5).
  */
 private suspend fun ApplicationCall.withSseSlot(
     limiter: SseConnectionLimiter,
@@ -382,7 +384,8 @@ private suspend fun ApplicationCall.withSseSlot(
 ) {
     val key = callerKey()
     if (!limiter.tryAcquire(key)) {
-        respond(HttpStatusCode.TooManyRequests)
+        response.header(HttpHeaders.RetryAfter, "1")
+        respondNoStore(HttpStatusCode.TooManyRequests)
         return
     }
     try {

@@ -5,6 +5,7 @@ import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.assertStreamedProcessFrames
 import homer.app.fixtures.mountApiV1Routes
 import homer.app.infra.SecretRedactor
+import homer.app.infra.SseConnectionLimiter
 import homer.app.models.Action
 import homer.app.models.ExecutionInfo
 import homer.app.models.Grant
@@ -12,6 +13,7 @@ import homer.app.models.LlmEvent
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
 import homer.app.models.TokenConfig
+import homer.app.services.Authorizer
 import homer.app.services.LlmArtifact
 import homer.app.services.LlmEventStreamService
 import homer.app.services.LlmStreamEvent
@@ -25,7 +27,9 @@ import io.kotest.property.checkAll
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.every
@@ -200,6 +204,34 @@ class StreamingRoutesTest {
         )
         assertEquals(SseFrame("llm.end", "{}"), llmEventFrame(7, LlmStreamEvent.End))
     }
+
+    @Test
+    fun `the processes stream answers a bodiless no-store 429 when the server-wide cap is reached`() =
+        testApplication {
+            val limiter = SseConnectionLimiter(maxPerCaller = 5, maxTotal = 1)
+            assertTrue(limiter.tryAcquire("someone-else"), "the one server-wide slot is held by another caller")
+            application {
+                routing {
+                    streamingRoute(
+                        broadcaster = mockk(relaxed = true),
+                        logTailService = mockk(relaxed = true),
+                        authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+                        processManager = mockk(relaxed = true),
+                        llmEventStreamService = mockk(relaxed = true),
+                        sseLimiter = limiter,
+                    )
+                }
+            }
+
+            val response = client.get("/stream/processes")
+
+            assertEquals(HttpStatusCode.TooManyRequests, response.status)
+            assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+            assertEquals("1", response.headers[HttpHeaders.RetryAfter])
+            val body = response.bodyAsText()
+            assertEquals("", body, "the refusal carries no body")
+            assertFalse(body.contains("someone-else"), "the refusal names no other caller")
+        }
 
     @Test
     fun `process logs stream defaults cmd to zero and honours an explicit index`() =
