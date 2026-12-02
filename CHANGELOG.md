@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.46.0] - 2026-12-02
+
 ### Homer
 
 - **Fixed: `agentdebug` masks captured `resultEnvParam` values and stops at a command's `finishExitCode`** — A debug run no longer prints a captured secret, and no longer runs the steps a real run would not reach (CWE-532). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
@@ -20,6 +22,7 @@
 
 ### Console
 
+- **Removed: carrying over a bearer token stored by the single-instance console** — A token saved under the bare token key before multi-instance support is now deleted instead of moved to the default instance; sign in again.
 - **Security: the console sends `Permissions-Policy` and `Cross-Origin-Opener-Policy`** — Every response now denies the browser features the console never uses (camera, microphone, geolocation and others) and refuses a cross-origin opener. See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Fixed: a malformed process id in the URL shows not-found** — The detail page validates the route id and renders its not-found state instead of sending the bad value on to the API.
 - **Security: "Copy as curl" shell-quotes extra headers** — A header name/value pair is single-quoted as a whole and a header containing a CR or LF or an `@`-prefixed name is left out, so a pasted command can no longer run text an agent definition put in a header (CWE-78, CWE-88). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
