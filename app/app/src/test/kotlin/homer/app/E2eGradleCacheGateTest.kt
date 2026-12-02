@@ -77,6 +77,11 @@ class E2eGradleCacheGateTest {
             "github.event_name == 'push'" in export && "github.ref == 'refs/heads/main'" in export,
             "$ci exports a Gradle seed outside a push to main; a pull request could plant one that main reuses.",
         )
+        val exportRun = workflow.substringAfter("id: gradle-home-export").substringAfter("run:").substringBefore("- uses:")
+        assertTrue(
+            "tools/ci/gradle-home.sh export " in exportRun && "tools/ci/gradle-home.sh copy " in exportRun,
+            "$ci builds its seed without tools/ci/gradle-home.sh, the one recipe release.yml shares.",
+        )
         val saves = Regex("""uses: actions/cache/save@[^\n]*\n((?:\s{8,}.*\n)+)""").findAll(workflow).map { it.groupValues[1] }.toList()
         assertTrue(saves.isNotEmpty(), "$ci has no seed save; move this guard with it.")
         for (save in saves) {

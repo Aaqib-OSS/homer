@@ -137,11 +137,10 @@ jobs:
           SEED: ${{ runner.temp }}/gradle-home
         run: |
           for attempt in 1 2 3; do
-            docker buildx build --target gradle-home-export -f app/Dockerfile --output "type=local,dest=$SEED" . && break
+            tools/ci/gradle-home.sh export "$SEED" && break
             [ "$attempt" -lt 3 ] || exit 1
             sleep $((attempt * 60))
           done
-          find "$SEED" \( -name '*.lock' -o -name '*.lck' -o -name gc.properties \) -delete
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gradle-home

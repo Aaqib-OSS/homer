@@ -431,8 +431,13 @@ class ReleaseWorkflowGateTest {
                 "downloaded into the directory its push passes as build context `gradle-home`.",
         )
         assertTrue(
-            "find \"\$SEED\" \\( -name '*.lock' -o -name '*.lck' -o -name gc.properties \\) -delete" in deps.map { it.trim() },
-            "$release job `gradle-deps` no longer strips the lock files Gradle's cache-copy rules exclude from the seed.",
+            "tools/ci/gradle-home.sh export \"\$SEED\" && break" in deps.map { it.trim() },
+            "$release job `gradle-deps` no longer builds its seed with tools/ci/gradle-home.sh, the one recipe CI shares.",
+        )
+        assertTrue(
+            "find \"\$1\" \\( -name '*.lock' -o -name '*.lck' -o -name gc.properties \\) -delete" in
+                File(repoRoot, "tools/ci/gradle-home.sh").readLines().map { it.trim() },
+            "tools/ci/gradle-home.sh no longer strips the lock files Gradle's cache-copy rules exclude from a seed.",
         )
         for ((job, lines) in listOf("gradle-deps" to deps.map { it.trim() }, "image-builds" to builds)) {
             val loop = lines.drop(lines.indexOf("for attempt in 1 2 3; do").coerceAtLeast(0)).take(9)

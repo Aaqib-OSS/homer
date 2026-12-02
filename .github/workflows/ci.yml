@@ -281,7 +281,7 @@ jobs:
           LEGS: ${{ needs.homer-python-test-legs.result }}
 
   # tools/release/notes.sh writes the GitHub release page (release.yml's docs and release-notes
-  # jobs), which run on tags only.
+  # jobs), which run on tags only; tools/ci/gradle-home.sh builds release.yml's Gradle seed.
   release-notes-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -290,6 +290,7 @@ jobs:
         with:
           persist-credentials: false
       - run: tools/release/notes-test.sh
+      - run: tools/ci/gradle-home-test.sh
 
   # shellcheck, actionlint, zizmor and hadolint (check `infra-lint`, ADR-0082): release binaries refused
   # unless they match the pinned SHA-256; docs/quality-checks.md names the same versions.
@@ -453,12 +454,8 @@ jobs:
           github.ref == 'refs/heads/main' && steps.gradle-home.outputs.cache-hit != 'true'
         run: |
           next="$RUNNER_TEMP/gradle-home-next"
-          docker buildx build --target gradle-home-export -f app/Dockerfile \
-            --build-context "gradle-home=$E2E_GRADLE_HOME/app" --output "type=local,dest=$next/app" .
-          mkdir -p "$next/e2e/caches" "$next/e2e/wrapper"
-          docker cp homer-e2e-runner:/root/.gradle/caches/modules-2 "$next/e2e/caches/"
-          docker cp homer-e2e-runner:/root/.gradle/wrapper/dists "$next/e2e/wrapper/"
-          find "$next" \( -name '*.lock' -o -name '*.lck' -o -name gc.properties \) -delete
+          tools/ci/gradle-home.sh export "$next/app" "$E2E_GRADLE_HOME/app"
+          tools/ci/gradle-home.sh copy homer-e2e-runner "$next/e2e"
           rm -rf "$E2E_GRADLE_HOME"
           mv "$next" "$E2E_GRADLE_HOME"
       # Two pushes to main may race to save one key; the seed is advisory, so losing it must not fail E2E.

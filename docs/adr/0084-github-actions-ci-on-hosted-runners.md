@@ -193,7 +193,8 @@ Two changes, short of the mirror the Consequences above name as the fallback:
   seed when the key misses. Only a push to `main` whose key missed saves a new one, as only the default
   branch writes `setup-gradle`'s cache. That run exports stage `gradle-home-export` of the builder, from
   this run's layers. It copies the test runner's Gradle home out of the stopped container, which also
-  holds the test runtime classpath, and strips the lock files as `gradle-deps` does.
+  holds the test runtime classpath. Both go through `tools/ci/gradle-home.sh`, the recipe `gradle-deps`
+  now calls too, so the two seeds are built and stripped of lock files the same way.
 
 - Good: an E2E run downloads only what changed since `main` last saved a seed, and every Gradle build,
   inside an image or not, outlasts a `429` that clears within half a minute.
