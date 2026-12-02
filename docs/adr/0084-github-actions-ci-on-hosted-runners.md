@@ -199,7 +199,10 @@ Two changes, short of the mirror the Consequences above name as the fallback:
   inside an image or not, outlasts a `429` that clears within half a minute.
 - Good: a pull request reads the seed and never writes it, so it cannot plant anything that `main`
   reuses. Dependency verification ([ADR-0115](0115-gradle-dependency-verification.md)) still checks
-  every artifact where it is used.
+  every artifact where it is used. A lost race to save a seed fails nothing.
+- Good: `E2eGradleCacheGateTest` fails when any of this breaks silently: an unprefixed retry property,
+  a built E2E service the override misses, a Gradle run before the seed copy, or a save outside a push
+  to `main`.
 - Bad: a throttled build waits up to 30 seconds for each request that keeps failing, before it fails
   as before.
 - Bad: the signature checks' requests remain, so a long throttle still fails a job. If the `429` keeps

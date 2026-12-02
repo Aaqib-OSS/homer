@@ -461,8 +461,10 @@ jobs:
           find "$next" \( -name '*.lock' -o -name '*.lck' -o -name gc.properties \) -delete
           rm -rf "$E2E_GRADLE_HOME"
           mv "$next" "$E2E_GRADLE_HOME"
+      # Two pushes to main may race to save one key; the seed is advisory, so losing it must not fail E2E.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() && steps.gradle-home-export.outcome == 'success' }}
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/gradle-home
           key: ${{ steps.gradle-home.outputs.cache-primary-key }}
