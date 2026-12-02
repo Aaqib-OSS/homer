@@ -141,18 +141,25 @@ class DatabaseService(
         }.onFailure { logger.warn("PRAGMA optimize failed: {}", it.message) }
     }
 
-    /** Runs [optimize] every [intervalMs] until [close]. */
+    /** Runs [optimize] every [intervalMs] until [stopMaintenance] or [close]. */
     fun startMaintenance(
         scope: CoroutineScope,
         intervalMs: Long = OPTIMIZE_INTERVAL_MS,
-    ) {
-        maintenance =
+    ): Job {
+        val started =
             scope.launch(ioDispatcher) {
                 while (isActive) {
                     delay(intervalMs)
                     optimize()
                 }
             }
+        maintenance = started
+        return started
+    }
+
+    /** Cancels the hourly loop before the shutdown drain, which would otherwise join it. [close] cancels it too. See ADR-0102. */
+    fun stopMaintenance() {
+        maintenance?.cancel()
     }
 
     fun close() {

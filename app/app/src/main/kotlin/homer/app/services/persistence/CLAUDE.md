@@ -127,7 +127,9 @@ See ADR-0020.
 ### Planner statistics
 
 `DatabaseService.optimize()` runs `PRAGMA optimize=0x10002` after `migrate()` at
-startup, before traffic, and hourly from `startMaintenance`. It analyzes every
+startup, before traffic, and hourly from `startMaintenance`, which runs on the
+application scope and is stopped with `stopMaintenance()` before the shutdown
+drain (`close()` cancels it too, last). It analyzes every
 table that has no statistics or has changed size a lot since its last analysis,
 and is a no-op otherwise. The `0x10000` bit is load-bearing: a plain `PRAGMA
 optimize` only considers tables the same connection has queried, and each

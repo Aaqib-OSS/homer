@@ -23,9 +23,10 @@ internal abstract class PeriodicSweep(
     /** One tick's work. */
     protected abstract suspend fun sweep()
 
+    /** Launches the loop on [scope]; returns the job so a caller can watch it end with the scope. */
     @Suppress("SuspendFunSwallowedCancellation") // ensureActive rethrows stop()'s; a tick's own is a failed tick
-    fun start(scope: CoroutineScope) {
-        job =
+    fun start(scope: CoroutineScope): Job {
+        val started =
             scope.launch {
                 while (isActive) {
                     delay(intervalSec.toLong() * 1000L)
@@ -37,6 +38,8 @@ internal abstract class PeriodicSweep(
                     }
                 }
             }
+        job = started
+        return started
     }
 
     fun stop() {
