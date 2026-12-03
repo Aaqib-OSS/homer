@@ -90,8 +90,12 @@ ships with at least one test. Prioritise:
 - Hook behaviour using `renderHook` from `@testing-library/react`.
 - User flows with `userEvent` — click, type, assert.
 
-Mock the API client (`lib/api/client.ts`) rather than hitting the real
-backend in tests — inject via React Query provider in component tests.
+No test reaches a real backend: mock the query hooks
+(`vi.mock('@/lib/api/queries')`) or the API client (`lib/api/client.ts`).
+A test that needs the providers a page gets renders through
+`renderWithProviders(ui, { client, auth })` from
+[`test/render.tsx`](test/render.tsx): a no-retry `QueryClient`, and with
+`auth: true` the real `AuthProvider`.
 
 ### Property-based tests
 

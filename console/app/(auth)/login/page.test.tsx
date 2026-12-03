@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderWithProviders } from '@/test/render';
 
 const login = vi.fn();
 const push = vi.fn();
@@ -37,12 +37,7 @@ vi.mock('@/lib/instances/use-instances', () => ({
 import LoginPage from './page';
 
 function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <LoginPage />
-    </QueryClientProvider>,
-  );
+  return renderWithProviders(<LoginPage />);
 }
 
 /** The active instance as `seedDefault` leaves it for the given deployment. */
