@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Security: the server images ship BusyBox 1.37.0-r32 and OpenSSL 3.5.10** — `homer-app` and `homer-runner` upgrade BusyBox and OpenSSL past their base image's build, fixing their known advisories.
+
+### Console
+
+- **Security: the console image ships BusyBox 1.37.0-r32 and OpenSSL 3.5.10** — The image upgrades BusyBox and OpenSSL past its Node.js base's build, fixing their known advisories.
+
 ## [1.46.0] - 2026-12-02
 
 ### Homer

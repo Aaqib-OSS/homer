@@ -35,3 +35,66 @@ ignore:
       version: v0.37.0
       type: go-module
       location: /usr/bin/glab
+
+  # AR-19: tar 7.5.22 bundled inside npm in homer-app; no npm release bundles tar 8 yet.
+  - vulnerability: GHSA-25mm-r35j-6hgm
+    reason: AR-19
+    package: &npm-tar
+      name: tar
+      version: 7.5.22
+      type: npm
+      location: /usr/local/lib/node_modules/npm/node_modules/tar/package.json
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-6wwr-g865-f46r
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-72fp-85cc-g945
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-98v3-7xjr-fg83
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-ph3c-p786-j4rp
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    reason: AR-19
+    package: *npm-tar
