@@ -2,6 +2,7 @@ package homer.app.runners
 
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import homer.app.fixtures.TestFixtures
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -235,6 +236,16 @@ class UploadWalkTest {
 
         assertEquals(listOf("ok.txt"), entries.map { it.relative })
         assertEquals(2, warnings.count { "hard-linked" in it }, "both names must be logged, got $warnings")
+    }
+
+    @Test
+    fun `a FIFO and a contained symlink to one are never handed on, so no sink blocks opening one`() {
+        val src = tmp.resolve("src-fifo").createDirectories()
+        src.resolve("ok.txt").writeText("O")
+        TestFixtures.mkfifoOrSkip(src.resolve("pipe"))
+        Files.createSymbolicLink(src.resolve("pipe-link"), Path.of("pipe"))
+
+        assertEquals(listOf("ok.txt"), walked(src).map { it.relative })
     }
 
     @Test
