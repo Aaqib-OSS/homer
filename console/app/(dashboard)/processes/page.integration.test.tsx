@@ -1,25 +1,22 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProcessesPage from './page';
-import { setActiveToken } from '@/lib/instances/store';
-import { fakeApi, Reply, type Route } from '@/test/fake-api';
-import { admin, agentInfo, agentsList, health, processInfo, processList } from '@/test/fixtures';
+import { Reply, type Route } from '@/test/fake-api';
+import { agentInfo, agentsList, health, processInfo, processList } from '@/test/fixtures';
 import { openAt } from '@/test/navigation';
 import { renderWithProviders } from '@/test/render';
+import { API_ORIGIN, TEST_TOKEN } from '@/test/runtime-config';
+import { signedInApi } from '@/test/signed-in-api';
 
-// Bearer auth, as the root layout injects it before app-config loads: the client sends the token.
-vi.hoisted(() => {
-  Object.assign(window, { __HOMER_CONFIG__: { apiBaseUrl: 'http://homer.test', authEnabled: true, authMode: 'bearer' } });
-});
+// Per file: Vitest hoists vi.hoisted / vi.mock above this file's imports only, and the config must precede app-config.
+await vi.hoisted(async () => (await import('@/test/runtime-config')).injectBearerConfig());
 vi.mock('next/navigation', () => import('@/test/navigation'));
 
-let api: ReturnType<typeof fakeApi>;
+let api: ReturnType<typeof signedInApi>;
 
 function openList(href: string, list: Route) {
-  setActiveToken('test-token');
-  api = fakeApi({
-    'GET /api/v1/auth/me': admin(),
+  api = signedInApi({
     'GET /api/v1/health': health(),
     'GET /api/v1/agents': agentsList([agentInfo({ name: 'deploy' })]),
     'GET /api/v1/status/all': list,
@@ -32,10 +29,6 @@ function openList(href: string, list: Route) {
 function listQueries(): string[] {
   return api.sent('GET', '/api/v1/status/all').map((r) => r.query.toString());
 }
-
-afterEach(() => {
-  expect(api.unhandled).toEqual([]);
-});
 
 describe('ProcessesPage through the API client', () => {
   it('renders the page of runs the list endpoint returns', async () => {
@@ -60,8 +53,8 @@ describe('ProcessesPage through the API client', () => {
 
     expect(listQueries()).toEqual(['order=desc&limit=50&offset=0']);
     const [request] = api.sent('GET', '/api/v1/status/all');
-    expect(request.origin).toBe('http://homer.test');
-    expect(request.headers.get('Authorization')).toBe('Bearer test-token');
+    expect(request.origin).toBe(API_ORIGIN);
+    expect(request.headers.get('Authorization')).toBe(`Bearer ${TEST_TOKEN}`);
     expect(request.headers.get('X-Homer-CSRF')).toBe('1');
   });
 

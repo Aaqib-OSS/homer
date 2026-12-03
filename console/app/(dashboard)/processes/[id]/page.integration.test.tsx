@@ -1,18 +1,17 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProcessDetailPage from './page';
-import { setActiveToken } from '@/lib/instances/store';
-import { fakeApi, HANG, Reply, type Route, type Routes } from '@/test/fake-api';
-import { admin, execution, processInfo, processList, questionsList, runMessages } from '@/test/fixtures';
+import { HANG, Reply, type Route, type Routes } from '@/test/fake-api';
+import { execution, processInfo, processList, questionsList, runMessages } from '@/test/fixtures';
 import { openAt, router } from '@/test/navigation';
 import { renderWithProviders } from '@/test/render';
+import { API_ORIGIN, TEST_TOKEN } from '@/test/runtime-config';
+import { signedInApi } from '@/test/signed-in-api';
 import type { ProcessInfo } from '@/types/homer';
 
-// Bearer auth, as the root layout injects it before app-config loads: the client sends the token.
-vi.hoisted(() => {
-  Object.assign(window, { __HOMER_CONFIG__: { apiBaseUrl: 'http://homer.test', authEnabled: true, authMode: 'bearer' } });
-});
+// Per file: Vitest hoists vi.hoisted / vi.mock above this file's imports only, and the config must precede app-config.
+await vi.hoisted(async () => (await import('@/test/runtime-config')).injectBearerConfig());
 vi.mock('next/navigation', () => import('@/test/navigation'));
 
 // React's `use()` reads a settled promise's status and value synchronously, as Next.js leaves its params.
@@ -20,12 +19,10 @@ function settledParams(id: string): Promise<{ id: string }> {
   return Object.assign(Promise.resolve({ id }), { status: 'fulfilled', value: { id } });
 }
 
-let api: ReturnType<typeof fakeApi>;
+let api: ReturnType<typeof signedInApi>;
 
 function openRun(run: Route, routes: Routes = {}) {
-  setActiveToken('test-token');
-  api = fakeApi({
-    'GET /api/v1/auth/me': admin(),
+  api = signedInApi({
     'GET /api/v1/status/7': run,
     'GET /api/v1/status/all': processList([]),
     'GET /api/v1/questions': questionsList([]),
@@ -37,10 +34,6 @@ function openRun(run: Route, routes: Routes = {}) {
   openAt('/processes/7');
   return renderWithProviders(<ProcessDetailPage params={settledParams('7')} />, { auth: true });
 }
-
-afterEach(() => {
-  expect(api.unhandled).toEqual([]);
-});
 
 describe('ProcessDetailPage through the API client', () => {
   it('renders the run the status endpoint returns', async () => {
@@ -73,8 +66,8 @@ describe('ProcessDetailPage through the API client', () => {
     );
     expect(api.sent('GET', '/api/v1/questions')[0].query.toString()).toBe('processId=7');
     for (const request of api.requests) {
-      expect(request.origin).toBe('http://homer.test');
-      expect(request.headers.get('Authorization')).toBe('Bearer test-token');
+      expect(request.origin).toBe(API_ORIGIN);
+      expect(request.headers.get('Authorization')).toBe(`Bearer ${TEST_TOKEN}`);
     }
   });
 
@@ -125,7 +118,7 @@ describe('ProcessDetailPage through the API client', () => {
       await act(() => vi.advanceTimersByTimeAsync(30_000));
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'The Homer API at http://homer.test did not answer in time',
+        `The Homer API at ${API_ORIGIN} did not answer in time`,
       );
     } finally {
       vi.useRealTimers();

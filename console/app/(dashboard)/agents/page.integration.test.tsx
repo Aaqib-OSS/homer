@@ -1,26 +1,23 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentsPage from './page';
-import { setActiveToken } from '@/lib/instances/store';
-import { fakeApi, Reply, type Routes } from '@/test/fake-api';
+import { Reply, type Routes } from '@/test/fake-api';
 import { admin, agentInfo, agentsList } from '@/test/fixtures';
 import { openAt, router } from '@/test/navigation';
 import { renderWithProviders } from '@/test/render';
+import { TEST_TOKEN } from '@/test/runtime-config';
+import { signedInApi } from '@/test/signed-in-api';
 import type { AgentInput } from '@/types/homer';
 
-// Bearer auth, as the root layout injects it before app-config loads: the client sends the token.
-vi.hoisted(() => {
-  Object.assign(window, { __HOMER_CONFIG__: { apiBaseUrl: 'http://homer.test', authEnabled: true, authMode: 'bearer' } });
-});
+// Per file: Vitest hoists vi.hoisted / vi.mock above this file's imports only, and the config must precede app-config.
+await vi.hoisted(async () => (await import('@/test/runtime-config')).injectBearerConfig());
 vi.mock('next/navigation', () => import('@/test/navigation'));
 
-let api: ReturnType<typeof fakeApi>;
+let api: ReturnType<typeof signedInApi>;
 
 function openAgents(routes: Routes) {
-  setActiveToken('test-token');
-  api = fakeApi({
-    'GET /api/v1/auth/me': admin(),
+  api = signedInApi({
     'GET /api/v1/agents/load-errors': { errors: [], truncated: 0 },
     ...routes,
   });
@@ -32,17 +29,13 @@ function input(paramName: string, src: AgentInput['src']): AgentInput {
   return { paramName, envName: paramName.toUpperCase(), src, type: 'string', required: true, transformer: { type: 'pass' } };
 }
 
-afterEach(() => {
-  expect(api.unhandled).toEqual([]);
-});
-
 describe('AgentsPage through the API client', () => {
   it('renders the agents the endpoint returns, sorted by name', async () => {
     openAgents({ 'GET /api/v1/agents': agentsList([agentInfo({ name: 'zeta' }), agentInfo({ name: 'alpha' })]) });
 
     const names = (await screen.findAllByRole('link', { name: /^(alpha|zeta)$/ })).map((link) => link.textContent);
     expect(names).toEqual(['alpha', 'zeta']);
-    expect(api.sent('GET', '/api/v1/agents')[0].headers.get('Authorization')).toBe('Bearer test-token');
+    expect(api.sent('GET', '/api/v1/agents')[0].headers.get('Authorization')).toBe(`Bearer ${TEST_TOKEN}`);
   });
 
   it('shows the load errors an admin is sent', async () => {

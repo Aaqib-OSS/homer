@@ -110,8 +110,16 @@ and which requests it sent (method, path, query, headers, body). The pieces:
   global `fetch` for one test with a router keyed `'<METHOD> <path>'`. A
   route answers a JSON body (200), a `Reply(status, body)`, `HANG` (never
   answers, so the client timeout aborts it), or a function of the request.
-  It records every request (`requests`, `sent(method, path)`) and lists
-  each one no route matched in `unhandled`, which a suite asserts empty.
+  It records every request (`requests`, `sent(method, path)`) and answers
+  each one no route matched with a 404, listing it in `unhandled`.
+- [`test/signed-in-api.ts`](test/signed-in-api.ts) — `signedInApi(routes)`:
+  `fakeApi` for a caller holding the test bearer token, with
+  `GET /api/v1/auth/me` answering an admin unless `routes` answers it, and
+  a check that fails the test when `unhandled` is not empty.
+- [`test/runtime-config.ts`](test/runtime-config.ts) — `injectBearerConfig()`
+  turns bearer auth on the way the root layout does, through
+  `window.__HOMER_CONFIG__`; `API_ORIGIN` and `TEST_TOKEN` are the values
+  the suites assert on.
 - [`test/navigation.ts`](test/navigation.ts) — a `next/navigation`
   stand-in installed with
   `vi.mock('next/navigation', () => import('@/test/navigation'))`.
@@ -127,10 +135,19 @@ and which requests it sent (method, path, query, headers, body). The pieces:
   (`agentsList`, `questionsList`, `runMessages`) take their items, and
   `processList` its items plus overrides of the page fields.
 
-An integration suite turns bearer auth on the way the root layout does —
-`window.__HOMER_CONFIG__` set in `vi.hoisted`, before `app-config` loads —
-and stores a token with `setActiveToken`, so the `Authorization` header
-and the `/auth/me` probe run too.
+A new integration suite starts with these two lines, then calls
+`signedInApi`, `openAt` and `renderWithProviders(<Page />, { auth: true })`
+in each test, so the `Authorization` header and the `/auth/me` probe run
+too:
+
+```ts
+await vi.hoisted(async () => (await import('@/test/runtime-config')).injectBearerConfig());
+vi.mock('next/navigation', () => import('@/test/navigation'));
+```
+
+They stay in each file because Vitest hoists `vi.hoisted` and `vi.mock`
+only above the imports of the file that calls them, and the config has to
+be in place before `lib/config/app-config` first loads.
 
 ### Property-based tests
 
