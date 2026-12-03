@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-15
 deciders: Lukáš Vlk
-amended: 2026-09-24, 2026-09-30, 2026-11-20, 2026-11-21
+amended: 2026-09-24, 2026-09-30, 2026-11-20, 2026-11-21, 2026-12-03
 ---
 # ADR-0042: Runner-level `extraUploads` — materialize host folders into remote workspaces
 
@@ -256,3 +256,30 @@ directory or replace it, and its ancestors stay reserved as for the other paths.
 the external domains too, which share the reserved list. `.homer/reap`, the ssh runner's process-group
 directory ([ADR-0041](0041-process-group-reaping-on-kill.md)), is still not reserved; that gap predates
 this amendment and reserving it is a separate change.
+
+## Amendment (2026-12-03): one upload walk for both transports
+
+The shared walker the 2026-09-30 amendment deferred is adopted. The two walks had already drifted:
+the ssh walk inlined its own realpath and containment check where the tar walk called a helper, a
+difference the duplication check could not see because the tokens differed. `UploadWalk.entries`
+now walks the tree for both `TarStreams.pack` (Kubernetes / external runners) and the ssh SFTP
+upload, and owns every rule of the 2026-09-30 and 2026-11-20 amendments: containment of symlinks
+and directories against the root's realpath, the 64-level depth cap (`UploadWalk.MAX_DEPTH`), the
+visited set, the hard-link skip, excludes and the walk order. Each transport supplies only its sink,
+which decides how a checked entry is written; neither calls `toRealPath`. The names the earlier
+amendments use map onto it: `TarStreams.addDirContents` and `WorkspaceSync.uploadDirInto` are now
+`UploadWalk.entries`, and `MAX_UPLOAD_DEPTH` is `UploadWalk.MAX_DEPTH`.
+
+The seam is a lazily yielded sequence of entries rather than a callback interface: the tar sink
+writes to a blocking stream and the SFTP sink suspends on its transfer deadline (ADR-0064), and a
+sequence serves both without making the pack suspend or the SFTP upload block.
+
+One output difference stays with the sinks, as before: a directory the walk stops at (depth cap,
+visited alias, cycle) is packed by tar as an empty directory entry, while the SFTP upload creates no
+remote directory for it. The root's realpath is resolved once per walk, and the root is listed at
+that realpath; the realpath of an operator-configured source moved with it
+(`UploadWalk.resolvedUploadSource`, the former `TarStreams.resolvedPackSource`).
+
+The walk rules are tested once, in `UploadWalkTest` and a property test over generated trees with
+links; `TarStreamsTest` and `WorkspaceSyncTest` keep one escape test per sink and the sink's own
+output.

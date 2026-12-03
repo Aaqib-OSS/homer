@@ -7,7 +7,7 @@ import homer.app.models.RunnerState
 import homer.app.runners.ActiveSessionsRegistry
 import homer.app.runners.DownloadMode
 import homer.app.runners.RunnerSession
-import homer.app.runners.TarStreams
+import homer.app.runners.UploadWalk
 import org.slf4j.Logger
 import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
@@ -44,14 +44,14 @@ internal suspend fun prepareBackendWorkspace(
             // the operator-configured sources are resolved to their realpath. ADR-0042.
             session.upload(workspace.config.projectRoot, ".")
             localAgentDir?.let { agentDir ->
-                val source = TarStreams.resolvedPackSource(Path.of(agentDir))
+                val source = UploadWalk.resolvedUploadSource(Path.of(agentDir))
                 // A parent's upload carries none of its nested agents' dirs (ADR-0068, ADR-0047); the
                 // leading `/` anchors each exclude to the root, where a bare name matches at any depth.
                 val nestedExcludes =
                     AgentDirs.nestedAgentDirsUnder(source).map { "/${it.invariantSeparatorsPathString}" }
                 session.upload(source, ".homer/agent", nestedExcludes)
             }
-            session.extraUploads.forEach { session.upload(TarStreams.resolvedPackSource(Path.of(it.local)), it.remote) }
+            session.extraUploads.forEach { session.upload(UploadWalk.resolvedUploadSource(Path.of(it.local)), it.remote) }
         }
     logger.debug(
         "Process {}: workspace upload to '{}' took {} ms ({} extra uploads)",

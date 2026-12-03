@@ -1,7 +1,5 @@
 package homer.app.runners
 
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.fixtures.TestFixtures
 import homer.app.models.RunnerConfig
@@ -10,13 +8,11 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.GroupPrincipal
 import java.nio.file.attribute.PosixFileAttributeView
@@ -25,8 +21,6 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
 import java.util.Random
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -36,7 +30,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import ch.qos.logback.classic.Logger as LogbackLogger
 
 class TarStreamsTest {
     @Test
@@ -77,18 +70,6 @@ class TarStreamsTest {
         excludes: List<String> = emptyList(),
         omit: Set<String> = emptySet(),
     ): ByteArray = ByteArrayOutputStream().also { TarStreams.pack(it, local, excludes, omit) }.toByteArray()
-
-    /** [packed], plus the WARN lines TarStreams emitted — the skip is a denial, so assert it. */
-    private fun packedWithWarnings(local: Path): Pair<List<String>, List<String>> {
-        val appender = ListAppender<ILoggingEvent>().also { it.start() }
-        val logback = LoggerFactory.getLogger(TarStreams::class.java) as LogbackLogger
-        logback.addAppender(appender)
-        try {
-            return entryNames(packed(local)) to appender.list.map { it.formattedMessage }
-        } finally {
-            logback.detachAppender(appender)
-        }
-    }
 
     @Test
     fun `directory round-trips with excludes and nested dirs`() {
@@ -258,170 +239,17 @@ class TarStreamsTest {
     }
 
     @Test
-    fun `a symlink cycle inside the upload root terminates and a contained symlink is still packed`() {
+    fun `a directory the walk does not descend is packed as an empty entry, a cycle and an alias alike`() {
         val src = tmp.resolve("cyclic").createDirectories()
-        src.resolve("real.txt").writeText("R")
-        Files.createSymbolicLink(src.resolve("loop"), src)
-        Files.createSymbolicLink(src.resolve("link.txt"), src.resolve("real.txt"))
-
-        val names = entryNames(packed(src))
-
-        // One loop only: the OS symlink-resolution limit caps a single chain, but two
-        // sibling loops multiply into that limit and are what makes this unbounded.
-        assertTrue(names.size <= 4, "the cycle must be packed once, not walked, got $names")
-        assertTrue("link.txt" in names, "a contained symlink to a regular file is still packed, got $names")
-        assertTrue("real.txt" in names)
-    }
-
-    @Test
-    fun `a symlink cycling back to a non-root ancestor terminates and packs it once`() {
-        // "self" resolves back to "a" itself — a non-root ancestor cycle, unlike the root-cycle
-        // case above (parity with WorkspaceSyncTest's equivalent case).
-        val src = tmp.resolve("non-root-cycle").createDirectories()
-        src
-            .resolve("a")
-            .createDirectories()
-            .resolve("f.txt")
-            .writeText("a-content")
-        Files.createSymbolicLink(src.resolve("a/self"), Path.of("."))
-
-        val names = entryNames(packed(src))
-
-        assertEquals(1, names.count { it == "a/f.txt" }, "a's files must be packed exactly once, got $names")
-        assertFalse("a/self/f.txt" in names, "the cycle must be skipped, not descended into, got $names")
-    }
-
-    @Test
-    fun `packing stops descending at the nesting cap`() {
-        // 64 levels are packed, the 65th directory is not (parity with WorkspaceSyncTest).
-        val levels = (1..70).map { "d$it" }
-        val src = tmp.resolve("deep").createDirectories()
-        val deepest = levels.fold(src) { dir, name -> dir.resolve(name) }.createDirectories()
-        deepest.resolve("never.txt").writeText("too deep")
-        val last = levels.take(64).fold(src) { dir, name -> dir.resolve(name) }
-        last.resolve("kept.txt").writeText("at the cap")
-
-        val (names, warnings) = packedWithWarnings(src)
-
-        val keptPath = levels.take(64).joinToString("/") + "/kept.txt"
-        assertTrue(keptPath in names, "the file at the cap must be packed, got $names")
-        assertFalse(names.any { it.endsWith("never.txt") }, "the file past the cap must not be packed, got $names")
-        assertFalse(names.any { it.contains("d66") }, "nothing past the skipped directory is packed, got $names")
-        assertTrue(
-            warnings.any { "nesting exceeds 64 levels" in it },
-            "the skip must be logged, got $warnings",
-        )
-    }
-
-    @Test
-    fun `a directory and a symlink alias to it beside it pack the real name, the same way on every run`() {
-        val src = tmp.resolve("alias").createDirectories()
         src
             .resolve("lib")
             .createDirectories()
             .resolve("f.txt")
             .writeText("L")
         Files.createSymbolicLink(src.resolve("lib64"), Path.of("lib"))
+        Files.createSymbolicLink(src.resolve("loop"), src)
 
-        val runs = List(3) { packedWithWarnings(src) }
-
-        runs.forEach { (names, warnings) ->
-            assertTrue("lib/f.txt" in names, "the real directory is always packed, got $names")
-            assertFalse("lib64/f.txt" in names, "the alias is skipped, got $names")
-            assertTrue(warnings.any { "already packed as another path" in it }, "the skip must be logged, got $warnings")
-        }
-        assertEquals(1, runs.map { it.first }.distinct().size, "the walk order must be deterministic, got ${runs.map { it.first }}")
-    }
-
-    @Test
-    fun `a real directory reached after a symlink alias to it from another subtree is still packed`() {
-        // node_modules lists (and sorts) before packages, so the alias is walked first.
-        val src = tmp.resolve("workspace").createDirectories()
-        src
-            .resolve("packages/pkg")
-            .createDirectories()
-            .resolve("index.js")
-            .writeText("module.exports = 1")
-        Files.createSymbolicLink(src.resolve("node_modules").createDirectories().resolve("pkg"), Path.of("../packages/pkg"))
-
-        val names = entryNames(packed(src))
-
-        assertTrue("packages/pkg/index.js" in names, "the real directory must never be skipped, got $names")
-        assertTrue("node_modules/pkg/index.js" in names, "the link is still packed under its own name, got $names")
-    }
-
-    @Test
-    fun `links to nested ancestors walk each directory at most once through links`() {
-        // "L" sorts before "a", and L1 before L2: the alias walks run before a's own-name walk.
-        val src = tmp.resolve("nested-aliases").createDirectories()
-        src
-            .resolve("a/b")
-            .createDirectories()
-            .resolve("f.txt")
-            .writeText("F")
-        val links = src.resolve("L").createDirectories()
-        Files.createSymbolicLink(links.resolve("L1"), Path.of("../a/b"))
-        Files.createSymbolicLink(links.resolve("L2"), Path.of("../a"))
-
-        val names = entryNames(packed(src))
-
-        // Once through L1, once by name; L2's walk reaches a/b already visited and skips it.
-        assertEquals(listOf("L/L1/f.txt", "a/b/f.txt"), names.filter { it.endsWith("/f.txt") }.sorted(), "got $names")
-    }
-
-    @Test
-    fun `a symlinked directory repointed during the walk never leaks its new target (CWE-59)`() {
-        val src = tmp.resolve("racy").createDirectories()
-        src
-            .resolve("inside")
-            .createDirectories()
-            .resolve("ok.txt")
-            .writeText("ok")
-        val outside = tmp.resolve("outside").createDirectories().also { it.resolve("secret.txt").writeText("SECRET") }
-        val link = src.resolve("link")
-        Files.createSymbolicLink(link, src.resolve("inside"))
-        val stop = AtomicBoolean(false)
-        // Repoints the link atomically, so every check sees a link, and half of them a contained one.
-        val flipper =
-            thread {
-                val staged = tmp.resolve("link.staged")
-                var toOutside = true
-                while (!stop.get()) {
-                    Files.deleteIfExists(staged)
-                    Files.createSymbolicLink(staged, if (toOutside) outside else src.resolve("inside"))
-                    Files.move(staged, link, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    toOutside = !toOutside
-                }
-            }
-        try {
-            val deadline = System.nanoTime() + 2_000_000_000L
-            while (System.nanoTime() < deadline) {
-                val names = entryNames(packed(src))
-                assertTrue(names.none { it.endsWith("secret.txt") }, "the walk followed a repointed link out of the root: $names")
-            }
-        } finally {
-            stop.set(true)
-            flipper.join()
-        }
-    }
-
-    @Test
-    fun `an ancestor directory symlinked out of the upload root is skipped with a warning (CWE-59, CWE-367)`() {
-        // Covers only the walk's static check, not the accepted swap between addDirContents' containment check
-        // and addFile's open (see addFile's KDoc and ADR-0047's 2026-09-23 amendment).
-        val outside = tmp.resolve("outside-anc").createDirectories().also { it.resolve("secret.txt").writeText("SECRET") }
-        val src = tmp.resolve("src-anc").createDirectories()
-        // A link named as the walk's ancestor: every entry below it resolves outside.
-        Files.createSymbolicLink(src.resolve("anc"), outside)
-
-        val (names, warnings) = packedWithWarnings(src)
-
-        assertTrue(names.none { it.endsWith("secret.txt") }, "a symlinked ancestor must not leak its target, got $names")
-        assertFalse(names.any { it.startsWith("anc/") }, "the escaping subtree must be skipped, got $names")
-        assertTrue(
-            warnings.any { "escaping the upload root" in it },
-            "the skip must be logged, got $warnings",
-        )
+        assertEquals(listOf("lib/", "lib/f.txt", "lib64/", "loop/"), entryNames(packed(src)))
     }
 
     @Test
@@ -689,19 +517,18 @@ class TarStreamsTest {
     }
 
     @Test
-    fun `a hardlink inside the upload root is not packed`() {
+    fun `an escaping symlink and a hard link are not packed, nor any of their bytes (CWE-59)`() {
         // A hardlink to a host file is a second name for that file's inode: the symlink
         // guard cannot see it, and packing it would stream the host file into the pod.
         val outside = tmp.resolve("host-secret.txt").also { it.writeText("SECRET") }
         val src = tmp.resolve("src").createDirectories()
         src.resolve("ok.txt").writeText("O")
         Files.createLink(src.resolve("stolen.txt"), outside)
+        Files.createSymbolicLink(src.resolve("escaping.txt"), outside)
 
         val bytes = packed(src)
-        val names = entryNames(bytes)
 
-        assertFalse("stolen.txt" in names, "a hard-linked entry must not be packed, got $names")
-        assertTrue("ok.txt" in names)
+        assertEquals(listOf("ok.txt"), entryNames(bytes))
         assertFalse(String(bytes, Charsets.ISO_8859_1).contains("SECRET"), "the host file's bytes must not ride along")
     }
 
@@ -1026,20 +853,6 @@ class TarStreamsTest {
         assertThrows<SecurityException> { TarStreams.containedEntryPath(base, "a/../../b") }
         assertThrows<SecurityException> { TarStreams.containedEntryPath(base, "a\u0000b") }
         assertEquals(base.toAbsolutePath().normalize().resolve("a/b"), TarStreams.containedEntryPath(base, "a/b"))
-    }
-
-    @Test
-    fun `walkEntries lists real entries before symlinks, each by name, prefixed and minus excludes`() {
-        val dir = tmp.resolve("walk").createDirectories()
-        dir.resolve("b.txt").writeText("b")
-        dir.resolve("a").createDirectories()
-        dir.resolve("skip").writeText("s")
-        Files.createSymbolicLink(dir.resolve("0-link"), dir.resolve("b.txt"))
-
-        val walked = TarStreams.walkEntries(dir, "pre", listOf("skip")).map { (entry, name) -> entry.fileName.toString() to name }
-
-        assertEquals(listOf("a" to "pre/a", "b.txt" to "pre/b.txt", "0-link" to "pre/0-link"), walked)
-        assertEquals(listOf("b.txt", "skip"), TarStreams.walkEntries(dir, "", listOf("/a", "/0-link")).map { it.second })
     }
 
     /** The uncompressed tar bytes an archive holds: what [TarStreams.pack]'s budget counts. */

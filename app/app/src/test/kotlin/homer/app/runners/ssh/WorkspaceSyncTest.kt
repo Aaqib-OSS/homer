@@ -3,6 +3,7 @@ package homer.app.runners.ssh
 import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.runners.DownloadMode
 import homer.app.runners.TarStreams
+import homer.app.runners.UploadWalk
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -239,37 +240,14 @@ class WorkspaceSyncTest {
         }
     }
 
-    // ===== Hard-link parity with TarStreams (CWE-59) =====
-    // The ssh runner streams over SFTP, not TarStreams.pack: WorkspaceSync applies PathSafety.isHardLinked itself.
-
-    @Test
-    fun `uploadDir skips a hard-linked file and still uploads the rest (CWE-59)`(
-        @TempDir local: Path,
-        @TempDir outside: Path,
-    ) = runBlocking {
-        // A hardlink is a second name for another file's inode: the symlink guard
-        // above cannot see it, and uploading it would stream the host file's bytes.
-        val secret = outside.resolve("host-secret.txt").also { it.writeText("SECRET") }
-        local.resolve("keep.txt").writeText("keep-me")
-        Files.createLink(local.resolve("stolen.txt"), secret)
-
-        val remote = server.rootDir.resolve("hardlink-dir").toString()
-        val warnings = captureWarnings(WorkspaceSync::class.java) { sync.uploadDir(local, remote) }
-
-        assertEquals("keep-me", server.rootDir.resolve("hardlink-dir/keep.txt").readText())
-        assertTrue(Files.notExists(server.rootDir.resolve("hardlink-dir/stolen.txt")), "hard-linked file must not upload")
-        assertTrue(
-            warnings.any { it.formattedMessage.contains("hard-linked") },
-            "must warn about the skipped hard-linked file; got $warnings",
-        )
-    }
+    // ===== Explicitly named sources the walk never sees (CWE-59) =====
 
     @Test
     fun `upload refuses a hard-linked single file instead of streaming it (CWE-59)`(
         @TempDir local: Path,
         @TempDir outside: Path,
     ) = runBlocking {
-        // A single file was named explicitly, so skipping it (as uploadDirInto does)
+        // A single file was named explicitly, so skipping it (as the walk does)
         // would hide the refusal — mirrors TarStreams.pack's single-file branch.
         val secret = outside.resolve("host-secret.txt").also { it.writeText("SECRET") }
         val linked = Files.createLink(local.resolve("innocent.txt"), secret)
@@ -287,27 +265,6 @@ class WorkspaceSyncTest {
         val file = local.resolve("plain.txt").also { it.writeText("ordinary") }
         sync.upload(file, server.rootDir.resolve("plain.txt").toString())
         assertEquals("ordinary", server.rootDir.resolve("plain.txt").readText())
-    }
-
-    @Test
-    fun `uploadDir skips a contained symlink to a hard-linked file (CWE-59)`(
-        @TempDir local: Path,
-        @TempDir outside: Path,
-    ) = runBlocking {
-        // The link's own nlink is 1; uploadFile streams the target, so the target's count decides.
-        val secret = outside.resolve("host-secret.txt").also { it.writeText("SECRET") }
-        Files.createLink(local.resolve("h.txt"), secret)
-        Files.createSymbolicLink(local.resolve("s.txt"), Path.of("h.txt"))
-
-        val remote = server.rootDir.resolve("symlink-hardlink-dir").toString()
-        val warnings = captureWarnings(WorkspaceSync::class.java) { sync.uploadDir(local, remote) }
-
-        assertTrue(Files.notExists(server.rootDir.resolve("symlink-hardlink-dir/h.txt")), "hard-linked file must not upload")
-        assertTrue(Files.notExists(server.rootDir.resolve("symlink-hardlink-dir/s.txt")), "symlink to it must not upload")
-        assertTrue(
-            warnings.count { it.formattedMessage.contains("hard-linked") } == 2,
-            "must warn about both skipped names; got $warnings",
-        )
     }
 
     @Test
@@ -359,74 +316,7 @@ class WorkspaceSyncTest {
     }
 
     @Test
-    fun `uploadDir stops at a directory-symlink cycle back to the upload root and uploads each real directory once`(
-        @TempDir local: Path,
-    ) = runBlocking {
-        // "loop" resolves back to the upload root (an ancestor cycle): isDirectory() follows the link, and without a
-        // visited set each recursion re-lists the same content under an unvisited-looking path, never terminating.
-        local
-            .resolve("a")
-            .createDirectories()
-            .resolve("f.txt")
-            .writeText("a-content")
-        local
-            .resolve("b")
-            .createDirectories()
-            .resolve("g.txt")
-            .writeText("b-content")
-        Files.createSymbolicLink(local.resolve("a/loop"), local.toAbsolutePath())
-
-        val remote = server.rootDir.resolve("cycle").toString()
-        withTimeout(20.seconds) { sync.uploadDir(local, remote) }
-
-        assertEquals("a-content", server.rootDir.resolve("cycle/a/f.txt").readText())
-        assertEquals("b-content", server.rootDir.resolve("cycle/b/g.txt").readText())
-        assertTrue(Files.notExists(server.rootDir.resolve("cycle/a/loop")), "the cycle must be skipped, not descended into")
-    }
-
-    @Test
-    fun `uploadDir stops at a directory symlink that cycles back to a non-root ancestor and uploads it once`(
-        @TempDir local: Path,
-    ) = runBlocking {
-        // "self" resolves to its non-root ancestor "a". When the upload root isn't canonical (macOS /var ->
-        // /private/var) visited must compare one canonical form, or "a"'s content uploads twice, under "a/self".
-        val a = local.resolve("a").createDirectories()
-        a.resolve("f.txt").writeText("a-content")
-        Files.createSymbolicLink(a.resolve("self"), Path.of("."))
-
-        val remote = server.rootDir.resolve("non-root-cycle").toString()
-        withTimeout(20.seconds) { sync.uploadDir(local, remote) }
-
-        assertEquals("a-content", server.rootDir.resolve("non-root-cycle/a/f.txt").readText())
-        assertTrue(
-            Files.notExists(server.rootDir.resolve("non-root-cycle/a/self")),
-            "the cycle must be skipped, not descended into",
-        )
-    }
-
-    @Test
-    fun `uploadDir still uploads a contained directory symlink to a sibling directory under the link's name`(
-        @TempDir local: Path,
-    ) = runBlocking {
-        // "hidden" is excluded by name so the symlink path alone must upload the sibling's content, deterministically,
-        // not by which alias the unordered directory listing visits first.
-        local
-            .resolve("hidden")
-            .createDirectories()
-            .resolve("f.txt")
-            .writeText("sibling-content")
-        val visible = local.resolve("visible").createDirectories()
-        Files.createSymbolicLink(visible.resolve("link"), Path.of("../hidden"))
-
-        val remote = server.rootDir.resolve("sibling").toString()
-        sync.uploadDir(local, remote, excludes = listOf("hidden"))
-
-        assertEquals("sibling-content", server.rootDir.resolve("sibling/visible/link/f.txt").readText())
-        assertTrue(Files.notExists(server.rootDir.resolve("sibling/hidden")), "the excluded real name must not itself upload")
-    }
-
-    @Test
-    fun `uploadDir uploads a directory under its real name and skips a symlink alias beside it, the same way on every run`(
+    fun `uploadDir creates no remote directory where the walk stops, at a cycle or an alias`(
         @TempDir local: Path,
     ) = runBlocking {
         local
@@ -435,95 +325,14 @@ class WorkspaceSyncTest {
             .resolve("f.txt")
             .writeText("lib-content")
         Files.createSymbolicLink(local.resolve("lib64"), Path.of("lib"))
+        Files.createSymbolicLink(local.resolve("loop"), local.toAbsolutePath())
 
-        repeat(2) { run ->
-            val remote = server.rootDir.resolve("alias-$run")
-            val warnings =
-                captureWarnings(WorkspaceSync::class.java) {
-                    withTimeout(20.seconds) { sync.uploadDir(local, remote.toString()) }
-                }
-
-            assertEquals("lib-content", remote.resolve("lib/f.txt").readText(), "run $run: the real directory is always uploaded")
-            assertTrue(Files.notExists(remote.resolve("lib64/f.txt")), "run $run: the alias is skipped")
-            assertTrue(
-                warnings.any { "already uploaded as another path" in it.formattedMessage },
-                "run $run: the skip must be logged, got ${warnings.map { it.formattedMessage }}",
-            )
-        }
-    }
-
-    @Test
-    fun `uploadDir still uploads a real directory reached after a symlink alias to it from another subtree`(
-        @TempDir local: Path,
-    ) = runBlocking {
-        // node_modules lists (and sorts) before packages, so the alias is walked first.
-        local
-            .resolve("packages/pkg")
-            .createDirectories()
-            .resolve("index.js")
-            .writeText("module.exports = 1")
-        Files.createSymbolicLink(local.resolve("node_modules").createDirectories().resolve("pkg"), Path.of("../packages/pkg"))
-
-        val remote = server.rootDir.resolve("cross-tree")
+        val remote = server.rootDir.resolve("stops")
         withTimeout(20.seconds) { sync.uploadDir(local, remote.toString()) }
 
-        assertEquals("module.exports = 1", remote.resolve("packages/pkg/index.js").readText(), "the real directory must never be skipped")
-        assertEquals("module.exports = 1", remote.resolve("node_modules/pkg/index.js").readText(), "the link uploads under its own name")
-    }
-
-    @Test
-    fun `uploadDir walks each directory at most once through links when links target nested ancestors`(
-        @TempDir local: Path,
-    ) = runBlocking {
-        // "L" sorts before "a", and L1 before L2: the alias walks run before a's own-name walk.
-        local
-            .resolve("a/b")
-            .createDirectories()
-            .resolve("f.txt")
-            .writeText("F")
-        val links = local.resolve("L").createDirectories()
-        Files.createSymbolicLink(links.resolve("L1"), Path.of("../a/b"))
-        Files.createSymbolicLink(links.resolve("L2"), Path.of("../a"))
-
-        val remote = server.rootDir.resolve("nested-aliases")
-        withTimeout(20.seconds) { sync.uploadDir(local, remote.toString()) }
-
-        val uploaded =
-            Files.walk(remote).use { walk ->
-                walk
-                    .filter { it.fileName.toString() == "f.txt" }
-                    .map { remote.relativize(it).toString() }
-                    .sorted()
-                    .toList()
-            }
-        // Once through L1, once by name; L2's walk reaches a/b already visited and skips it.
-        assertEquals(listOf("L/L1/f.txt", "a/b/f.txt"), uploaded)
-    }
-
-    @Test
-    fun `uploadDir stops descending at the nesting cap`(
-        @TempDir local: Path,
-    ) = runBlocking {
-        // 64 levels are descended, the 65th directory is not (parity with TarStreams).
-        val levels = (1..70).map { "d$it" }
-        val deepest = levels.fold(local) { dir, name -> dir.resolve(name) }.createDirectories()
-        deepest.resolve("never.txt").writeText("too deep")
-        val last = levels.take(64).fold(local) { dir, name -> dir.resolve(name) }
-        last.resolve("kept.txt").writeText("at the cap")
-
-        val remote = server.rootDir.resolve("deep")
-        val warnings =
-            captureWarnings(WorkspaceSync::class.java) {
-                withTimeout(20.seconds) { sync.uploadDir(local, remote.toString()) }
-            }
-
-        val remoteLast = levels.take(64).fold(remote) { dir, name -> dir.resolve(name) }
-        assertEquals("at the cap", remoteLast.resolve("kept.txt").readText())
-        assertTrue(Files.notExists(remoteLast.resolve("d65")), "the directory past the cap must not be uploaded")
-        assertTrue(
-            warnings.any { "nesting exceeds 64 levels" in it.formattedMessage },
-            "the skip must be logged, got ${warnings.map { it.formattedMessage }}",
-        )
+        assertEquals("lib-content", remote.resolve("lib/f.txt").readText())
+        assertTrue(Files.notExists(remote.resolve("lib64")), "the alias the walk stops at must not be created")
+        assertTrue(Files.notExists(remote.resolve("loop")), "the cycle the walk stops at must not be created")
     }
 
     // ===== A file swapped for a symlink after its checks (CWE-367) =====
@@ -532,16 +341,20 @@ class WorkspaceSyncTest {
     private fun syncSwapping(
         victim: Path,
         target: Path,
-    ) = WorkspaceSync(
-        server.newClientSession(client),
-        TEST_TRANSFER_TIMEOUT,
-        beforeLocalOpen = { opened ->
-            if (opened.toAbsolutePath().normalize() == victim.toAbsolutePath().normalize()) {
-                Files.delete(victim)
-                Files.createSymbolicLink(victim, target)
-            }
-        },
-    )
+    ): WorkspaceSync {
+        // The walk opens a file by its realpath, a single-file upload by the path it was given.
+        val names = setOfNotNull(victim.toAbsolutePath().normalize(), runCatching { victim.toRealPath() }.getOrNull())
+        return WorkspaceSync(
+            server.newClientSession(client),
+            TEST_TRANSFER_TIMEOUT,
+            beforeLocalOpen = { opened ->
+                if (opened.toAbsolutePath().normalize() in names) {
+                    Files.delete(victim)
+                    Files.createSymbolicLink(victim, target)
+                }
+            },
+        )
+    }
 
     @Test
     fun `upload never streams an outside file swapped in for the single file after its checks (CWE-367)`(
@@ -845,7 +658,7 @@ class WorkspaceSyncTest {
     ) = runBlocking {
         val remoteDir = server.rootDir.resolve("deep").createDirectories()
         var cursor = remoteDir
-        repeat(TarStreams.MAX_UPLOAD_DEPTH + 16) { level -> cursor = cursor.resolve("l$level").createDirectories() }
+        repeat(UploadWalk.MAX_DEPTH + 16) { level -> cursor = cursor.resolve("l$level").createDirectories() }
         cursor.resolve("leaf.txt").writeText("leaf")
 
         assertThrows<RunnerTransferTooLargeException> {
@@ -912,7 +725,7 @@ class WorkspaceSyncTest {
     ) = runBlocking {
         val remoteDir = server.rootDir.resolve("mirror-depth-cap").createDirectories()
         var cursor = remoteDir
-        repeat(TarStreams.MAX_UPLOAD_DEPTH + 16) { level -> cursor = cursor.resolve("l$level").createDirectories() }
+        repeat(UploadWalk.MAX_DEPTH + 16) { level -> cursor = cursor.resolve("l$level").createDirectories() }
         cursor.resolve("leaf.txt").writeText("leaf")
         val localDir = local.resolve("mirror-depth-cap").createDirectories()
         localDir.resolve("extra.txt").writeText("stale-extra")
@@ -1194,17 +1007,19 @@ class WorkspaceSyncTest {
     // ===== Upload symlinks must not leak host content outside the upload root =====
 
     @Test
-    fun `uploadDir skips a symlink escaping the upload root`(
+    fun `uploadDir skips an escaping symlink and a hard link and still uploads the rest (CWE-59)`(
         @TempDir local: Path,
         @TempDir outside: Path,
     ) = runBlocking {
-        outside.resolve("secret.txt").writeText("host-secret")
-        Files.createSymbolicLink(local.resolve("secret-link"), outside.resolve("secret.txt"))
+        val secret = outside.resolve("secret.txt").also { it.writeText("host-secret") }
+        local.resolve("keep.txt").writeText("keep-me")
+        Files.createSymbolicLink(local.resolve("secret-link"), secret)
+        Files.createLink(local.resolve("stolen.txt"), secret)
 
-        val remote = server.rootDir.resolve("upload-escape").toString()
-        sync.uploadDir(local, remote)
+        val remote = server.rootDir.resolve("upload-escape")
+        sync.uploadDir(local, remote.toString())
 
-        assertTrue(Files.notExists(server.rootDir.resolve("upload-escape/secret-link")))
+        assertEquals(listOf("keep.txt"), Files.list(remote).use { it.map { p -> p.fileName.toString() }.toList() })
     }
 
     @Test

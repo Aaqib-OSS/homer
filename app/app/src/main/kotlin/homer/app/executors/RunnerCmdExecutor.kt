@@ -13,7 +13,7 @@ import homer.app.runners.Runner
 import homer.app.runners.RunnerLookup
 import homer.app.runners.RunnerSession
 import homer.app.runners.RunnerSessionParams
-import homer.app.runners.TarStreams
+import homer.app.runners.UploadWalk
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.context.Context
 import kotlinx.coroutines.NonCancellable
@@ -138,7 +138,7 @@ class RunnerCmdExecutor(
     ) {
         for (extra in session.extraUploads) {
             logger.debug("Process {}: runnerCmd extra upload '{}' to '{}'", context.processId, extra.remote, command.runner)
-            session.upload(TarStreams.resolvedPackSource(Path.of(extra.local)), extra.remote)
+            session.upload(UploadWalk.resolvedUploadSource(Path.of(extra.local)), extra.remote)
         }
     }
 

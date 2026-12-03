@@ -4,6 +4,8 @@ import homer.app.infra.PathSafety
 import homer.app.runners.BoundedPathSet
 import homer.app.runners.DownloadMode
 import homer.app.runners.TarStreams
+import homer.app.runners.UploadEntry
+import homer.app.runners.UploadWalk
 import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.sftp.client.SftpClient
 import org.apache.sshd.sftp.client.SftpClientFactory
@@ -131,7 +133,7 @@ class WorkspaceSync(
     ) = withSftp { sftp ->
         // Same refusal as upload(): a symlinked root would walk the link's target (CWE-59).
         if (Files.isSymbolicLink(localDir)) throw SecurityException("upload source '$localDir' is a symlink")
-        uploadDirInto(sftp, localDir, remoteDir, excludes, localDir, "", mutableSetOf(localDir.toRealPath()), 0, viaLink = false)
+        uploadTree(sftp, localDir, remoteDir, excludes)
     }
 
     /**
@@ -148,7 +150,7 @@ class WorkspaceSync(
         if (Files.isSymbolicLink(local)) throw SecurityException("upload source '$local' is a symlink")
         when {
             local.isDirectory() -> {
-                uploadDirInto(sftp, local, remote, excludes, local, "", mutableSetOf(local.toRealPath()), 0, viaLink = false)
+                uploadTree(sftp, local, remote, excludes)
             }
 
             local.isRegularFile() -> {
@@ -165,90 +167,21 @@ class WorkspaceSync(
         }
     }
 
-    /**
-     * Walks [localDir] on realpaths; [visited] (seeded with the root's realpath) and the [depth] cap make a walk
-     * through in-tree symlinks terminate. [prefix] is built by concatenation, never `relativize`, which corrupts
-     * anchored excludes below a link (ADR-0042).
-     */
-    private suspend fun uploadDirInto(
+    // The walk's entries under [remoteDir]: a directory is created only where the walk descends it, unlike the
+    // tar pack's empty entry; containment and the walk's bounds are UploadWalk's (ADR-0042, CWE-59).
+    private suspend fun uploadTree(
         sftp: SftpClient,
         localDir: Path,
         remoteDir: String,
         excludes: List<String>,
-        root: Path,
-        prefix: String,
-        visited: MutableSet<Path>,
-        depth: Int,
-        viaLink: Boolean,
     ) {
-        // Below the root the walk only ever descends on a checked realpath.
-        val realDir = if (depth == 0) root.toRealPath() else localDir
+        val entries = UploadWalk.entries(localDir, excludes)
         withTransferTimeout { sftp.mkdirsIdempotent(remoteDir) }
-        TarStreams
-            .walkEntries(localDir, prefix, excludes)
-            .forEach { (entry, entryName) ->
-                // CWE-59: a link escaping the root is skipped with a warning, never failed; a contained one is checked
-                // and streamed at its target, since the link's own nlink is always 1. Parity with TarStreams (ADR-0042).
-                val source = TarStreams.containedSource(entry, root)
-                if (source == null) {
-                    logger.warn("Skipping symlink '{}' escaping the upload root", entry)
-                    return@forEach
-                }
-                val remoteChild = "$remoteDir/${entry.name}"
-                when {
-                    source.isDirectory() -> {
-                        uploadDirEntry(sftp, entry, source, remoteChild, excludes, root, entryName, visited, depth, viaLink, realDir)
-                    }
-
-                    source.isRegularFile() -> {
-                        if (PathSafety.isHardLinked(source)) {
-                            // CWE-59: a hard link's other name may lie outside the root, so containment cannot be
-                            // decided; skipped with a warning like an escaping symlink, as in TarStreams.
-                            logger.warn("Skipping '{}': hard-linked file, its other name may be outside the upload root", entry)
-                            return@forEach
-                        }
-                        uploadFile(sftp, source, remoteChild)
-                    }
-                }
-            }
-    }
-
-    /** A directory entry of [uploadDirInto]'s walk: created and descended into within the walk's bounds. */
-    private suspend fun uploadDirEntry(
-        sftp: SftpClient,
-        entry: Path,
-        source: Path,
-        remoteChild: String,
-        excludes: List<String>,
-        root: Path,
-        entryName: String,
-        visited: MutableSet<Path>,
-        depth: Int,
-        viaLink: Boolean,
-        realDir: Path,
-    ) {
-        // Resolve every directory, symlink or not: an unresolved root (macOS /var -> /private/var) would let
-        // `visited` hold two forms of one directory (ADR-0042).
-        val real = runCatching { source.toRealPath() }.getOrNull()
-        if (real == null || !real.startsWith(root.toRealPath())) {
-            logger.warn("Skipping '{}': does not resolve inside the upload root", entry)
-            return
-        }
-        // CWE-59: descend on the checked realpath, never the name, which a repointed link would lead out of the
-        // root; a link into a directory already visited is skipped with a warning, as in TarStreams (ADR-0042).
-        val throughLink = viaLink || real != realDir.resolve(entry.name)
-        when {
-            depth >= TarStreams.MAX_UPLOAD_DEPTH -> {
-                logger.warn("Skipping '{}': upload nesting exceeds {} levels", entry, TarStreams.MAX_UPLOAD_DEPTH)
-            }
-
-            // Always add: a real directory's realpath must stop a later link to it.
-            !visited.add(real) && throughLink -> {
-                logger.warn("Skipping '{}': already uploaded as another path", entry)
-            }
-
-            else -> {
-                uploadDirInto(sftp, real, remoteChild, excludes, root, entryName, visited, depth + 1, throughLink)
+        for (entry in entries) {
+            val remote = "$remoteDir/${entry.relative}"
+            when (entry) {
+                is UploadEntry.Dir -> if (entry.descends) withTransferTimeout { sftp.mkdirsIdempotent(remote) }
+                is UploadEntry.File -> uploadFile(sftp, entry.source, remote)
             }
         }
     }
@@ -316,7 +249,7 @@ class WorkspaceSync(
     // One budget per sync-down: the byte, entry, depth and wall-clock bounds are cumulative over the whole
     // download, where the per-round-trip deadline is not (ADR-0047 rule 4).
     private fun downloadBudget() =
-        SftpDownloadBudget(maxDownloadBytes, maxDownloadEntries, TarStreams.MAX_UPLOAD_DEPTH, maxDownloadDuration, downloadTimeSource)
+        SftpDownloadBudget(maxDownloadBytes, maxDownloadEntries, UploadWalk.MAX_DEPTH, maxDownloadDuration, downloadTimeSource)
 
     /** Streams [remote] to the file [local], refusing a symlink there, live, dangling or swapped in before the open. */
     private suspend fun downloadFile(

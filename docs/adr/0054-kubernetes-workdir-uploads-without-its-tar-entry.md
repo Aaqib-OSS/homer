@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-08-26
-amended: 2026-11-20
+amended: 2026-11-20, 2026-12-03
 deciders: Lukáš Vlk
 ---
 # ADR-0054: Kubernetes `workdir` uploads without its tar entry
@@ -78,6 +78,11 @@ anchored by construction — it matches only the top-level entry name, so a
 workspace-authored nested directory also named `workdir` still gets its own
 entry). `syncExcludes` now passes through unchanged for every upload;
 `workdir` no longer needs to be added to it.
+
+> **Amendment (2026-12-03) — the walk it threads into moved.** `addDirContents` is now
+> `UploadWalk.entries`, shared with the ssh upload ([ADR-0042](0042-runner-extra-uploads.md),
+> amendment 2026-12-03); `omitDirEntries` stays with the tar sink in `TarStreams`, which still skips
+> the named directory's own entry and packs everything below it.
 
 This is a revision of the ADR's original decision, which unconditionally
 excluded `workdir` from the project-root upload (root-anchored
