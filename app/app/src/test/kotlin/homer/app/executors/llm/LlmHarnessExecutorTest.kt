@@ -1874,6 +1874,32 @@ class LlmHarnessExecutorTest {
             }
         }
 
+    @Test
+    fun `each attempt records its compiled prompt for the console conversation`() =
+        runTest {
+            val names = perAttemptNames()
+            val perAttemptContext = context.copy(processId = 5, cmdIndex = 0, artifactNames = names)
+            val recorded = mutableListOf<CommandArtifactPaths>()
+            coEvery { processManager.setCommandArtifacts(5, 0, capture(recorded)) } just Runs
+            scriptShell(llm = listOf("not-json" to 0, validOutput to 0), llmCalls = mutableListOf())
+
+            executor.execute(claude(retry = LlmRetry(attempts = 2, baseDelayMs = 0, maxDelayMs = 0)), perAttemptContext, span)
+
+            assertEquals(listOf(0, 1), recorded.map { it.attemptIndex })
+            assertEquals(listOf("hi", "hi"), recorded.map { it.prompt })
+        }
+
+    @Test
+    fun `a run with no associated process records no prompt`() =
+        runTest {
+            // The default context's processId is -1 (agentdebug), which nothing tracks against.
+            stubShellExit(0)
+
+            executor.execute(claude(), context, span)
+
+            coVerify(exactly = 0) { processManager.setCommandArtifacts(any(), any(), any()) }
+        }
+
     // ========== real ClaudeHarness integration ==========
     // Version-pin, maxMcpOutputTokens and max_turns_stop through the generic executor with a real harness.
 
@@ -2656,6 +2682,8 @@ class LlmHarnessExecutorTest {
             assertEquals(listOf(0, 1, 2), recorded.map { it.attemptIndex })
             assertEquals(listOf(names.stdOut(0), names.stdOut(1), names.stdOut(2)), recorded.map { it.stdOut })
             assertEquals(listOf(names.stdErr(0), names.stdErr(1), names.stdErr(2)), recorded.map { it.stdErr })
+            // An escalated tier reruns the same compiled prompt, so every attempt carries it.
+            assertEquals(listOf("hi", "hi", "hi"), recorded.map { it.prompt })
         }
 
     @Test

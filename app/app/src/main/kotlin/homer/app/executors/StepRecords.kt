@@ -80,4 +80,6 @@ data class CommandArtifactPaths(
     val attemptIndex: Int = 0,
     // The run's redactor, so a per-subscriber stream can mask declared secrets. In-memory only.
     val redactor: SecretRedactor = SecretRedactor.NONE,
+    // The attempt's compiled prompt, injected into the stream as a `prompt` event. In-memory only.
+    val prompt: String? = null,
 )

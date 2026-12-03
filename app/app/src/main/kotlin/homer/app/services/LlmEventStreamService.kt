@@ -3,26 +3,18 @@ package homer.app.services
 import homer.app.executors.CommandArtifactPaths
 import homer.app.executors.llm.LlmHarness
 import homer.app.infra.DescriptorOpen
-import homer.app.infra.LlmOutputJson
 import homer.app.infra.PathSafety
 import homer.app.infra.SecretRedactor
-import homer.app.infra.readAt
 import homer.app.models.LlmEvent
-import homer.app.models.LlmEventJson
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
-import homer.app.models.Translation
 import homer.app.models.forCommand
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.JsonObject
 import org.slf4j.Logger
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -47,8 +39,17 @@ data class StreamCursor(
             val c = parts[0].toIntOrNull()?.takeIf { it >= 0 } ?: return null
             val a = parts[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
             val o = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-            val e = parts[3].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val e = eventIndexOrNull(parts[3], o) ?: return null
             return StreamCursor(c, a, o, e)
+        }
+
+        // The prompt's index (-1) exists only on its own line offset 0; every other negative is rejected.
+        private fun eventIndexOrNull(
+            part: String,
+            lineOffset: Long,
+        ): Int? {
+            val e = part.toIntOrNull() ?: return null
+            return e.takeIf { it >= 0 || (it == LlmEventStreamService.PROMPT_EVENT_INDEX && lineOffset == 0L) }
         }
     }
 }
@@ -72,6 +73,9 @@ data class LlmArtifact(
     val kind: String,
     val attemptIndex: Int,
     val redactor: SecretRedactor,
+    // The attempt's compiled prompt, injected as the stream's first event. Null on the restart
+    // path: the fallback redactor cannot mask `@SYSENV` values, so no prompt is replayed (ADR-0052).
+    val prompt: String? = null,
 )
 
 /** The restart path's rows for one command: its own row, and whether a later command has one. */
@@ -152,7 +156,7 @@ class LlmEventStreamService(
         val kind = tracked.kind?.takeIf { it in harnesses } ?: return null
         // Containment guard at the point of use (ADR-0047 rule 2), as LogTailService.resolve.
         if (tracked.stdOut.parent != dir || !isContained(dir, tracked.stdOut)) return null
-        return LlmArtifact(tracked.stdOut, kind, tracked.attemptIndex, tracked.redactor)
+        return LlmArtifact(tracked.stdOut, kind, tracked.attemptIndex, tracked.redactor, tracked.prompt)
     }
 
     private fun persistedArtifact(
@@ -256,7 +260,17 @@ class LlmEventStreamService(
     ): Int {
         val artifact = resolve(processId, cmdIndex) ?: return cmdIndex + 1
         val from = cursor?.takeIf { it.attemptIndex == artifact.attemptIndex }
-        followFile(processId, cmdIndex, artifact, liveness, from?.lineOffset ?: 0L, from?.eventIndex ?: -1) {
+        // Only a follow that starts this attempt at its beginning re-injects the prompt; a resume
+        // inside it must neither duplicate the prompt nor skip it.
+        followFile(
+            processId,
+            cmdIndex,
+            artifact,
+            liveness,
+            from?.lineOffset ?: 0L,
+            from?.eventIndex ?: -1,
+            emitPrompt = from == null,
+        ) {
             newerAttemptStarted(processId, cmdIndex, artifact.attemptIndex) || laterCommandStarted(processId, cmdIndex)
         }
         return if (newerAttemptStarted(processId, cmdIndex, artifact.attemptIndex)) cmdIndex else cmdIndex + 1
@@ -278,8 +292,8 @@ class LlmEventStreamService(
 
     /**
      * Emits the translated events of every complete line of [artifact] from [startOffset], skipping events
-     * <= [skipThroughEventIndex] of the line starting there. Polls until the run ends or [stopWhen] holds,
-     * then drains the file and returns the offset after the last consumed newline.
+     * <= [skipThroughEventIndex] of the line starting there, then drains and returns the offset after the
+     * last consumed newline. Polls until the run ends or [stopWhen] holds; [emitPrompt] goes first.
      */
     internal suspend fun FlowCollector<LlmStreamEvent>.followFile(
         processId: Int,
@@ -288,9 +302,12 @@ class LlmEventStreamService(
         liveness: RunLiveness,
         startOffset: Long,
         skipThroughEventIndex: Int = -1,
+        emitPrompt: Boolean = false,
         stopWhen: suspend () -> Boolean = { false },
     ): Long {
-        val tail = LineTail(processId, cmdIndex, artifact, startOffset, skipThroughEventIndex)
+        val tail =
+            LlmLineTail(processId, cmdIndex, artifact, harnesses.getValue(artifact.kind), logger, startOffset, skipThroughEventIndex)
+        if (emitPrompt) tail.emitPrompt(this)
         var file: SeekableByteChannel? = null
         // A refused file stays refused: the follow then only waits for its usual end.
         var refused = false
@@ -339,169 +356,15 @@ class LlmEventStreamService(
         return null
     }
 
-    /**
-     * Splits bytes into lines without re-reading: [readPos] is how far the file has been
-     * read, [lineStart] the position after the last consumed newline. A line longer than
-     * [MAX_LINE_BYTES] is dropped whole (ADR-0047 rule 4: the held buffer is per subscriber).
-     */
-    private inner class LineTail(
-        private val processId: Int,
-        private val cmdIndex: Int,
-        private val artifact: LlmArtifact,
-        // A translator that keeps state also reads the lines before it, never emitting or warning about them (ADR-0074).
-        private val resumeFrom: Long,
-        // Applies only to the line starting exactly at [resumeFrom]: the resumed line's already-delivered events.
-        private val skipThroughEventIndex: Int,
-    ) {
-        private val harness = harnesses.getValue(artifact.kind)
-        private val translate = harness.translator()
-        private val held = ByteArrayOutputStream()
-        private var readPos = if (harness.translatorKeepsState) 0L else resumeFrom
-        var lineStart = readPos
-            private set
-
-        // Inside a line already over MAX_LINE_BYTES: discard until its newline.
-        private var skipping = false
-
-        // Once per tail: a mask that breaks one event usually breaks every one.
-        private var maskDropLogged = false
-
-        suspend fun drain(
-            collector: FlowCollector<LlmStreamEvent>,
-            file: SeekableByteChannel,
-        ) {
-            while (true) {
-                val length = file.size()
-                if (length <= readPos) return
-                val buf = ByteBuffer.allocate(minOf(length - readPos, MAX_READ_BYTES).toInt())
-                while (buf.hasRemaining() && file.readAt(buf, readPos + buf.position()) >= 0) {}
-                // Truncated under us: nothing more to read until it grows again.
-                if (buf.position() == 0) return
-                val chunkStart = readPos
-                readPos += buf.position()
-                consume(collector, if (buf.hasRemaining()) buf.array().copyOf(buf.position()) else buf.array(), chunkStart)
-            }
-        }
-
-        private suspend fun consume(
-            collector: FlowCollector<LlmStreamEvent>,
-            buf: ByteArray,
-            chunkStart: Long,
-        ) {
-            var i = 0
-            while (i < buf.size) {
-                val nl = buf.indexOfByte(NEWLINE, i)
-                val segmentEnd = if (nl < 0) buf.size else nl
-                if (!skipping && held.size().toLong() + (segmentEnd - i) > MAX_LINE_BYTES) startDroppingLine()
-                if (!skipping) held.write(buf, i, segmentEnd - i)
-                if (nl < 0) return
-                endLine(collector, chunkStart + nl + 1)
-                i = nl + 1
-            }
-        }
-
-        private fun startDroppingLine() {
-            held.reset()
-            skipping = true
-            if (lineStart < resumeFrom) return
-            logger.warn(
-                "llm stream dropping a line over {} bytes (process {} cmd {} attempt {})",
-                MAX_LINE_BYTES,
-                processId,
-                cmdIndex,
-                artifact.attemptIndex,
-            )
-        }
-
-        /** Ends the held line at [nextLineStart]; its events are emitted only when it starts at or past [resumeFrom]. */
-        private suspend fun endLine(
-            collector: FlowCollector<LlmStreamEvent>,
-            nextLineStart: Long,
-        ) {
-            val thisLineStart = lineStart
-            lineStart = nextLineStart
-            val resumed = thisLineStart >= resumeFrom
-            val skipThrough = if (thisLineStart == resumeFrom) skipThroughEventIndex else -1
-            val events = if (skipping) emptyList() else translateLine(held.toString(Charsets.UTF_8))
-            skipping = false
-            held.reset()
-            if (!resumed) return
-            redact(events).forEachIndexed { index, event ->
-                if (index > skipThrough) {
-                    collector.emit(LlmStreamEvent.Event(cmdIndex, artifact.attemptIndex, thisLineStart, index, event))
-                }
-            }
-        }
-
-        fun dropTrailingPartial() {
-            if (held.size() > 0) {
-                logger.warn(
-                    "llm stream dropping a trailing partial line (process {} cmd {} attempt {})",
-                    processId,
-                    cmdIndex,
-                    artifact.attemptIndex,
-                )
-            }
-            held.reset()
-        }
-
-        private fun translateLine(rawLine: String): List<LlmEvent> {
-            if (rawLine.isBlank()) return emptyList()
-            val obj =
-                try {
-                    LlmOutputJson.parseToJsonElement(rawLine) as? JsonObject
-                } catch (_: SerializationException) {
-                    null
-                } ?: return emptyList()
-            return (translate(obj) as? Translation.Events)?.events.orEmpty()
-        }
-
-        // Redact the decoded event, not the raw line: a \uXXXX-escaped secret is cleartext
-        // only after parsing (CWE-200). An event the mask breaks is dropped. See ADR-0070.
-        private fun redact(events: List<LlmEvent>): List<LlmEvent> =
-            events.mapNotNull { event ->
-                val redacted = redactEvent(event, artifact.redactor)
-                if (redacted == null) logMaskDrop()
-                redacted
-            }
-
-        private fun logMaskDrop() {
-            if (maskDropLogged) return
-            maskDropLogged = true
-            logger.warn(
-                "llm stream dropping an event the secret mask made undecodable (process {} cmd {} attempt {}); " +
-                    "further drops on this stream are not logged",
-                processId,
-                cmdIndex,
-                artifact.attemptIndex,
-            )
-        }
-    }
-
-    private fun redactEvent(
-        event: LlmEvent,
-        redactor: SecretRedactor,
-    ): LlmEvent? =
-        try {
-            val masked = redactor.redact(LlmEventJson.encodeToString(LlmEvent.serializer(), event))
-            LlmEventJson.decodeFromString(LlmEvent.serializer(), masked)
-        } catch (_: IllegalArgumentException) {
-            // SerializationException included: the mask hit the event's own structure.
-            null
-        }
-
-    private fun ByteArray.indexOfByte(
-        b: Byte,
-        from: Int,
-    ): Int {
-        for (j in from until size) if (this[j] == b) return j
-        return -1
-    }
-
     companion object {
         const val DEFAULT_POLL_MS = 500L
         const val MAX_READ_BYTES = 1L * 1024 * 1024
         const val MAX_LINE_BYTES = 4L * 1024 * 1024
-        private const val NEWLINE = '\n'.code.toByte()
+
+        /** [StreamCursor.eventIndex] of the injected prompt event, which precedes the attempt's line 0. */
+        const val PROMPT_EVENT_INDEX = -1
+
+        /** The prompt event's [StreamCursor.lineOffset]: it is not translated from any line. */
+        const val PROMPT_LINE_OFFSET = 0L
     }
 }

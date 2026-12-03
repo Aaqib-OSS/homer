@@ -162,7 +162,7 @@ class LlmHarnessExecutor<C>(
         // template using HMR_CMD_ATTEMPT gives each attempt its own.
         val attemptOut = context.artifactNames.stdOut(attemptBase + attemptIndex)
         val attemptErr = context.artifactNames.stdErr(attemptBase + attemptIndex)
-        trackAttemptArtifacts(command, context, redactor, attemptOut, attemptErr, attemptBase + attemptIndex)
+        trackAttemptArtifacts(command, context, redactor, compiledPrompt, attemptOut, attemptErr, attemptBase + attemptIndex)
         val dropFilter = harness.stdOutFilter(command)
         // Opens the attempt's window on Homer's clock, never a runner's: the resolver prices the attempt
         // from the requests inside it (ADR-0061).
@@ -203,6 +203,7 @@ class LlmHarnessExecutor<C>(
         command: C,
         context: ExecutionContext,
         redactor: SecretRedactor,
+        compiledPrompt: String,
         attemptOut: Path,
         attemptErr: Path,
         attemptNumber: Int,
@@ -217,6 +218,7 @@ class LlmHarnessExecutor<C>(
                 kind = command.kind,
                 attemptIndex = attemptNumber,
                 redactor = redactor,
+                prompt = compiledPrompt,
             ),
         )
     }

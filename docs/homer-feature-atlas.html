@@ -3450,9 +3450,12 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
         <article class="f">
           <h3>Live LLM conversation view <span class="where">console</span></h3>
           <p>For a Claude, Codex or opencode step, renders the conversation from the server's canonical <code>/llm-events</code>
-            stream — model, turn count, elapsed time and the in-flight tool call while live — then the completed run in
+            stream — the run's redacted starting prompt as the first collapsible block, then model, turn count, elapsed
+            time and the in-flight tool call while live — and the completed run in
             the same inline view, with a status badge, token usage (reasoning tokens shown when reported) and the cost
-            the step was charged (session-spend or CLI figure), or "not reported" when nothing priced it. The event
+            the step was charged (session-spend or CLI figure), or "not reported" when nothing priced it. The prompt is
+            served only while the attempt is still in memory, so a run read back after a server restart starts at its
+            first assistant message. The event
             buffer is capped at 5000 events and 16 Mi characters per step (oldest dropped, with an "Earlier events not
             shown" notice), and a single event over 64 Ki characters shows a note in place of its payload; an event
             oversized in an identity field (an id, name or model) becomes a generic error note instead. A frame whose
