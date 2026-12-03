@@ -201,12 +201,38 @@ class DependencyVerificationGateTest {
         for (settings in listOf("app/settings.gradle.kts", "app/buildSrc/settings.gradle.kts")) {
             val plugins = read(settings).substringAfter("pluginManagement {").substringBefore("\n}")
             val central = plugins.indexOf("mavenCentral()")
-            val portal = plugins.indexOf("gradlePluginPortal()")
+            val portal = plugins.lastIndexOf("gradlePluginPortal()")
             assertTrue(
                 central in 0 until portal,
                 "$settings no longer lists mavenCentral() before gradlePluginPortal() under pluginManagement: the " +
                     "Portal redirects Central-hosted plugin dependencies, and a 429 behind it disables the Portal " +
                     "for the rest of the build (ADR-0115, amendment 2026-12-03).",
+            )
+        }
+    }
+
+    @Test
+    fun `plugins Maven Central does not carry are routed to the Plugin Portal alone`() {
+        val portalOnly =
+            mapOf(
+                "app/buildSrc/settings.gradle.kts" to
+                    listOf("org.gradle.kotlin.kotlin-dsl.gradle.plugin", "org.jlleitschuh.gradle.ktlint.gradle.plugin"),
+                "app/settings.gradle.kts" to
+                    listOf(
+                        "com.github.jk1.dependency-license-report.gradle.plugin",
+                        "info.solidsoft.pitest.gradle.plugin",
+                        "org.gradle.toolchains.foojay-resolver-convention.gradle.plugin",
+                        "org.owasp.dependencycheck.gradle.plugin",
+                    ),
+            )
+        for ((settings, markers) in portalOnly) {
+            val plugins = read(settings).substringAfter("pluginManagement {").substringBefore("\n}")
+            val exclusive = plugins.substringAfter("exclusiveContent {", "").substringBefore("mavenCentral()")
+            assertTrue(
+                exclusive.contains("forRepository { gradlePluginPortal() }") && markers.all { "\"$it\"" in exclusive },
+                "$settings no longer routes ${markers.joinToString()} to the Plugin Portal alone under " +
+                    "pluginManagement: Central lists first, and an error from Central other than 404 (a 429, a " +
+                    "5xx) fails a plugin it does not carry before the Portal is asked (ADR-0115, amendment 2026-12-04).",
             )
         }
     }
