@@ -82,11 +82,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A Maven Central `429` fails a Gradle build even from a warm cache, so each build retries with a
+      # backoff, as release.yml's image builds do (ADR-0084); a retry resumes from the build's own layers.
       - name: Build the images
         run: |
-          docker build -f app/Dockerfile --target runner -t homer-app:scan .
-          docker build -f app/Dockerfile --target homer-runner -t homer-runner:scan .
-          docker build -f console/Dockerfile --target runner -t homer-console:scan console
+          build() {
+            for attempt in 1 2 3; do
+              docker build "$@" && return 0
+              [ "$attempt" -lt 3 ] || return 1
+              sleep $((attempt * 60))
+            done
+          }
+          build -f app/Dockerfile --target runner -t homer-app:scan .
+          build -f app/Dockerfile --target homer-runner -t homer-runner:scan .
+          build -f console/Dockerfile --target runner -t homer-console:scan console
       - name: Install grype
         run: |
           curl -fsSL -o "$RUNNER_TEMP/grype.tar.gz" \
