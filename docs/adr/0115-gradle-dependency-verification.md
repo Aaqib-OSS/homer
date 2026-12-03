@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-15
 deciders: Lukáš Vlk
 consulted: ADR-0047, ADR-0084, ADR-0086, ADR-0088
-amended: 2026-11-20
+amended: 2026-11-20, 2026-12-03
 ---
 
 # ADR-0115: Gradle verifies every dependency against committed checksums, and signatures where a key is trusted
@@ -114,3 +114,14 @@ The scope paragraph above names the optional Artifactory proxy and its settings 
 [ADR-0084's 2026-11-20 amendment](0084-github-actions-ci-on-hosted-runners.md#amendment-2026-11-20-the-optional-artifactory-build-path-is-retired), so artifacts come only
 from Maven Central and the Plugin Portal. Verification is unchanged: it is keyed by
 `group:module:version`, whoever serves the artifact.
+
+## Amendment (2026-12-03): plugins resolve from Maven Central first (GH #530)
+
+Both builds' `pluginManagement` now lists `mavenCentral()` before `gradlePluginPortal()`, the order Gradle's best-practices guide gives. The Plugin Portal redirects every Central-hosted plugin dependency to Central, so each one cost a request to both hosts. And a `429` from Central behind that redirect disabled the Portal repository for the rest of the build (ADR-0084).
+
+The scope paragraph's "keyed by `group:module:version`, whoever serves the artifact" does not hold for plugin markers. The Portal generates its own unsigned marker POM, while the publisher's marker on Central differs in bytes and is signed. Two markers moved with the change:
+- `org.jetbrains.kotlin.plugin.serialization.gradle.plugin` 2.4.21, signed by the Kotlin release key, which is already trusted for `org.jetbrains.kotlin`;
+- `com.gradleup.shadow.gradle.plugin` 9.6.1, signed by the GradleUp key, which is already trusted for `shadow-gradle-plugin` 9.6.1.
+
+Regenerating the metadata over plugin resolution (`--write-verification-metadata pgp,sha256` with `help`, the one task that resolves every plugin) records each marker by its signature (`<pgp>`) in place of the Portal copy's checksum, so both are now verified by signature rather than by checksum; the keyring needs no new key. Every other marker the builds resolve is served by the Portal alone, as before.
+
