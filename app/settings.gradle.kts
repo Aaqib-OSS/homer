@@ -1,7 +1,9 @@
 // The entry point of every Gradle build: the subprojects and project-wide plugin and repository configuration.
 
 pluginManagement {
+    // Central first: the Plugin Portal redirects Central-hosted plugin dependencies there (ADR-0115).
     repositories {
+        mavenCentral()
         gradlePluginPortal()
     }
 }

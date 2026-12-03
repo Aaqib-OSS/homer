@@ -1,5 +1,7 @@
 pluginManagement {
+    // Central first: the Plugin Portal redirects Central-hosted plugin dependencies there (ADR-0115).
     repositories {
+        mavenCentral()
         gradlePluginPortal()
     }
 }

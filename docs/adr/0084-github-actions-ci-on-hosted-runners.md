@@ -136,6 +136,10 @@ Plugin Portal, as CI already did, and Gradle dependency verification
 `setup-gradle`'s, which only the default branch writes. An environment that meets the `429` again
 has the Gradle user-home cache as its remedy, as CI does, not a proxy in this repository.
 
+> **Amendment (2026-12-03) — plugins resolve from Central first.** Both builds list Maven Central
+> before the Plugin Portal for plugins too, and the order decides which marker bytes verification
+> checks ([ADR-0115](0115-gradle-dependency-verification.md), amendment 2026-12-03).
+
 ## Amendment (2026-11-22): a release resolves its Gradle dependencies once per run
 
 The `429` came back in the Release workflow: the `1.44.0` run lost one of its six `app/Dockerfile`
