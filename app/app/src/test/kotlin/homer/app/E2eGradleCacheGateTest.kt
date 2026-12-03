@@ -14,7 +14,7 @@ import java.util.Properties
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** CI's defences against a Maven Central `429` stay wired (ADR-0084, amendment 2026-12-02); each breaks silently. */
+/** CI's defences against a Maven Central `429` stay wired (ADR-0084, amendments 2026-12-02 and 2026-12-03); each breaks silently. */
 class E2eGradleCacheGateTest {
     private val ci = ".github/workflows/ci.yml"
     private val override = "docker-compose.e2e.gradle-home.yml"
@@ -90,6 +90,22 @@ class E2eGradleCacheGateTest {
                 "$ci saves a cache without the main-only export having run:\n$save",
             )
             assertTrue("continue-on-error: true" in save, "$ci's seed save no longer tolerates a lost race:\n$save")
+        }
+    }
+
+    @Test
+    fun `no setup-gradle step cleans the cache it saves, which would drop the POMs verification reads`() {
+        val setupGradle = Regex("""uses: gradle/actions/setup-gradle@[^\n]*\n((?:\s{8,}.*\n)*)""")
+        val workflows = File(repoRoot, ".github/workflows").listFiles { f -> f.name.endsWith(".yml") }!!.sorted()
+        assertTrue(workflows.any { setupGradle.containsMatchIn(it.readText()) }, "No workflow runs setup-gradle; move this guard with it.")
+        for (file in workflows) {
+            for (step in setupGradle.findAll(file.readText())) {
+                assertTrue(
+                    "cache-cleanup: never" in step.groupValues[1],
+                    ".github/workflows/${file.name} runs setup-gradle with its cache cleanup, which deletes the POMs " +
+                        "dependency verification downloads again on every run:\n${step.value}",
+                )
+            }
         }
     }
 }

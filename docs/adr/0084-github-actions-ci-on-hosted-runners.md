@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-14
 deciders: Lukáš Vlk
-amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02
+amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02, 2026-12-03
 ---
 
 # ADR-0084: GitHub Actions CI on GitHub-hosted runners, without Artifactory
@@ -211,3 +211,11 @@ Two changes, short of the mirror the Consequences above name as the fallback:
 - Neutral: a release that calls `ci.yml` reads the seed in its E2E job too, but never saves it. The
   images a release publishes come from `release.yml`'s own builds, which take no such cache
   (`ReleaseWorkflowGateTest`).
+
+## Amendment (2026-12-03): `setup-gradle` keeps the POMs it used to clean away (GH #523)
+
+Jobs that restored main's Gradle cache still sent about 150 requests to Maven Central and the Gradle Plugin Portal a run, which a `429` fails. A probe of `homer-app-tests` from main's cache found them all for metadata files, 147 of them POMs, and found the restored cache holding each module's jar and signatures but not its POM. `setup-gradle` cleans the Gradle user home before it saves the cache (`cache-cleanup: on-success`, its default), deleting what Gradle did not record as used. Gradle answers dependency metadata from its parsed metadata cache, so the POMs look unused, while dependency verification ([ADR-0115](0115-gradle-dependency-verification.md)) checks every one and downloads it again. Every `setup-gradle` step now sets `cache-cleanup: never`; `E2eGradleCacheGateTest` fails one that does not.
+
+- Good: a job from a warm cache downloads no metadata; with no download, the earlier "signature checks' requests remain" (2026-12-02) applies only to the `.asc` files a new dependency brings.
+- Bad: the cache keeps the dependency versions a bump replaced, until its key changes, so it grows between key changes.
+
