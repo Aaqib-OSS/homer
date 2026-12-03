@@ -111,7 +111,9 @@ and which requests it sent (method, path, query, headers, body). The pieces:
   route answers a JSON body (200), a `Reply(status, body)`, `HANG` (never
   answers, so the client timeout aborts it), or a function of the request.
   It records every request (`requests`, `sent(method, path)`) and answers
-  each one no route matched with a 404, listing it in `unhandled`.
+  each one no route matched with a 404, listing it in `unhandled`. It is
+  hand-rolled rather than MSW: the client calls only `fetch`, and about 80
+  lines cover it without a new dependency (root `CLAUDE.md` §2).
 - [`test/signed-in-api.ts`](test/signed-in-api.ts) — `signedInApi(routes)`:
   `fakeApi` for a caller holding the test bearer token, with
   `GET /api/v1/auth/me` answering an admin unless `routes` answers it, and
