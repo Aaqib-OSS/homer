@@ -197,6 +197,21 @@ class DependencyVerificationGateTest {
     }
 
     @Test
+    fun `both builds resolve plugins from Maven Central before the Plugin Portal`() {
+        for (settings in listOf("app/settings.gradle.kts", "app/buildSrc/settings.gradle.kts")) {
+            val plugins = read(settings).substringAfter("pluginManagement {").substringBefore("\n}")
+            val central = plugins.indexOf("mavenCentral()")
+            val portal = plugins.indexOf("gradlePluginPortal()")
+            assertTrue(
+                central in 0 until portal,
+                "$settings no longer lists mavenCentral() before gradlePluginPortal() under pluginManagement: the " +
+                    "Portal redirects Central-hosted plugin dependencies, and a 429 behind it disables the Portal " +
+                    "for the rest of the build (ADR-0115, amendment 2026-12-03).",
+            )
+        }
+    }
+
+    @Test
     fun `every plugin in the version catalog is recorded in verification metadata`() {
         val catalog = read("app/gradle/libs.versions.toml")
         val versions = versionSection(catalog)
