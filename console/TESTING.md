@@ -90,12 +90,45 @@ ships with at least one test. Prioritise:
 - Hook behaviour using `renderHook` from `@testing-library/react`.
 - User flows with `userEvent` — click, type, assert.
 
-No test reaches a real backend: mock the query hooks
-(`vi.mock('@/lib/api/queries')`) or the API client (`lib/api/client.ts`).
-A test that needs the providers a page gets renders through
-`renderWithProviders(ui, { client, auth })` from
-[`test/render.tsx`](test/render.tsx): a no-retry `QueryClient`, and with
-`auth: true` the real `AuthProvider`.
+No test reaches a real backend. Shared helpers live in [`test/`](test/).
+
+### Two layers
+
+**Component tests** (`*.test.tsx`) replace the query layer: they
+`vi.mock('@/lib/api/queries')` (or `@/lib/api/client`) and hand each hook
+the state the case is about. They are fast and pin one component's
+rendering and wiring, but the request path, headers and response mapping
+never run in them.
+
+**Integration tests** (`*.integration.test.tsx`, next to the page) run a
+page through the real hooks and the real `homerApi` client and fake only
+HTTP, at the `fetch` boundary. Each main page has some: the process list,
+the process detail and the agents page. They assert what the page renders
+and which requests it sent (method, path, query, headers, body). The pieces:
+
+- [`test/fake-api.ts`](test/fake-api.ts) — `fakeApi(routes)` stubs the
+  global `fetch` for one test with a router keyed `'<METHOD> <path>'`. A
+  route answers a JSON body (200), a `Reply(status, body)`, `HANG` (never
+  answers, so the client timeout aborts it), or a function of the request.
+  It records every request (`requests`, `sent(method, path)`) and lists
+  each one no route matched in `unhandled`, which a suite asserts empty.
+- [`test/navigation.ts`](test/navigation.ts) — a `next/navigation`
+  stand-in installed with
+  `vi.mock('next/navigation', () => import('@/test/navigation'))`.
+  `openAt(href)` sets the URL; `router.push` / `router.replace` move it, so
+  a click that writes the URL re-renders the page and refetches.
+- [`test/render.tsx`](test/render.tsx) — `renderWithProviders(ui, { client, auth })`
+  renders under a no-retry `QueryClient`, and with `auth: true` under the
+  real `AuthProvider`. Component tests that need only the providers use it
+  too.
+- [`test/fixtures.ts`](test/fixtures.ts) — typed sample DTOs from
+  `types/homer.ts` (`processInfo`, `agentInfo`, `processList`, …), each
+  taking overrides.
+
+An integration suite turns bearer auth on the way the root layout does —
+`window.__HOMER_CONFIG__` set in `vi.hoisted`, before `app-config` loads —
+and stores a token with `setActiveToken`, so the `Authorization` header
+and the `/auth/me` probe run too.
 
 ### Property-based tests
 
