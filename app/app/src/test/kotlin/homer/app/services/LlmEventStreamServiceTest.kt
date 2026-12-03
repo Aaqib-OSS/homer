@@ -1402,6 +1402,21 @@ class LlmEventStreamServiceTest {
     }
 
     @Test
+    fun `a prompt of exactly the line cap streams whole`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val atCap = "a".repeat(LlmEventStreamService.MAX_LINE_BYTES.toInt())
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns promptedArtifact(out, atCap)
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val prompt = promptsOf(service.streamCommand(1, 0, null).toList()).single().event as LlmEvent.Prompt
+
+        assertEquals(atCap, prompt.text)
+    }
+
+    @Test
     fun `a restarted run's persisted row carries no prompt, so none is replayed`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -1436,6 +1451,24 @@ class LlmEventStreamServiceTest {
         // which the resume skips as already delivered.
         val later = service.streamCommand(1, 0, StreamCursor(0, 0, first.toByteArray().size.toLong(), 0)).toList()
         assertEquals(emptyList<String>(), later.filterIsInstance<LlmStreamEvent.Event>().map { typeOf(it.event) })
+    }
+
+    @Test
+    fun `a stale cursor from another attempt re-emits the followed attempt's prompt`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        // The cursor names attempt 0's prompt; the tracked artifact is already attempt 1's,
+        // so the resume re-enters this attempt at its beginning and the prompt is emitted.
+        val out = tmp.resolve("cmd_0_attempt_1.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns promptedArtifact(out, "second try", attemptIndex = 1)
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val prompts = promptsOf(service.streamCommand(1, 0, StreamCursor(0, 0, 0, -1)).toList())
+
+        assertEquals(1, prompts.size)
+        assertEquals(1, prompts.single().attemptIndex)
+        assertEquals(LlmEvent.Prompt("second try"), prompts.single().event)
     }
 
     @Test

@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-09-27
 deciders: Lukáš Vlk
-amended: 2026-10-09, 2026-10-31, 2026-11-12, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-24
+amended: 2026-10-09, 2026-10-31, 2026-11-12, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-24, 2026-12-03
 ---
 # ADR-0070: LLM harness adapter boundary and canonical event model
 
@@ -314,7 +314,12 @@ CLI quirk.
   paths and `LlmEventStreamService` emits it once per attempt, before the first stdout line, on a
   fresh subscription to that attempt. It is in-memory only: a tail that resumes from a persisted
   artifact after a restart emits no prompt, exactly like the other secret-input values ADR-0052
-  leaves unmasked there.
+  leaves unmasked there. Persisting the prompt pre-redacted — masked once with the run's redactor
+  at recording time, so it would survive a restart — was considered and rejected: it would add a
+  second persisted secret-bearing column whose mask is frozen at recording time, while keeping the
+  redaction uniformly at the stream edge means every event, prompt included, is masked by
+  whatever redactor serves the stream. The accepted residual is that a restart costs the
+  Conversation view its first block for finished runs, while every other event replays.
 - **Cursor.** The frame's id is `cmd:attempt:0:-1` — `lineOffset 0` because it precedes the file's
   first line, and the sentinel `eventIndex -1` because no line produced it. `StreamCursor.parse`
   accepts a negative `eventIndex` only as that pair, so a forged `cmd:attempt:5:-1` still fails

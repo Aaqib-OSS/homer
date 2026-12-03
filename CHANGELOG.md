@@ -4,6 +4,7 @@
 
 ### Homer
 
+- **Added: the LLM event stream injects the run's redacted starting prompt** — A fresh subscription to an attempt now opens with a `prompt` event, id `cmd:attempt:0:-1`; after a server restart no prompt is replayed. See [ADR-0070](docs/adr/0070-llm-harness-adapter-boundary.md).
 - **Security: the server images ship BusyBox 1.37.0-r32 and OpenSSL 3.5.10** — `homer-app` and `homer-runner` upgrade BusyBox and OpenSSL past their base image's build, fixing their known advisories.
 
 ### Console
