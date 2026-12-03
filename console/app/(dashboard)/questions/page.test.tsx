@@ -61,7 +61,7 @@ describe('QuestionsPage', () => {
   });
 
   it('shows why the inbox could not load instead of an empty inbox', () => {
-    mockFailure = { data: undefined, error: new HomerApiError('x', 403, 'Forbidden') };
+    mockFailure = { data: undefined, error: new HomerApiError('x', { status: 403, statusText: 'Forbidden' }) };
     render(<QuestionsPage />);
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Failed to load questions: The API rejected the request — sign in, or check the console/backend auth configuration.',

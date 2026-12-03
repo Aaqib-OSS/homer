@@ -35,14 +35,9 @@ const addKV = (setter: KVSetter) =>
   setter((prev) => [...prev, { key: '', value: '' }]);
 const removeKV = (setter: KVSetter, index: number) =>
   setter((prev) => prev.filter((_, i) => i !== index));
-const updateKV = (
-  setter: KVSetter,
-  index: number,
-  field: 'key' | 'value',
-  value: string,
-) =>
+const updateKV = (setter: KVSetter, index: number, patch: Partial<KV>) =>
   setter((prev) =>
-    prev.map((kv, i) => (i === index ? { ...kv, [field]: value } : kv)),
+    prev.map((kv, i) => (i === index ? { ...kv, ...patch } : kv)),
   );
 
 // The env and param rows, reset whenever the dialog opens, and the run action.
@@ -115,13 +110,13 @@ function KVRow({
         className="flex-1 font-mono text-xs"
         placeholder={keyPlaceholder}
         value={kv.key}
-        onChange={(e) => updateKV(setter, index, 'key', e.target.value)}
+        onChange={(e) => updateKV(setter, index, { key: e.target.value })}
       />
       <Input
         className="flex-1 font-mono text-xs"
         placeholder="value"
         value={kv.value}
-        onChange={(e) => updateKV(setter, index, 'value', e.target.value)}
+        onChange={(e) => updateKV(setter, index, { value: e.target.value })}
       />
       <Button
         size="sm"

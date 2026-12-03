@@ -11,7 +11,7 @@ const getHeartbeat = vi.fn();
 const { HomerApiError } = vi.hoisted(() => {
   class HomerApiError extends Error {
     status?: number;
-    constructor(message: string, status?: number) {
+    constructor(message: string, { status }: { status?: number } = {}) {
       super(message);
       this.status = status;
       this.name = 'HomerApiError';
@@ -263,7 +263,7 @@ describe('AuthProvider (cookie mode)', () => {
   /** Renders an authed session with a scratch cache entry, then logs out against a failing server. */
   async function logoutAgainstFailingServer() {
     getAuthMe.mockResolvedValue({ username: 'alice', role: 'admin', grants: [] });
-    logout.mockRejectedValue(new HomerApiError('Service Unavailable', 503));
+    logout.mockRejectedValue(new HomerApiError('Service Unavailable', { status: 503 }));
     const { client } = renderWithProvider();
     await waitFor(() =>
       expect(screen.getByTestId('status')).toHaveTextContent('authed'),
@@ -336,7 +336,7 @@ describe('AuthProvider (cookie mode)', () => {
   it('login returns rate-limited when the login endpoint responds 429', async () => {
     // A 429 is its own outcome, so the form says wait, not invalid credentials.
     getAuthMe.mockRejectedValue(new Error('401')); // mount lands anon
-    login.mockRejectedValue(new HomerApiError('Too Many Requests', 429));
+    login.mockRejectedValue(new HomerApiError('Too Many Requests', { status: 429 }));
 
     let outcome: string | undefined;
     renderWithProvider(
@@ -353,8 +353,8 @@ describe('AuthProvider (cookie mode)', () => {
   });
 
   it.each([
-    ['invalid-credentials', () => new HomerApiError('Unauthorized', 401)],
-    ['error', () => new HomerApiError('Server Error', 500)],
+    ['invalid-credentials', () => new HomerApiError('Unauthorized', { status: 401 })],
+    ['error', () => new HomerApiError('Server Error', { status: 500 })],
     ['error', () => new Error('Failed to fetch')],
   ])('login reports %s when the credential POST is rejected', async (expected, failure) => {
     // A 401 is the password being wrong; every other rejection — a 500, a network
@@ -391,7 +391,7 @@ describe('AuthProvider (cookie mode)', () => {
       probes += 1;
       return probes === 1
         ? Promise.reject(new Error('401'))
-        : Promise.reject(new HomerApiError('Too Many Requests', 429));
+        : Promise.reject(new HomerApiError('Too Many Requests', { status: 429 }));
     });
     login.mockResolvedValue(undefined);
 

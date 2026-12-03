@@ -21,12 +21,17 @@ function probeEnabled(
  * full status — and what the page derives from them: Resume eligibility,
  * whether the live command is the LangGraph one, and the LangGraph label.
  */
-export function useProcessLangGraphView(
-  processId: number,
-  process: ProcessInfo | undefined,
-  anyExpanded: boolean,
-  liveWorkflowExpanded: boolean,
-) {
+export function useProcessLangGraphView({
+  processId,
+  process,
+  anyExpanded,
+  liveWorkflowExpanded,
+}: {
+  processId: number;
+  process: ProcessInfo | undefined;
+  anyExpanded: boolean;
+  liveWorkflowExpanded: boolean;
+}) {
   const resumeEligible = isResumeEligible(process);
   // Artifact-only probe: Resume visibility and the LangGraph command's label.
   // The artifact exists before the graph starts, so it is enabled mid-run.

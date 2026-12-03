@@ -130,12 +130,17 @@ function byteLength(s: string): number {
   return utf8 ? utf8.encode(s).length : s.length;
 }
 
-export function useProcessLogStream(
-  processId: number,
-  cmd: number,
-  stream: 'out' | 'err',
-  enabled: boolean
-): LogStreamState {
+export function useProcessLogStream({
+  processId,
+  cmd,
+  stream,
+  enabled,
+}: {
+  processId: number;
+  cmd: number;
+  stream: 'out' | 'err';
+  enabled: boolean;
+}): LogStreamState {
   const [state, setState] = useState<LogStreamState>({ content: '', offset: 0, ended: false });
 
   useEffect(() => {

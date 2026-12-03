@@ -98,15 +98,15 @@ describe('ContinuationItem', () => {
   it('surfaces a 409 from cancel inline', () => {
     setCancelMutation({
       isError: true,
-      error: new HomerApiError('conflict', 409, 'Conflict'),
+      error: new HomerApiError('conflict', { status: 409, statusText: 'Conflict' }),
     });
     render(<ContinuationItem continuation={continuation()} />);
     expect(screen.getByText(/can no longer be cancelled/i)).toBeInTheDocument();
   });
 
   it.each([
-    [new HomerApiError('gone', 404, 'Not Found'), /can no longer be cancelled/i],
-    [new HomerApiError('backend down', 500, 'Server Error'), /^backend down$/],
+    [new HomerApiError('gone', { status: 404, statusText: 'Not Found' }), /can no longer be cancelled/i],
+    [new HomerApiError('backend down', { status: 500, statusText: 'Server Error' }), /^backend down$/],
     [new Error('offline'), /^offline$/],
     ['not an error', /^Failed to cancel the continuation\.$/],
   ])('surfaces cancel failure %# inline', (error, message) => {

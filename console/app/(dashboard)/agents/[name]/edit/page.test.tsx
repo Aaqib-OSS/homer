@@ -121,7 +121,7 @@ describe('AgentEditPage save', () => {
 
   it('lists every schema error of a 422 response', async () => {
     await saveRejectedWith(
-      new HomerApiError('Unprocessable', 422, 'Unprocessable Entity', { msg: 'invalid', errors: ['a is required', 'b is unknown'] }),
+      new HomerApiError('Unprocessable', { status: 422, statusText: 'Unprocessable Entity', body: { msg: 'invalid', errors: ['a is required', 'b is unknown'] } }),
     );
     expect(await screen.findByText('Schema validation failed:')).toBeInTheDocument();
     expect(screen.getByText('a is required')).toBeInTheDocument();
@@ -130,17 +130,17 @@ describe('AgentEditPage save', () => {
   });
 
   it('falls back to the message when a 422 lists no errors', async () => {
-    await saveRejectedWith(new HomerApiError('Unprocessable', 422, 'Unprocessable Entity', { msg: 'invalid' }));
+    await saveRejectedWith(new HomerApiError('Unprocessable', { status: 422, statusText: 'Unprocessable Entity', body: { msg: 'invalid' } }));
     expect(await screen.findByText('invalid')).toBeInTheDocument();
   });
 
   it('shows a generic line for a 422 without a body', async () => {
-    await saveRejectedWith(new HomerApiError('Unprocessable', 422));
+    await saveRejectedWith(new HomerApiError('Unprocessable', { status: 422 }));
     expect(await screen.findByText('Schema validation failed')).toBeInTheDocument();
   });
 
   it('shows the message of a non-422 API failure without a schema list', async () => {
-    await saveRejectedWith(new HomerApiError('API request failed: Conflict', 409, 'Conflict', { msg: 'stale' }));
+    await saveRejectedWith(new HomerApiError('API request failed: Conflict', { status: 409, statusText: 'Conflict', body: { msg: 'stale' } }));
     expect(await screen.findByText('API request failed: Conflict')).toBeInTheDocument();
     expect(screen.queryByText('Schema validation failed:')).not.toBeInTheDocument();
   });
@@ -309,7 +309,7 @@ describe('AgentEditPage states, header and error banners', () => {
   it('dismisses a save error and the schema errors', async () => {
     save
       .mockRejectedValueOnce(new Error('disk full'))
-      .mockRejectedValueOnce(new HomerApiError('Unprocessable', 422, 'Unprocessable Entity', { errors: ['a is required'] }));
+      .mockRejectedValueOnce(new HomerApiError('Unprocessable', { status: 422, statusText: 'Unprocessable Entity', body: { errors: ['a is required'] } }));
     const user = renderPage();
     await user.click(screen.getByRole('button', { name: 'Edit buffer' }));
 

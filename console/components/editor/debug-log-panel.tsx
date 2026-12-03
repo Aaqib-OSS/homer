@@ -23,12 +23,12 @@ function StreamPane({
   commandIndex: number;
   stream: 'out' | 'err';
 }) {
-  const { content, ended } = useProcessLogStream(
+  const { content, ended } = useProcessLogStream({
     processId,
-    commandIndex,
+    cmd: commandIndex,
     stream,
-    true,
-  );
+    enabled: true,
+  });
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

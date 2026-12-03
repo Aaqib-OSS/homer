@@ -137,10 +137,10 @@ describe('NewAgentDialog create', () => {
   });
 
   it.each([
-    [new HomerApiError('Conflict', 409), 'An agent named "" already exists'],
-    [new HomerApiError('Bad Request', 400, 'Bad Request', { msg: 'name reserved' }), 'name reserved'],
-    [new HomerApiError('Bad Request', 400, 'Bad Request', null), 'Bad Request'],
-    [new HomerApiError('Server Error', 500), 'Server Error'],
+    [new HomerApiError('Conflict', { status: 409 }), 'An agent named "" already exists'],
+    [new HomerApiError('Bad Request', { status: 400, statusText: 'Bad Request', body: { msg: 'name reserved' } }), 'name reserved'],
+    [new HomerApiError('Bad Request', { status: 400, statusText: 'Bad Request', body: null }), 'Bad Request'],
+    [new HomerApiError('Server Error', { status: 500 }), 'Server Error'],
     [new Error('offline'), 'offline'],
   ])('shows the create failure %#', (error, message) => {
     createAgent.current.error = error;

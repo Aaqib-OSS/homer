@@ -9,7 +9,7 @@ const loadPluginsMock = vi.hoisted(() => vi.fn());
 const { HomerApiError } = vi.hoisted(() => {
   class HomerApiError extends Error {
     status?: number;
-    constructor(message: string, status?: number) {
+    constructor(message: string, { status }: { status?: number } = {}) {
       super(message);
       this.status = status;
       this.name = 'HomerApiError';
@@ -112,7 +112,7 @@ describe('bearer-mode capabilities', () => {
   });
 
   it('a server answering /auth/me with 404 gives the token no admin capability', async () => {
-    getAuthMe.mockRejectedValue(new HomerApiError('Not Found', 404));
+    getAuthMe.mockRejectedValue(new HomerApiError('Not Found', { status: 404 }));
     getHeartbeat.mockResolvedValue(undefined);
     renderDashboard();
 

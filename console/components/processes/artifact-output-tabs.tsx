@@ -107,13 +107,19 @@ function RawMode({ content }: { content: string }) {
 type ArtifactQuery = ReturnType<typeof useArtifactContent>;
 
 /** The message shown instead of the content: no artifact, loading, failed, or nothing to show yet. */
-function contentPlaceholder(
-  activeTab: 'stdout' | 'stderr',
-  currentPath: string | null,
-  query: ArtifactQuery,
-  content: string,
-  isStreaming: boolean,
-): React.ReactNode {
+function contentPlaceholder({
+  activeTab,
+  currentPath,
+  query,
+  content,
+  isStreaming,
+}: {
+  activeTab: 'stdout' | 'stderr';
+  currentPath: string | null;
+  query: ArtifactQuery;
+  content: string;
+  isStreaming: boolean;
+}): React.ReactNode {
   if (!currentPath) {
     return <div className="text-muted-foreground text-sm">No {activeTab} available</div>;
   }
@@ -231,13 +237,19 @@ function ContentHeader({
 }
 
 /** The active tab's artifact query and path; only the active tab's query is enabled. */
-function useActiveArtifact(
-  processId: number,
-  stdoutPath: string | null,
-  stderrPath: string | null,
-  activeTab: 'stdout' | 'stderr',
-  enabled: boolean,
-): { currentQuery: ArtifactQuery; currentPath: string | null } {
+function useActiveArtifact({
+  processId,
+  stdoutPath,
+  stderrPath,
+  activeTab,
+  enabled,
+}: {
+  processId: number;
+  stdoutPath: string | null;
+  stderrPath: string | null;
+  activeTab: 'stdout' | 'stderr';
+  enabled: boolean;
+}): { currentQuery: ArtifactQuery; currentPath: string | null } {
   const stdoutQuery = useArtifactContent(
     processId,
     stdoutPath ? toArtifactApiPath(stdoutPath) : null,
@@ -293,20 +305,20 @@ function useArtifactOutput({
   // mode gate derives from this one flag.
   const isLlm = isLlmKind(kind) && activeTab === 'stdout';
 
-  const { currentQuery, currentPath } = useActiveArtifact(
+  const { currentQuery, currentPath } = useActiveArtifact({
     processId,
     stdoutPath,
     stderrPath,
     activeTab,
     enabled,
-  );
+  });
   const isStreaming = enabled && currentQuery.data?.isComplete === false && !!currentPath;
-  const logStream = useProcessLogStream(
+  const logStream = useProcessLogStream({
     processId,
-    executionIndex,
-    activeTab === 'stdout' ? 'out' : 'err',
-    isStreaming
-  );
+    cmd: executionIndex,
+    stream: activeTab === 'stdout' ? 'out' : 'err',
+    enabled: isStreaming,
+  });
   const llm = useLlmEventStream(processId, executionIndex, enabled && isLlm);
 
   // Reset view mode when the component becomes enabled (e.g. dialog opens)
@@ -382,7 +394,7 @@ function OutputContent({
   accounting: LlmAccounting | null;
 }) {
   const { activeTab, currentPath, currentQuery, content, isStreaming, isLlm, viewMode } = output;
-  const placeholder = contentPlaceholder(activeTab, currentPath, currentQuery, content, isStreaming);
+  const placeholder = contentPlaceholder({ activeTab, currentPath, query: currentQuery, content, isStreaming });
   if (placeholder) return placeholder;
 
   // While running, the conversation view reads the replayable /llm-events stream;

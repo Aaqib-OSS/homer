@@ -131,7 +131,7 @@ describe('QuestionItem', () => {
   it('surfaces a 409 conflict inline', () => {
     setMutation({
       isError: true,
-      error: new HomerApiError('conflict', 409, 'Conflict'),
+      error: new HomerApiError('conflict', { status: 409, statusText: 'Conflict' }),
     });
     render(<QuestionItem question={question()} />);
     expect(screen.getByRole('alert')).toHaveTextContent(/no longer open/i);
@@ -206,7 +206,7 @@ describe('QuestionItem', () => {
     setMutation();
     setCancelMutation({
       isError: true,
-      error: new HomerApiError('conflict', 409, 'Conflict'),
+      error: new HomerApiError('conflict', { status: 409, statusText: 'Conflict' }),
     });
     render(
       <QuestionItem

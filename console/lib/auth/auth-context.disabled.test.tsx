@@ -12,7 +12,7 @@ const getHeartbeat = vi.fn();
 const { HomerApiError } = vi.hoisted(() => {
   class HomerApiError extends Error {
     status?: number;
-    constructor(message: string, status?: number) {
+    constructor(message: string, { status }: { status?: number } = {}) {
       super(message);
       this.status = status;
       this.name = 'HomerApiError';
@@ -189,7 +189,7 @@ describe('AuthProvider (auth on: control)', () => {
     // Control: with auth on, the same re-import path resolves from the probe.
     config.enabled = true;
     config.mode = 'cookie';
-    getAuthMe.mockRejectedValue(new HomerApiError('Unauthorized', 401));
+    getAuthMe.mockRejectedValue(new HomerApiError('Unauthorized', { status: 401 }));
 
     await renderWithCurrentConfig();
 

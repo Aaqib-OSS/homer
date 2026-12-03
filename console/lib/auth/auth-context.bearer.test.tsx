@@ -11,7 +11,7 @@ const getHeartbeat = vi.fn();
 const { HomerApiError } = vi.hoisted(() => {
   class HomerApiError extends Error {
     status?: number;
-    constructor(message: string, status?: number) {
+    constructor(message: string, { status }: { status?: number } = {}) {
       super(message);
       this.status = status;
       this.name = 'HomerApiError';
@@ -94,7 +94,7 @@ describe('AuthProvider (bearer mode)', () => {
     'falls back to no role and no grants when an older server answers /auth/me with %i',
     async (status) => {
       localStorage.setItem(TOKEN_KEY, 'stored-token');
-      getAuthMe.mockRejectedValue(new HomerApiError('old server', status));
+      getAuthMe.mockRejectedValue(new HomerApiError('old server', { status }));
       getHeartbeat.mockResolvedValue(undefined);
 
       renderWithProvider();
@@ -110,7 +110,7 @@ describe('AuthProvider (bearer mode)', () => {
 
   it('flags the fallback principal as unreported without putting the flag on the public user', async () => {
     localStorage.setItem(TOKEN_KEY, 'stored-token');
-    getAuthMe.mockRejectedValue(new HomerApiError('Not Found', 404));
+    getAuthMe.mockRejectedValue(new HomerApiError('Not Found', { status: 404 }));
     getHeartbeat.mockResolvedValue(undefined);
 
     renderWithProvider(<UnreportedProbe />);
@@ -135,8 +135,8 @@ describe('AuthProvider (bearer mode)', () => {
 
   it('lands anon when /auth/me cannot answer and /heartbeat rejects the token', async () => {
     localStorage.setItem(TOKEN_KEY, 'stale-token');
-    getAuthMe.mockRejectedValue(new HomerApiError('Unauthorized', 401));
-    getHeartbeat.mockRejectedValue(new HomerApiError('Unauthorized', 401));
+    getAuthMe.mockRejectedValue(new HomerApiError('Unauthorized', { status: 401 }));
+    getHeartbeat.mockRejectedValue(new HomerApiError('Unauthorized', { status: 401 }));
 
     renderWithProvider();
 
@@ -147,7 +147,7 @@ describe('AuthProvider (bearer mode)', () => {
 
   it('lands anon without asking /heartbeat when /auth/me fails for another reason', async () => {
     localStorage.setItem(TOKEN_KEY, 'stored-token');
-    getAuthMe.mockRejectedValue(new HomerApiError('Internal Server Error', 500));
+    getAuthMe.mockRejectedValue(new HomerApiError('Internal Server Error', { status: 500 }));
 
     renderWithProvider();
 
@@ -161,9 +161,9 @@ describe('AuthProvider (bearer mode)', () => {
     getAuthMe.mockImplementation(() =>
       localStorage.getItem(TOKEN_KEY) === 'pw'
         ? Promise.resolve({ username: 'ops', role: 'admin', grants: [] })
-        : Promise.reject(new HomerApiError('Unauthorized', 401)),
+        : Promise.reject(new HomerApiError('Unauthorized', { status: 401 })),
     );
-    getHeartbeat.mockRejectedValue(new HomerApiError('Unauthorized', 401));
+    getHeartbeat.mockRejectedValue(new HomerApiError('Unauthorized', { status: 401 }));
 
     renderWithProvider();
     await waitFor(() =>
@@ -186,7 +186,7 @@ describe('AuthProvider (bearer mode)', () => {
 
   it('login removes the token and stays anon when /heartbeat rejects', async () => {
     // First probe (mount) and the post-login probe both reject.
-    getAuthMe.mockRejectedValue(new HomerApiError('Not Found', 404));
+    getAuthMe.mockRejectedValue(new HomerApiError('Not Found', { status: 404 }));
     getHeartbeat.mockRejectedValue(new Error('401'));
 
     let loginResult: string | undefined;
@@ -217,8 +217,8 @@ describe('AuthProvider (bearer mode)', () => {
   });
 
   it.each([
-    ['rate-limited', () => new HomerApiError('Too Many Requests', 429)],
-    ['invalid-credentials', () => new HomerApiError('Unauthorized', 401)],
+    ['rate-limited', () => new HomerApiError('Too Many Requests', { status: 429 })],
+    ['invalid-credentials', () => new HomerApiError('Unauthorized', { status: 401 })],
   ])('login reports %s when /auth/me rejects the token', async (expected, failure) => {
     // Same classification as cookie mode: a throttled backend must not read as a
     // bad token, or the user retries harder against the limiter.
