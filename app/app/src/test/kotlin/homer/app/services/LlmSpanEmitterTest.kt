@@ -68,6 +68,20 @@ class LlmSpanEmitterTest {
     }
 
     @Test
+    fun `exactly one generation attribute carries the redacted prompt`() {
+        val now = Instant.now()
+        emitter.emitGeneration(
+            LlmGeneration("implement", "prompt with s3cret", null, SeenModel("m", "configured"), LlmUsage(), 0.5, now, now),
+            JsonPrimitive("out"),
+            mockk(relaxed = true),
+            redactor,
+        )
+        // The prompt reaches Langfuse only as `langfuse.observation.input`; no second attribute duplicates it.
+        verify { span.setAttribute("langfuse.observation.input", "prompt with ***") }
+        verify(exactly = 1) { span.setAttribute(any<String>(), match<String> { "***" in it }) }
+    }
+
+    @Test
     fun `a generation without a cost carries no cost details`() {
         val now = Instant.now()
         val generation = LlmGeneration("Result", "p", null, SeenModel("m", "configured"), LlmUsage(), null, now, now)

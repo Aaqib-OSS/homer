@@ -1218,10 +1218,16 @@ class LlmEventStreamServiceTest {
         assertNull(StreamCursor.parse("-1:0:0:0"))
         assertNull(StreamCursor.parse("0:-1:0:0"))
         assertNull(StreamCursor.parse("0:0:-1:0"))
-        assertNull(StreamCursor.parse("0:0:0:-1"))
+        // The injected prompt's index (-1) is valid only on its own line offset 0.
+        assertEquals(StreamCursor(0, 0, 0, -1), StreamCursor.parse("0:0:0:-1"))
+        assertEquals(StreamCursor(3, 1, 0, -1), StreamCursor.parse("3:1:0:-1"))
+        assertNull(StreamCursor.parse("0:0:5:-1"))
+        assertNull(StreamCursor.parse("0:0:0:-2"))
+        assertNull(StreamCursor.parse("0:0:-1:-1"))
         assertNull(StreamCursor.parse(null))
         assertEquals("2:1:40:3", StreamCursor(2, 1, 40, 3).id)
         assertEquals("0:0:0:0", StreamCursor(0, 0, 0, 0).id)
+        assertEquals("0:0:0:-1", StreamCursor(0, 0, 0, -1).id)
         assertEquals("0:0:${Int.MAX_VALUE + 1L}:0", StreamCursor(0, 0, Int.MAX_VALUE + 1L, 0).id)
     }
 
@@ -1231,7 +1237,8 @@ class LlmEventStreamServiceTest {
             // The offset draws from the whole Long range, so the property also covers ids past Int.MAX_VALUE.
             checkAll(Arb.int(-3..3), Arb.int(-3..3), Arb.long(), Arb.int(-3..3)) { c, a, o, e ->
                 val id = "$c:$a:$o:$e"
-                val expected = if (c >= 0 && a >= 0 && o >= 0 && e >= 0) StreamCursor(c, a, o, e) else null
+                val indexOk = e >= 0 || (e == LlmEventStreamService.PROMPT_EVENT_INDEX && o == 0L)
+                val expected = if (c >= 0 && a >= 0 && o >= 0 && indexOk) StreamCursor(c, a, o, e) else null
                 assertEquals(expected, StreamCursor.parse(id), "id: $id")
             }
         }
@@ -1279,5 +1286,204 @@ class LlmEventStreamServiceTest {
         status.set(ProcessStatus.FINISHED)
         job.join()
         assertEquals(1, received.count { it == LlmStreamEvent.End })
+    }
+
+    // The injected `prompt` event (ADR-0070): one per attempt, before its first line, masked like every other event.
+
+    private fun promptedArtifact(
+        out: Path,
+        prompt: String,
+        redactor: SecretRedactor = SecretRedactor.NONE,
+        attemptIndex: Int = 0,
+    ) = CommandArtifactPaths(
+        out,
+        out.resolveSibling("e"),
+        kind = "codex",
+        attemptIndex = attemptIndex,
+        redactor = redactor,
+        prompt = prompt,
+    )
+
+    private fun promptsOf(events: List<LlmStreamEvent>): List<LlmStreamEvent.Event> =
+        events.filterIsInstance<LlmStreamEvent.Event>().filter { it.event is LlmEvent.Prompt }
+
+    private fun frameOf(event: LlmEvent): String = LlmEventJson.encodeToString(LlmEvent.serializer(), event)
+
+    @Test
+    fun `a tracked artifact's prompt is emitted once, before the attempt's first line`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns promptedArtifact(out, "do the thing")
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val payloads = service.streamCommand(1, 0, null).toList().filterIsInstance<LlmStreamEvent.Event>()
+
+        assertEquals(listOf("prompt", "session_start"), payloads.map { typeOf(it.event) })
+        val prompt = payloads.first()
+        assertEquals(LlmEvent.Prompt("do the thing"), prompt.event)
+        assertEquals(0L, prompt.lineOffset)
+        assertEquals(LlmEventStreamService.PROMPT_EVENT_INDEX, prompt.eventIndex)
+        assertEquals("0:0:0:-1", StreamCursor(prompt.cmdIndex, prompt.attemptIndex, prompt.lineOffset, prompt.eventIndex).id)
+    }
+
+    @Test
+    fun `the prompt's secrets are masked before the frame leaves the stream`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns
+            promptedArtifact(
+                out,
+                "deploy with HOST-SECRET and INPUT-SECRET",
+                SecretRedactor.from(mapOf("SYS" to "HOST-SECRET", "IN" to "INPUT-SECRET"), setOf("SYS", "IN")),
+            )
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val frame = frameOf(promptsOf(service.streamCommand(1, 0, null).toList()).single().event)
+
+        assertEquals("""{"type":"prompt","text":"deploy with *** and ***"}""", frame)
+        assertTrue("HOST-SECRET" !in frame && "INPUT-SECRET" !in frame, frame)
+    }
+
+    @Test
+    fun `a secret the encoder escapes is masked in the prompt after decoding`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        // The prompt is re-encoded before masking, so a secret the JSON encoder writes as `\u0007`
+        // is cleartext only in that escaped form; the redactor's escaped needles catch it (ADR-0047).
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns
+            promptedArtifact(out, "leak a\u0007b now", SecretRedactor.from(mapOf("K" to "a\u0007b"), setOf("K")))
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val frame = frameOf(promptsOf(service.streamCommand(1, 0, null).toList()).single().event)
+
+        assertEquals("""{"type":"prompt","text":"leak *** now"}""", frame)
+        assertTrue("\\u0007" !in frame, frame)
+    }
+
+    @Test
+    fun `a prompt the mask makes undecodable is dropped and logged once without its body`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        // A secret equal to the event discriminator masks the prompt event's own structure.
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns
+            promptedArtifact(out, "TOP-SECRET body", SecretRedactor.from(mapOf("K" to "prompt"), setOf("K")))
+        val logger = TestFixtures.mockLogger()
+        val service = LlmEventStreamService(pm, harnesses, logger, pollIntervalMs = 10)
+
+        val events = service.streamCommand(1, 0, null).toList()
+
+        assertEquals(listOf("session_start"), events.filterIsInstance<LlmStreamEvent.Event>().map { typeOf(it.event) })
+        verify(exactly = 1) {
+            logger.warn(match<String> { "secret mask" in it && "TOP-SECRET" !in it }, 1, 0, 0)
+        }
+    }
+
+    @Test
+    fun `a prompt over the line cap becomes an omission note, never a truncation`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"t"}""")) }
+        val oversized = "a".repeat((LlmEventStreamService.MAX_LINE_BYTES + 1).toInt())
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns promptedArtifact(out, oversized)
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val prompt = promptsOf(service.streamCommand(1, 0, null).toList()).single().event as LlmEvent.Prompt
+
+        assertEquals("[prompt of ${oversized.length} bytes omitted]", prompt.text)
+    }
+
+    @Test
+    fun `a restarted run's persisted row carries no prompt, so none is replayed`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        // The fallback redactor masks only secret inputs, so a prompt replay could leak a SYSENV value (ADR-0052).
+        tmp.resolve("cmd_0.out").writeText(line("""{"type":"thread.started","thread_id":"t"}"""))
+        val row = ExecutionInfo("l", 1, 2, 0, Path.of("cmd_0.out"), Path.of("cmd_0.err"), null, kind = "codex")
+        val pm = processManagerWithoutJob()
+        coEvery { pm.getProcessInfo(1) } returns processInfo(1, tmp, ProcessStatus.UNKNOWN, listOf(row))
+        coEvery { pm.getProcessStatus(1) } returns ProcessStatus.UNKNOWN
+        coEvery { pm.getCommandArtifacts(1, any()) } returns null
+        coEvery { pm.latestCommandArtifacts(1) } returns null
+
+        val events = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 100).streamProcess(1, null).toList()
+
+        assertEquals(listOf("session_start"), events.filterIsInstance<LlmStreamEvent.Event>().map { typeOf(it.event) })
+    }
+
+    @Test
+    fun `resuming at the prompt's own cursor delivers line 0 without a second prompt`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val first = """{"type":"thread.started","thread_id":"t1"}""" + "\n"
+        val out = tmp.resolve("cmd_0.out").also { it.writeText(first + """{"type":"turn.completed","usage":{}}""" + "\n") }
+        val pm = finishedCodex(tmp, out)
+        coEvery { pm.getCommandArtifacts(1, 0) } returns promptedArtifact(out, "do the thing")
+        val service = LlmEventStreamService(pm, harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val fromPrompt = service.streamCommand(1, 0, StreamCursor(0, 0, 0, -1)).toList()
+        assertEquals(listOf("session_start", "turn_end"), fromPrompt.filterIsInstance<LlmStreamEvent.Event>().map { typeOf(it.event) })
+
+        // A resume inside the attempt re-injects nothing either: the cursor names line 1's event 0,
+        // which the resume skips as already delivered.
+        val later = service.streamCommand(1, 0, StreamCursor(0, 0, first.toByteArray().size.toLong(), 0)).toList()
+        assertEquals(emptyList<String>(), later.filterIsInstance<LlmStreamEvent.Event>().map { typeOf(it.event) })
+    }
+
+    @Test
+    fun `a newer attempt of one command emits its own prompt`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val out0 = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"a"}""")) }
+        val out0b = tmp.resolve("cmd_0_attempt_1.out")
+        val tracked = ConcurrentHashMap<Int, CommandArtifactPaths>()
+        tracked[0] = promptedArtifact(out0, "first prompt", attemptIndex = 0)
+        val status = AtomicReference(ProcessStatus.WORKING)
+        val service = LlmEventStreamService(liveProcess(tmp, tracked, status), harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val collected = async { service.streamCommand(1, 0, null).toList() }
+        testScheduler.advanceTimeBy(50)
+        testScheduler.runCurrent()
+        out0b.writeText(line("""{"type":"thread.started","thread_id":"b"}"""))
+        tracked[0] = promptedArtifact(out0b, "second prompt", attemptIndex = 1)
+        testScheduler.advanceTimeBy(50)
+        testScheduler.runCurrent()
+        status.set(ProcessStatus.FINISHED)
+
+        val prompts = promptsOf(collected.await()).map { it.attemptIndex to (it.event as LlmEvent.Prompt).text }
+
+        assertEquals(listOf(0 to "first prompt", 1 to "second prompt"), prompts)
+    }
+
+    @Test
+    fun `streamProcess emits one prompt per LLM command`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val out0 = tmp.resolve("cmd_0.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"a"}""")) }
+        val out1 = tmp.resolve("cmd_1.out").also { it.writeText(line("""{"type":"thread.started","thread_id":"b"}""")) }
+        val tracked = ConcurrentHashMap<Int, CommandArtifactPaths>()
+        tracked[0] = promptedArtifact(out0, "prompt zero")
+        tracked[1] = promptedArtifact(out1, "prompt one")
+        val status = AtomicReference(ProcessStatus.WORKING)
+        val service = LlmEventStreamService(liveProcess(tmp, tracked, status), harnesses, TestFixtures.mockLogger(), pollIntervalMs = 10)
+
+        val collected = async { service.streamProcess(1, null).toList() }
+        testScheduler.advanceTimeBy(50)
+        testScheduler.runCurrent()
+        status.set(ProcessStatus.FINISHED)
+        testScheduler.advanceTimeBy(50)
+        testScheduler.runCurrent()
+
+        val prompts = promptsOf(collected.await()).map { (it.event as LlmEvent.Prompt).text }
+
+        assertEquals(listOf("prompt zero", "prompt one"), prompts)
     }
 }

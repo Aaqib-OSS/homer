@@ -301,6 +301,33 @@ frame is attacker-influenced input (ADR-0047 rule 2).
 - **Flushing.** Frames accumulate in a plain array and publish to React state at most once per
   animation frame, so a flood costs one state copy per frame, not one per event.
 
+## Amendment (2026-12-03): Homer injects the starting prompt as a seventh event kind
+
+The CLIs receive the command's compiled prompt on stdin and never echo it, so the canonical stream
+carried no trace of what the run was asked to do — the console's conversation view began at the
+first assistant message. `LlmEvent` gains `Prompt(text)`, and the "six, deliberately" rule above
+reads as the rule for **translators**: the six translated kinds are still the whole dialect surface,
+and no harness adapter produces `Prompt`. It is injected by Homer, so it re-couples no consumer to a
+CLI quirk.
+
+- **Injection point.** `LlmHarnessExecutor` records the compiled prompt on the attempt's artifact
+  paths and `LlmEventStreamService` emits it once per attempt, before the first stdout line, on a
+  fresh subscription to that attempt. It is in-memory only: a tail that resumes from a persisted
+  artifact after a restart emits no prompt, exactly like the other secret-input values ADR-0052
+  leaves unmasked there.
+- **Cursor.** The frame's id is `cmd:attempt:0:-1` — `lineOffset 0` because it precedes the file's
+  first line, and the sentinel `eventIndex -1` because no line produced it. `StreamCursor.parse`
+  accepts a negative `eventIndex` only as that pair, so a forged `cmd:attempt:5:-1` still fails
+  closed; the console's dedupe cursor needs no change, since `0:0:0:-1` precedes `0:0:0:0` and a
+  replayed prompt frame is dropped as any other replay.
+- **Redaction (ADR-0047 rule 2).** The prompt is a secret-bearing string, so the emitted event goes
+  through the same `SecretRedactor` and mask-drop path as every decoded line: a prompt whose masking
+  breaks is dropped with the one-line `logMaskDrop` warning and no body. A prompt past
+  `MAX_LINE_BYTES` is replaced by `[prompt of <n> bytes omitted]` rather than truncated or streamed
+  whole (CWE-400).
+- **Telemetry.** `LlmTelemetryService` ignores the kind: the prompt already reaches Langfuse as
+  `langfuse.observation.input` on the generation span, and a second attribute would duplicate it.
+
 ## More Information
 
 This ADR amends [ADR-0013](0013-stream-claude-events-ndjson-artifact.md),

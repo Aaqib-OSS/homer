@@ -2317,6 +2317,31 @@ class ProcessVisibilityTest {
         }
 
     @Test
+    fun `SSE llm-events serves a foreign principal no prompt frame even when the run tracked one`() =
+        testApplication {
+            // The visibility gate runs before any frame, so a tracked prompt is never served across principals.
+            val tokens = mapOf("mallory" to foreignToken)
+            val svc = mockk<LlmEventStreamService>(relaxed = true)
+            coEvery { svc.resolve(42, 0) } returns
+                LlmArtifact(Path("/tmp/o"), "codex", 0, SecretRedactor.NONE, prompt = "TOP-SECRET")
+            every { svc.streamCommand(42, 0, any()) } returns
+                flowOf(LlmStreamEvent.Event(0, 0, 0L, -1, LlmEvent.Prompt("TOP-SECRET")), LlmStreamEvent.End)
+            application {
+                installGrantsApp(tokens, deps(authorizerFor(tokens), deployProcess(owner = "alice"), llmEventStreamService = svc))
+            }
+
+            client
+                .prepareGet("/api/v1/stream/processes/42/llm-events?cmd=0") {
+                    header(HttpHeaders.Authorization, "Bearer foreign-token")
+                }.execute { response ->
+                    assertEquals(HttpStatusCode.NotFound, response.status)
+                    assertFalse(response.bodyAsText().contains("TOP-SECRET"), "no prompt frame may reach a foreign principal")
+                }
+            coVerify(exactly = 0) { svc.resolve(any(), any()) }
+            coVerify(exactly = 0) { svc.streamCommand(any(), any(), any()) }
+        }
+
+    @Test
     fun `SSE llm-events answers 404 for an unknown process`() =
         testApplication {
             val tokens = mapOf("root" to adminToken)

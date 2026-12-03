@@ -97,8 +97,9 @@ class LlmTelemetryService(
                     logger.info("Tool called: id={}, name={}", event.id, event.name)
                 }
 
-                is LlmEvent.ToolResult -> {
-                    spans[event.id]?.let { spans[event.id] = it.copy(output = event.output) }
+                // A prompt is already the generation span's `langfuse.observation.input` (ADR-0070).
+                is LlmEvent.ToolResult, is LlmEvent.Prompt -> {
+                    applySpanOutput(event, spans)
                 }
 
                 is LlmEvent.TurnEnd -> {
@@ -118,6 +119,15 @@ class LlmTelemetryService(
             emitNoResultGeneration(step, prompt, seen, unattributedCost, parentSpan, redactor)
         }
         spanEmitter.emitGenerationSpans(spans, parentSpan, redactor)
+    }
+
+    /** A tool result's output lands on the span its call opened; a prompt has no span of its own. */
+    private fun applySpanOutput(
+        event: LlmEvent,
+        spans: MutableMap<String, LlmSpanData>,
+    ) {
+        if (event !is LlmEvent.ToolResult) return
+        spans[event.id]?.let { spans[event.id] = it.copy(output = event.output) }
     }
 
     /** The model seen so far, else the one [event] names — the first SessionStart with a model wins. */

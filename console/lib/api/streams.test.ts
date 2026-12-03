@@ -115,6 +115,39 @@ describe('useLlmEventStream', () => {
     expect(result.current.events.map((e) => (e as { message: string }).message)).toEqual(['a', 'b']);
   });
 
+  it('keeps the prompt frame at the sentinel cursor and the first line-0 event after it', async () => {
+    const { result } = renderHook(() => useLlmEventStream(7, 0, true));
+    const { onEvent } = capturedHandlers();
+
+    const prompt: LlmEvent = { type: 'prompt', text: 'do the thing' };
+    const first: LlmEvent = { type: 'assistant_message', messageId: 'm1', model: null, text: 'hi', subagent: false };
+
+    await act(async () => {
+      onEvent('llm.event', { processId: 7, cmdIndex: 0, attemptIndex: 0, event: prompt }, '0:0:0:-1');
+      onEvent('llm.event', { processId: 7, cmdIndex: 0, attemptIndex: 0, event: first }, '0:0:0:0');
+      await flushFrame();
+    });
+
+    expect(result.current.events.map((e) => e.type)).toEqual(['prompt', 'assistant_message']);
+  });
+
+  it('drops a replayed prompt frame the cursor has already passed', async () => {
+    const { result } = renderHook(() => useLlmEventStream(7, 0, true));
+    const { onEvent } = capturedHandlers();
+
+    const prompt: LlmEvent = { type: 'prompt', text: 'do the thing' };
+    const first: LlmEvent = { type: 'transient_error', message: 'a' };
+
+    await act(async () => {
+      onEvent('llm.event', { processId: 7, cmdIndex: 0, attemptIndex: 0, event: prompt }, '0:0:0:-1');
+      onEvent('llm.event', { processId: 7, cmdIndex: 0, attemptIndex: 0, event: first }, '0:0:0:0');
+      onEvent('llm.event', { processId: 7, cmdIndex: 0, attemptIndex: 0, event: prompt }, '0:0:0:-1');
+      await flushFrame();
+    });
+
+    expect(result.current.events.map((e) => e.type)).toEqual(['prompt', 'transient_error']);
+  });
+
   it('resets the buffer when a newer attempt starts streaming', async () => {
     const { result } = renderHook(() => useLlmEventStream(7, 0, true));
     const { onEvent } = capturedHandlers();
@@ -253,6 +286,27 @@ describe('useLlmEventStream', () => {
     for (const event of smalls) {
       expect(clipLlmEvent(event).event).toEqual(event);
     }
+  });
+
+  it('CWE-400 clips an oversized prompt text to the note and keeps a small one whole', () => {
+    const small: LlmEvent = { type: 'prompt', text: 'do the thing' };
+    expect(clipLlmEvent(small).event).toEqual(small);
+
+    const huge = 'x'.repeat(MAX_LLM_EVENT_CHARS + 1);
+    const { event, size } = clipLlmEvent({ type: 'prompt', text: huge });
+    expect(event.type).toBe('prompt');
+    expect((event as { text: string }).text).toContain('too large to show here');
+    expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+    expect(JSON.stringify(event)).not.toContain(huge);
+  });
+
+  it('CWE-400 replaces an oversized transient-error message with the note', () => {
+    const huge = 'x'.repeat(MAX_LLM_EVENT_CHARS + 1);
+    const { event, size } = clipLlmEvent({ type: 'transient_error', message: huge });
+    expect(event.type).toBe('transient_error');
+    expect((event as { message: string }).message).toContain('too large to show here');
+    expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+    expect(JSON.stringify(event)).not.toContain(huge);
   });
 
   it('CWE-400 falls back to a transient-error note when an id, name or messageId is oversized', () => {
@@ -642,6 +696,23 @@ describe('useLlmEventStream', () => {
       '[malformed event]',
       'after',
     ]);
+  });
+
+  it('CWE-20 degrades a prompt whose text is not a string to the malformed-event note', async () => {
+    // The conversation view reads `prompt.text` unguarded, so a non-string text
+    // must degrade rather than reach the renderer.
+    const { result } = renderHook(() => useLlmEventStream(7, 0, true));
+    const { onEvent } = capturedHandlers();
+
+    const bad: LlmEvent = { type: 'prompt', text: null } as unknown as LlmEvent;
+    await act(async () => {
+      expect(() => onEvent('llm.event', { processId: 7, cmdIndex: 0, attemptIndex: 0, event: bad }, '0:0:0:-1')).not.toThrow();
+      await flushFrame();
+    });
+
+    expect(result.current.events).toHaveLength(1);
+    expect(result.current.events[0].type).toBe('transient_error');
+    expect((result.current.events[0] as { message: string }).message).toBe('[malformed event]');
   });
 
   it('denial_of_service CWE-20 degrades a turn_end whose status or usage is not the declared shape', async () => {

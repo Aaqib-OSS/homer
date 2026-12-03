@@ -243,6 +243,20 @@ const AssistantMessageBlock = memo(function AssistantMessageBlock({ text }: { te
   );
 });
 
+// ── PromptBlock ───────────────────────────────────────────────────────────────
+
+const PromptBlock = memo(function PromptBlock({ text }: { text: string }) {
+  return (
+    <CollapsibleBlock
+      summary={<span className="text-muted-foreground font-semibold">Prompt</span>}
+      preview={text.slice(0, 100)}
+      bodyClassName="px-3 py-2"
+    >
+      <p className="whitespace-pre-wrap break-all text-foreground">{text}</p>
+    </CollapsibleBlock>
+  );
+});
+
 // ── ConversationList ──────────────────────────────────────────────────────────
 
 interface ConversationListProps {
@@ -251,11 +265,12 @@ interface ConversationListProps {
 }
 
 type ConversationItem =
+  | { kind: 'prompt'; text: string }
   | { kind: 'text'; text: string; key: string }
   | { kind: 'tool'; call: LlmToolCall; result: LlmToolResult | undefined };
 
-// Items in event order: non-blank assistant texts and tool calls paired with results; a
-// blank thinking-only message renders nothing but still counts as a turn.
+// Items in event order: the injected prompt first, then non-blank assistant texts and tool
+// calls paired with results; a blank thinking-only message renders nothing but still counts as a turn.
 function conversationItems(events: LlmEvent[]): ConversationItem[] {
   // Build tool-result lookup map from every tool_result event.
   const toolResults = new Map<string, LlmToolResult>();
@@ -267,6 +282,9 @@ function conversationItems(events: LlmEvent[]): ConversationItem[] {
 
   const collected: ConversationItem[] = [];
   let textIndex = 0;
+
+  const prompt = events.find((e) => e.type === 'prompt');
+  if (prompt) collected.push({ kind: 'prompt', text: prompt.text });
 
   for (const event of events) {
     if (event.type === 'assistant_message') {
@@ -307,6 +325,9 @@ function ConversationList({ events, live = false }: ConversationListProps) {
   return (
     <div className="flex flex-col gap-2">
       {collected.map((item, i) => {
+        if (item.kind === 'prompt') {
+          return <PromptBlock key="prompt" text={item.text} />;
+        }
         if (item.kind === 'tool') {
           return (
             <ToolCallBlock

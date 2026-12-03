@@ -432,7 +432,11 @@ canonical event stream (`GET .../llm-events`) — live while the command
 runs, or the completed run once it has finished. Live shows a Live
 header with the model, turn count, elapsed time, and a spinner on the
 in-flight tool call; opening it late still shows the whole conversation
-history. The summary shows the model, a status badge, token usage
+history. The run's starting prompt opens the conversation as its first
+collapsible block — redacted like every other event, and shown only
+while the server still holds the attempt in memory, so a run read back
+after a server restart begins at its first assistant message. The
+summary shows the model, a status badge, token usage
 (with reasoning tokens shown separately when the harness reports them),
 and the cost the step was charged, the same figure as the step header (the
 session-spend or CLI figure) — or "not reported" when nothing priced the step. Conversation /
@@ -1002,7 +1006,7 @@ which records the sandboxed-iframe option to revisit first.
 | `DELETE /api/v1/dispatches/:id` | Cancel an open dispatch-bound question |
 | `GET /api/v1/stream/processes` | SSE: `process.status`, `process.cmd`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered` |
 | `GET /api/v1/stream/processes/:id/logs` | SSE: `log.chunk` / `log.end` log tail for one command (replays from byte 0) |
-| `GET /api/v1/stream/processes/:id/llm-events` | SSE: `llm.event` / `llm.end` canonical events of one Claude, Codex or opencode command, for the Conversation view (replays from byte 0) |
+| `GET /api/v1/stream/processes/:id/llm-events` | SSE: `llm.event` / `llm.end` canonical events of one Claude, Codex or opencode command, for the Conversation view (replays from byte 0; a live attempt's first frame is its redacted `prompt`, id `cmd:attempt:0:-1`) |
 | `GET /api/v1/stream/agents` | SSE: `agent.reload` |
 
 ## Technology Stack

@@ -715,7 +715,7 @@ export interface LlmTurnEnd {
 }
 export interface LlmTransientError { type: 'transient_error'; message: string }
 
-export type LlmEvent = LlmSessionStart | LlmAssistantMessage | LlmToolCall | LlmToolResult | LlmTurnEnd | LlmTransientError;
+export type LlmEvent = LlmSessionStart | LlmAssistantMessage | LlmToolCall | LlmToolResult | LlmTurnEnd | LlmTransientError | { type: 'prompt'; text: string };
 
 /** Wire shape of an `llm.event` SSE frame. */
 export interface LlmStreamFrame { processId: number; cmdIndex: number; attemptIndex: number; event: LlmEvent }
