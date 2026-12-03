@@ -226,3 +226,16 @@ Jobs that restored main's Gradle cache still sent about 150 requests to Maven Ce
 - Good: a job from a warm cache no longer downloads metadata. The probe saw 4 `.asc` requests in that job, not the 375 conditional `.asc` requests the 2026-11-22 amendment measured; that figure was measured in the image builds, which this change does not touch.
 - Bad: the cache keeps the dependency versions a bump replaced, until its key changes, so it grows between key changes.
 
+## Amendment (2026-12-03): the Actions cache is pruned nightly (GH #529)
+
+The repository's Actions cache held 10,125 MiB in 238 entries on 2026-12-03, at GitHub's 10 GB per-repository limit, where GitHub evicts the least recently used entries. Evicting a Gradle dependency entry would make the next jobs download the whole graph, the burst that draws Maven Central's `429`. Most of the space was superseded entries whose loss costs no request: Gradle transforms and build-cache entries, CodeQL TRAP caches, a dependency-check NVD copy per run, an older E2E seed, and caches of closed pull requests.
+
+Job `cache-prune` (Nightly, daily) runs `tools/ci/cache-prune.sh`, which deletes two kinds of entry:
+- every cache of a closed pull request;
+- on `main`, in those families only, every entry not accessed for two days except the family's most recently accessed one.
+
+The Gradle dependency, wrapper and user-home entries are no family of it. The first run would have deleted 114 entries, 2,533 MiB. The job holds `actions: write` for the deletes, which nothing else in the workflow has.
+
+- Good: superseded entries leave before GitHub's eviction reaches the ones a build needs.
+- Bad: a family entry idle for two days that a job would still have restored is recomputed; none of them is downloaded from Maven Central.
+

@@ -1,0 +1,56 @@
+#!/bin/sh
+# Tests cache-prune.sh against a stub gh: what it deletes, and that it never deletes a Gradle dependency entry or
+# a family's newest entry. Usage: tools/ci/cache-prune-test.sh   (from anywhere; jq on the PATH)
+set -eu
+
+script=$(cd "$(dirname "$0")" && pwd)/cache-prune.sh
+failures=0
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+
+# Each entry: id, key, ref, and how many hours ago it was last accessed.
+jq -n '
+  def entry(id; key; ref; hours): {id: id, key: key, ref: ref,
+    lastAccessedAt: ((now - hours * 3600) | strftime("%Y-%m-%dT%H:%M:%S.123Z"))};
+  [ entry(1; "gradle-transforms-v2-aaa"; "refs/heads/main"; 1),
+    entry(2; "gradle-transforms-v2-bbb"; "refs/heads/main"; 72),
+    entry(3; "gradle-transforms-v2-ccc"; "refs/heads/main"; 24),
+    entry(4; "gradle-dependencies-v2-ddd"; "refs/heads/main"; 1),
+    entry(14; "gradle-dependencies-v2-mmm"; "refs/heads/main"; 720),
+    entry(5; "gradle-home-v2|Linux-X64|homer-app-tests[x]-eee"; "refs/heads/main"; 720),
+    entry(6; "e2e-gradle-home-v1-fff"; "refs/heads/main"; 240),
+    entry(7; "codeql-trap-1-2.27.6-javascript-ggg"; "refs/heads/main"; 2),
+    entry(8; "codeql-trap-1-2.27.6-javascript-hhh"; "refs/heads/main"; 96),
+    entry(9; "codeql-trap-1-2.27.6-java-iii"; "refs/heads/main"; 96),
+    entry(10; "node-cache-Linux-x64-npm-jjj"; "refs/pull/7/merge"; 500),
+    entry(11; "node-cache-Linux-x64-npm-kkk"; "refs/pull/3/merge"; 1),
+    entry(12; "dependency-check-nvd-v2-100"; "refs/heads/feature"; 500),
+    entry(13; "gradle-wrapper-zips-v2-lll"; "refs/heads/main"; 720) ]' >"$scratch/caches.json"
+
+mkdir -p "$scratch/bin"
+cat >"$scratch/bin/gh" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "pr list") echo '[7]' ;;
+  "cache list") cat "$STUB_CACHES" ;;
+  "cache delete") echo "$3" >>"$STUB_LOG"; [ "$3" != "${STUB_FAIL_ID:-none}" ] ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$scratch/bin/gh"
+export PATH="$scratch/bin:$PATH" STUB_CACHES="$scratch/caches.json" STUB_LOG="$scratch/log"
+
+: >"$STUB_LOG"
+"$script" >"$scratch/out"
+deleted=$(sort -n "$STUB_LOG" | tr '\n' ' ')
+[ "$deleted" = "2 8 11 " ] || fail "deleted ids '$deleted', expected '2 8 11 ': an idle superseded entry of a family on main, and the caches of a closed pull request"
+grep -q 'Deleted 3 cache entries' "$scratch/out" || fail "no count of the deleted entries"
+grep -qF 'Deleting gradle-transforms-v2-bbb (refs/heads/main)' "$scratch/out" || fail "a deletion is not logged by key and ref"
+
+: >"$STUB_LOG"
+if STUB_FAIL_ID=2 "$script" >/dev/null 2>&1; then fail "a failed delete succeeds"; fi
+
+[ "$failures" -eq 0 ] || exit 1
+echo "cache-prune.sh: all checks passed"
