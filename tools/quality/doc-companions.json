@@ -1,0 +1,49 @@
+{
+  "$comment": "The one list of the companion rules of root CLAUDE.md §8–§10, read by doc-companions.mjs: a pull request changing a file of `paths` (minus `except`) should also change a file matching each glob of `companions`. A rule's `label` on the pull request silences it.",
+  "rules": [
+    {
+      "name": "changelog",
+      "see": "CLAUDE.md §8",
+      "paths": ["app/app/src/main/**", "app/schemas/**", "console/app/**", "console/components/**", "console/lib/**"],
+      "except": ["**/*.md", "console/**/*.test.*"],
+      "companions": ["CHANGELOG.md"],
+      "label": "no-changelog"
+    },
+    {
+      "name": "http-api",
+      "see": "CLAUDE.md §9",
+      "paths": ["app/app/src/main/kotlin/homer/app/routes/*.kt"],
+      "companions": ["app/README.md"]
+    },
+    {
+      "name": "server-config",
+      "see": "CLAUDE.md §10",
+      "paths": ["app/app/src/main/kotlin/homer/app/models/AppConfig.kt", "app/app/src/main/kotlin/homer/app/models/ServerConfig.kt"],
+      "companions": ["app/SERVER.md", "app/schemas/homer-config.schema.json"]
+    },
+    {
+      "name": "agent-env",
+      "see": "CLAUDE.md §9",
+      "paths": ["app/app/src/main/kotlin/homer/app/EnvConstants.kt"],
+      "companions": ["app/AGENT.md"]
+    },
+    {
+      "name": "schema-migrations",
+      "see": "CLAUDE.md §9",
+      "paths": ["app/app/src/main/kotlin/homer/app/services/persistence/SchemaMigrations.kt"],
+      "companions": ["app/app/src/main/kotlin/homer/app/services/persistence/CLAUDE.md"]
+    },
+    {
+      "name": "quality-checks",
+      "see": "CLAUDE.md §9",
+      "paths": ["tools/quality/checks.json"],
+      "companions": ["docs/quality-checks.md"]
+    },
+    {
+      "name": "e2e",
+      "see": "CLAUDE.md §6",
+      "paths": ["app/app/src/main/kotlin/homer/app/routes/**"],
+      "companions": ["app/e2e/**"]
+    }
+  ]
+}
