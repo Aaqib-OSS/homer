@@ -32,14 +32,22 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/processes$/);
 }
 
-test('every page carries a nonced CSP, and the inline config script holds its nonce', async ({ page }) => {
-  const response = await page.goto('/login');
+async function expectNoncedCsp(page: Page, path: string) {
+  const response = await page.goto(path);
   const csp = response?.headers()['content-security-policy'] ?? '';
   const nonce = /'nonce-([^']+)'/.exec(csp)?.[1];
-  expect(nonce).toBeTruthy();
-  expect(csp).toContain(`connect-src 'self' ${new URL(API_URL).origin}`);
+  expect(nonce, path).toBeTruthy();
+  expect(csp, path).toContain(`connect-src 'self' ${new URL(API_URL).origin}`);
   const nonced = await page.evaluate((n) => [...document.scripts].some((s) => s.nonce === n), nonce);
-  expect(nonced).toBe(true);
+  expect(nonced, path).toBe(true);
+}
+
+test('every page carries a nonced CSP, and the inline config script holds its nonce', async ({ page }) => {
+  await expectNoncedCsp(page, '/login');
+  await signIn(page);
+  for (const path of ['/processes', `/processes/${processId}`, '/pluginhtml']) {
+    await expectNoncedCsp(page, path);
+  }
 });
 
 test('a bearer sign-in reaches the process list with the started run', async ({ page }) => {
