@@ -57,6 +57,16 @@ jq -n '[range(1000)]' >"$scratch/many.json"
 : >"$STUB_LOG"
 if STUB_OPEN="$scratch/many.json" "$script" >/dev/null 2>&1; then fail "a listing at the limit prunes"; fi
 [ -s "$STUB_LOG" ] && fail "a listing at the limit still deletes"
+: >"$STUB_LOG"
+jq -n '[range(1000) | {id: ., key: "gradle-dependencies-v2-\(.)", ref: "refs/heads/main", lastAccessedAt: "2026-01-01T00:00:00Z"}]' >"$scratch/many-caches.json"
+if STUB_CACHES="$scratch/many-caches.json" "$script" >/dev/null 2>&1; then fail "a cache listing at the limit prunes"; fi
+[ -s "$STUB_LOG" ] && fail "a cache listing at the limit still deletes"
+
+# One entry below the limit prunes as usual: PR 7 stays open among 998 others, PR 3 is still closed.
+jq -n '[7] + [range(10000; 10998)]' >"$scratch/almost.json"
+: >"$STUB_LOG"
+STUB_OPEN="$scratch/almost.json" "$script" >/dev/null 2>&1 || fail "a listing below the limit refuses to prune"
+[ "$(sort -n "$STUB_LOG" | tr '\n' ' ')" = "2 8 11 " ] || fail "a listing below the limit prunes a different set"
 
 [ "$failures" -eq 0 ] || exit 1
 echo "cache-prune.sh: all checks passed"
