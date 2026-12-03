@@ -1,3 +1,4 @@
+import { STATUS_CODES } from 'node:http';
 import { onTestFinished, vi } from 'vitest';
 
 /** One request the console sent, as the backend would read it. */
@@ -26,8 +27,6 @@ export type Route = unknown;
 /** Keyed `'<METHOD> <path>'`, the path without its query string. */
 export type Routes = Record<string, Route>;
 
-const STATUS_TEXT: Record<number, string> = { 200: 'OK', 204: 'No Content', 404: 'Not Found', 500: 'Internal Server Error' };
-
 function toSentRequest(input: string, init: RequestInit): SentRequest {
   const url = new URL(input);
   return {
@@ -43,7 +42,7 @@ function toSentRequest(input: string, init: RequestInit): SentRequest {
 function toResponse({ status, body }: Reply): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
     status,
-    statusText: STATUS_TEXT[status] ?? '',
+    statusText: STATUS_CODES[status] ?? '',
     headers: { 'Content-Type': 'application/json' },
   });
 }
