@@ -5,6 +5,7 @@ import homer.app.exceptions.InvocationCycleDetectedException
 import homer.app.exceptions.InvocationDepthExceededException
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.RunSpec
 import homer.app.infra.TelemetryService
 import homer.app.infra.langfuseTraceTags
 import homer.app.infra.stampLangfuseTrace
@@ -104,16 +105,18 @@ internal class AgentRunStarter(
         val result =
             processExecutor.execute(
                 processFactory.create(
-                    agent = agent,
-                    queryParams = queryParamsEnv,
-                    parentContext = context,
-                    invocationChain = newChain,
-                    ancestorLockKeys = request.ancestorLockKeys,
-                    owner = request.owner,
-                    extraSecretInputKeys = secretEnvNames,
-                    parentProcessId = request.parentProcessId,
-                    rootProcessId = request.rootProcessId,
-                    cooldownKey = cooldownKey,
+                    RunSpec(
+                        agent = agent,
+                        queryParams = queryParamsEnv,
+                        parentContext = context,
+                        invocationChain = newChain,
+                        ancestorLockKeys = request.ancestorLockKeys,
+                        owner = request.owner,
+                        extraSecretInputKeys = secretEnvNames,
+                        parentProcessId = request.parentProcessId,
+                        rootProcessId = request.rootProcessId,
+                        cooldownKey = cooldownKey,
+                    ),
                 ),
                 context,
             )
