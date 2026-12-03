@@ -178,7 +178,7 @@ tasks.test {
             // Every workflow (either extension GitHub Actions accepts): DependencyVerificationGateTest
             // scans them all, so a new one is part of the cache key too.
             fileTree(repoRoot.resolve(".github/workflows")) { include("*.yml", "*.yaml") },
-            // RulesetGateTest checks the tracked rulesets against the workflows.
+            // RulesetGateTest checks the tracked `main` ruleset against the workflows.
             fileTree(repoRoot.resolve(".github/rulesets")) { include("*.json") },
             fileTree(repoRoot) { include("docker-compose*.yml") },
             fileTree(repoRoot.resolve("example/agents")),

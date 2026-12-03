@@ -92,7 +92,10 @@ class RulesetGateTest {
         assertTrue(required.isNotEmpty(), "$ruleset requires no GitHub Actions check; move this guard with the rule.")
         for (context in required) {
             val jobs = pullRequestJobs.filter { it.name == context }
-            assertTrue(jobs.isNotEmpty(), "$ruleset requires `$context`, but no job of a pull_request workflow has that name.")
+            assertTrue(
+                jobs.isNotEmpty(),
+                "$ruleset requires `$context`, but no job of a pull-request workflow (`pull_request` or `pull_request_target`, `*.yml` or `*.yaml`) has that name.",
+            )
             assertTrue(
                 jobs.none { it.matrix },
                 "$ruleset requires `$context`, a matrix job: its legs report as `$context (…)`, so the check never arrives.",
@@ -117,7 +120,7 @@ class RulesetGateTest {
         assertEquals(listOf("CodeQL"), tools, "$ruleset waits for a code scanning tool this guard does not know.")
         assertTrue(
             pullRequestWorkflows.any { "github/codeql-action/analyze@" in it },
-            "$ruleset waits for CodeQL results, but no pull_request workflow runs github/codeql-action/analyze.",
+            "$ruleset waits for CodeQL results, but no pull-request workflow runs github/codeql-action/analyze.",
         )
     }
 }
