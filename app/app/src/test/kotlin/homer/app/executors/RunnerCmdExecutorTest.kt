@@ -1,8 +1,9 @@
 package homer.app.executors
 
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
-import homer.app.infra.OutputLineFilter
 import homer.app.infra.SecretRedactor
 import homer.app.infra.ShellExecutor
 import homer.app.models.Command
@@ -54,22 +55,16 @@ private class FakeShell(
     var lastInterruptGrace: Duration? = null
 
     override suspend fun cmd(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult {
-        invocations += command to stdIn
-        lastEnv = env
-        lastTimeout = timeout
-        lastInterruptGrace = interruptGrace
+        invocations += request.command to request.stdIn
+        lastEnv = request.env
+        lastTimeout = request.timeout
+        lastInterruptGrace = request.interruptGrace
         onCmd()
         val code = if (exitCodes.isEmpty()) 0 else exitCodes.removeFirst()
-        return CommandResult(exitCode = code, stdOut = stdOut, stdErr = stdErr)
+        return CommandResult(exitCode = code, stdOut = output.stdOut, stdErr = output.stdErr)
     }
 }
 

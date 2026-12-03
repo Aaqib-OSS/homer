@@ -59,12 +59,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("echo", "hello"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -78,12 +74,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", "exit 42"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("sh", "-c", "exit 42"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(42, result.exitCode)
@@ -96,12 +88,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("echo", "captured output"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("echo", "captured output"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -114,12 +102,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", "echo error message >&2"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("sh", "-c", "echo error message >&2"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -134,12 +118,13 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", "echo \$MY_VAR"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = mapOf("MY_VAR" to "test_value"),
-                    timeout = 10.seconds,
+                    ExecRequest(
+                        command = listOf("sh", "-c", "echo \$MY_VAR"),
+                        timeout = 10.seconds,
+                        env =
+                            mapOf("MY_VAR" to "test_value"),
+                    ),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -157,12 +142,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("cat"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = "stdin content here",
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("cat"), timeout = 10.seconds, stdIn = "stdin content here"),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -182,12 +163,8 @@ class LocalShellExecutorTest {
 
             val result =
                 shellExecutor.cmd(
-                    command = listOf("cat"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = multilineInput,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("cat"), timeout = 10.seconds, stdIn = multilineInput),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -207,12 +184,8 @@ class LocalShellExecutorTest {
             var thrown: Throwable? = null
             try {
                 shellExecutor.cmd(
-                    command = listOf("sleep", "30"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = big,
-                    env = emptyMap(),
-                    timeout = 1.seconds,
+                    ExecRequest(command = listOf("sleep", "30"), timeout = 1.seconds, stdIn = big),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
             } catch (e: Throwable) {
                 thrown = e
@@ -230,12 +203,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("pwd"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("pwd"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -250,12 +219,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("echo", "fast"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 5.seconds,
+                    ExecRequest(command = listOf("echo", "fast"), timeout = 5.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -271,12 +236,8 @@ class LocalShellExecutorTest {
             try {
                 result =
                     shellExecutor.cmd(
-                        command = listOf("sleep", "30"),
-                        stdOut = stdOutFile,
-                        stdErr = stdErrFile,
-                        stdIn = null,
-                        env = emptyMap(),
-                        timeout = 1.seconds,
+                        ExecRequest(command = listOf("sleep", "30"), timeout = 1.seconds),
+                        ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                     )
             } catch (e: Exception) {
                 exceptionThrown = true
@@ -296,12 +257,8 @@ class LocalShellExecutorTest {
             // Whether or not setsid wraps the launch, exec-replacement keeps the exit code and stdout intact.
             val result =
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", "printf hi; exit 7"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("sh", "-c", "printf hi; exit 7"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(7, result.exitCode)
@@ -322,12 +279,8 @@ class LocalShellExecutorTest {
             var threw = false
             try {
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", script),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 1.seconds,
+                    ExecRequest(command = listOf("sh", "-c", script), timeout = 1.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
             } catch (_: Exception) {
                 threw = true
@@ -346,12 +299,8 @@ class LocalShellExecutorTest {
         runTest {
             try {
                 shellExecutor.cmd(
-                    command = listOf("sleep", "30"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 1.seconds,
+                    ExecRequest(command = listOf("sleep", "30"), timeout = 1.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
             } catch (_: Exception) {
             }
@@ -377,13 +326,12 @@ class LocalShellExecutorTest {
             var thrown: Throwable? = null
             try {
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", script),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 1.seconds,
-                    interruptGrace = 5.seconds,
+                    ExecRequest(
+                        command = listOf("sh", "-c", script),
+                        timeout = 1.seconds,
+                        interruptGrace = 5.seconds,
+                    ),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
             } catch (e: Throwable) {
                 thrown = e
@@ -412,13 +360,12 @@ class LocalShellExecutorTest {
             var thrown: Throwable? = null
             try {
                 shellExecutor.cmd(
-                    command = listOf("bash", "-c", script),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 1.seconds,
-                    interruptGrace = grace,
+                    ExecRequest(
+                        command = listOf("bash", "-c", script),
+                        timeout = 1.seconds,
+                        interruptGrace = grace,
+                    ),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
             } catch (e: Throwable) {
                 thrown = e
@@ -442,13 +389,12 @@ class LocalShellExecutorTest {
             var thrown: Throwable? = null
             try {
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", script),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 1.seconds,
-                    interruptGrace = null,
+                    ExecRequest(
+                        command = listOf("sh", "-c", script),
+                        timeout = 1.seconds,
+                        interruptGrace = null,
+                    ),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
             } catch (e: Throwable) {
                 thrown = e
@@ -466,12 +412,8 @@ class LocalShellExecutorTest {
                 launch {
                     try {
                         shellExecutor.cmd(
-                            command = listOf("sleep", "30"),
-                            stdOut = stdOutFile,
-                            stdErr = stdErrFile,
-                            stdIn = null,
-                            env = emptyMap(),
-                            timeout = 60.seconds,
+                            ExecRequest(command = listOf("sleep", "30"), timeout = 60.seconds),
+                            ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                         )
                     } catch (_: Exception) {
                     }
@@ -493,12 +435,8 @@ class LocalShellExecutorTest {
             try {
                 result =
                     shellExecutor.cmd(
-                        command = listOf("sleep", "30"),
-                        stdOut = stdOutFile,
-                        stdErr = stdErrFile,
-                        stdIn = null,
-                        env = emptyMap(),
-                        timeout = 1.seconds,
+                        ExecRequest(command = listOf("sleep", "30"), timeout = 1.seconds),
+                        ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                     )
             } catch (e: Throwable) {
                 thrown = e
@@ -518,17 +456,16 @@ class LocalShellExecutorTest {
                 launch {
                     try {
                         shellExecutor.cmd(
-                            command =
-                                listOf(
-                                    "sh",
-                                    "-c",
-                                    "echo \$\$ > '$pidFile' ; sleep 30",
-                                ),
-                            stdOut = stdOutFile,
-                            stdErr = stdErrFile,
-                            stdIn = null,
-                            env = emptyMap(),
-                            timeout = 60.seconds,
+                            ExecRequest(
+                                command =
+                                    listOf(
+                                        "sh",
+                                        "-c",
+                                        "echo \$\$ > '$pidFile' ; sleep 30",
+                                    ),
+                                timeout = 60.seconds,
+                            ),
+                            ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                         )
                     } catch (e: Throwable) {
                         thrown = e
@@ -571,12 +508,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("echo", "arg1", "arg2", "arg3"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("echo", "arg1", "arg2", "arg3"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -591,12 +524,8 @@ class LocalShellExecutorTest {
 
             val result =
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", script),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("sh", "-c", script), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -613,12 +542,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("true"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -630,12 +555,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("sh", "-c", "echo stdout && echo stderr >&2"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("sh", "-c", "echo stdout && echo stderr >&2"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -648,12 +569,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("echo", "hello 'world'", "with \"quotes\""),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("echo", "hello 'world'", "with \"quotes\""), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(0, result.exitCode)
@@ -666,12 +583,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("echo", "test"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("echo", "test"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
                 )
 
             assertEquals(stdOutFile, result.stdOut, "Result should contain correct stdOut path")
@@ -696,12 +609,8 @@ class LocalShellExecutorTest {
 
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
-                command = listOf("bash", "-c", script),
-                stdOut = stdOut,
-                stdErr = stdErr,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 30.seconds,
+                ExecRequest(command = listOf("bash", "-c", script), timeout = 30.seconds),
+                ExecOutput(stdOut = stdOut, stdErr = stdErr),
             )
         }
 
@@ -731,12 +640,8 @@ class LocalShellExecutorTest {
 
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
-                command = listOf("bash", "-c", script),
-                stdOut = stdOut,
-                stdErr = stdErr,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 30.seconds,
+                ExecRequest(command = listOf("bash", "-c", script), timeout = 30.seconds),
+                ExecOutput(stdOut = stdOut, stdErr = stdErr),
             )
         }
 
@@ -764,12 +669,8 @@ class LocalShellExecutorTest {
 
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
-                command = listOf("bash", "-c", script),
-                stdOut = stdOut,
-                stdErr = stdErr,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 30.seconds,
+                ExecRequest(command = listOf("bash", "-c", script), timeout = 30.seconds),
+                ExecOutput(stdOut = stdOut, stdErr = stdErr),
             )
         }
 
@@ -787,13 +688,8 @@ class LocalShellExecutorTest {
         runTest {
             val result =
                 shellExecutor.cmd(
-                    command = listOf("printf", "keep 1\\ndrop me\\nkeep 2\\n"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 10.seconds,
-                    stdOutFilter = OutputLineFilter { !it.contains("drop") },
+                    ExecRequest(command = listOf("printf", "keep 1\\ndrop me\\nkeep 2\\n"), timeout = 10.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile, stdOutFilter = OutputLineFilter { !it.contains("drop") }),
                 )
             assertEquals(0, result.exitCode)
             assertEquals("keep 1\nkeep 2\n", stdOutFile.readText())
@@ -803,13 +699,8 @@ class LocalShellExecutorTest {
     fun `stdOutFilter leaves stderr untouched`() =
         runTest {
             shellExecutor.cmd(
-                command = listOf("bash", "-c", "echo 'drop out'; echo 'drop err' >&2"),
-                stdOut = stdOutFile,
-                stdErr = stdErrFile,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 10.seconds,
-                stdOutFilter = OutputLineFilter { !it.contains("drop") },
+                ExecRequest(command = listOf("bash", "-c", "echo 'drop out'; echo 'drop err' >&2"), timeout = 10.seconds),
+                ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile, stdOutFilter = OutputLineFilter { !it.contains("drop") }),
             )
             assertEquals("", stdOutFile.readText())
             assertEquals("drop err\n", stdErrFile.readText())
@@ -825,13 +716,8 @@ class LocalShellExecutorTest {
         val script = "head -c ${cap * 4} /dev/zero | tr '\\0' 'A'; echo; sleep 30"
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
-                command = listOf("bash", "-c", script),
-                stdOut = tmp.resolve("cmd_0.out"),
-                stdErr = tmp.resolve("cmd_0.err"),
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 30.seconds,
-                stdOutFilter = OutputLineFilter { true },
+                ExecRequest(command = listOf("bash", "-c", script), timeout = 30.seconds),
+                ExecOutput(stdOut = tmp.resolve("cmd_0.out"), stdErr = tmp.resolve("cmd_0.err"), stdOutFilter = OutputLineFilter { true }),
             )
         }
         assertTrue(tmp.resolve("cmd_0.err").readText().contains("[HOMER] Output cap exceeded"))
@@ -847,13 +733,12 @@ class LocalShellExecutorTest {
         val script = "for i in \$(seq 1 200); do echo \"drop line number \$i padding padding\"; done; echo kept"
         val result =
             executor.cmd(
-                command = listOf("bash", "-c", script),
-                stdOut = tmp.resolve("cmd_0.out"),
-                stdErr = tmp.resolve("cmd_0.err"),
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 30.seconds,
-                stdOutFilter = OutputLineFilter { !it.startsWith("drop") },
+                ExecRequest(command = listOf("bash", "-c", script), timeout = 30.seconds),
+                ExecOutput(
+                    stdOut = tmp.resolve("cmd_0.out"),
+                    stdErr = tmp.resolve("cmd_0.err"),
+                    stdOutFilter = OutputLineFilter { !it.startsWith("drop") },
+                ),
             )
         assertEquals(0, result.exitCode)
         assertEquals("kept\n", tmp.resolve("cmd_0.out").readText())
@@ -866,13 +751,8 @@ class LocalShellExecutorTest {
             val started = System.currentTimeMillis()
             val result =
                 shellExecutor.cmd(
-                    command = listOf("bash", "-c", "sleep 20 & echo hi"),
-                    stdOut = stdOutFile,
-                    stdErr = stdErrFile,
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 30.seconds,
-                    stdOutFilter = OutputLineFilter { true },
+                    ExecRequest(command = listOf("bash", "-c", "sleep 20 & echo hi"), timeout = 30.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile, stdOutFilter = OutputLineFilter { true }),
                 )
             val elapsedMs = System.currentTimeMillis() - started
             assertEquals(0, result.exitCode)
@@ -890,13 +770,11 @@ class LocalShellExecutorTest {
         // over before the closed-pipe check, so closing only the pipe would let one chunk through.
         val result =
             executor.cmd(
-                command = listOf("bash", "-c", "(sleep 1; head -c 20000 /dev/zero | tr '\\0' x; echo) & echo hi"),
-                stdOut = out,
-                stdErr = tmp.resolve("cmd_0.err"),
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 30.seconds,
-                stdOutFilter = OutputLineFilter { true },
+                ExecRequest(
+                    command = listOf("bash", "-c", "(sleep 1; head -c 20000 /dev/zero | tr '\\0' x; echo) & echo hi"),
+                    timeout = 30.seconds,
+                ),
+                ExecOutput(stdOut = out, stdErr = tmp.resolve("cmd_0.err"), stdOutFilter = OutputLineFilter { true }),
             )
         assertEquals(0, result.exitCode)
         assertEquals("hi\n", out.readText())
@@ -916,13 +794,12 @@ class LocalShellExecutorTest {
         val thrown =
             assertFailsWith<CommandExecutionException> {
                 LocalShellExecutor(tmp).cmd(
-                    command = listOf("bash", "-c", "cat /dev/zero"),
-                    stdOut = missingDir.resolve("cmd_0.out"),
-                    stdErr = tmp.resolve("cmd_0.err"),
-                    stdIn = null,
-                    env = emptyMap(),
-                    timeout = 20.seconds,
-                    stdOutFilter = OutputLineFilter { true },
+                    ExecRequest(command = listOf("bash", "-c", "cat /dev/zero"), timeout = 20.seconds),
+                    ExecOutput(
+                        stdOut = missingDir.resolve("cmd_0.out"),
+                        stdErr = tmp.resolve("cmd_0.err"),
+                        stdOutFilter = OutputLineFilter { true },
+                    ),
                 )
             }
         val elapsedMs = System.currentTimeMillis() - started
@@ -939,13 +816,17 @@ class LocalShellExecutorTest {
         val thrown =
             assertFailsWith<CommandExecutionException> {
                 LocalShellExecutor(tmp).cmd(
-                    command = listOf("bash", "-c", "printf hi"),
-                    stdOut = tmp.resolve("no-such-dir/cmd_0.out"),
-                    stdErr = tmp.resolve("cmd_0.err"),
-                    stdIn = null,
-                    env = mapOf("SECRET" to "s3cr3t"),
-                    timeout = 20.seconds,
-                    stdOutFilter = OutputLineFilter { true },
+                    ExecRequest(
+                        command = listOf("bash", "-c", "printf hi"),
+                        timeout = 20.seconds,
+                        env =
+                            mapOf("SECRET" to "s3cr3t"),
+                    ),
+                    ExecOutput(
+                        stdOut = tmp.resolve("no-such-dir/cmd_0.out"),
+                        stdErr = tmp.resolve("cmd_0.err"),
+                        stdOutFilter = OutputLineFilter { true },
+                    ),
                 )
             }
         val reason = thrown.message.orEmpty()
@@ -963,12 +844,8 @@ class LocalShellExecutorTest {
         // unopenable target throws there and the step fails (ADR-0063).
         assertFailsWith<IOException> {
             LocalShellExecutor(tmp).cmd(
-                command = listOf("bash", "-c", "echo hi"),
-                stdOut = tmp.resolve("cmd_0.out"),
-                stdErr = tmp.resolve("no-such-dir/cmd_0.err"),
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 20.seconds,
+                ExecRequest(command = listOf("bash", "-c", "echo hi"), timeout = 20.seconds),
+                ExecOutput(stdOut = tmp.resolve("cmd_0.out"), stdErr = tmp.resolve("no-such-dir/cmd_0.err")),
             )
         }
     }

@@ -1,6 +1,8 @@
 package homer.app.executors
 
 import homer.app.SpanAttributes
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -23,13 +25,13 @@ class CmdExecutor(
 
         val result =
             context.shell.cmd(
-                command = command.cmd,
-                stdOut = context.stdOut,
-                stdErr = context.stdErr,
-                stdIn = null,
-                env = context.workspace.config.env,
-                timeout = context.timeoutFor(command),
-                interruptGrace = context.interruptGrace,
+                ExecRequest(
+                    command = command.cmd,
+                    timeout = context.timeoutFor(command),
+                    env = context.workspace.config.env,
+                    interruptGrace = context.interruptGrace,
+                ),
+                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
             )
 
         span.setOutputValue(context, fileOperations, redactor)

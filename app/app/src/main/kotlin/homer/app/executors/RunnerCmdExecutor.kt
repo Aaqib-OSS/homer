@@ -2,6 +2,8 @@ package homer.app.executors
 
 import homer.app.SpanAttributes
 import homer.app.exceptions.CommandExecutionException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.infra.PathSafety
 import homer.app.infra.SecretRedactor
@@ -100,13 +102,14 @@ class RunnerCmdExecutor(
 
         val result =
             session.shell.cmd(
-                command = listOf(command.shell, "-s", "-"),
-                stdOut = context.stdOut,
-                stdErr = context.stdErr,
-                stdIn = command.execute,
-                env = targetEnv,
-                timeout = context.timeoutFor(command),
-                interruptGrace = context.interruptGrace,
+                ExecRequest(
+                    command = listOf(command.shell, "-s", "-"),
+                    timeout = context.timeoutFor(command),
+                    stdIn = command.execute,
+                    env = targetEnv,
+                    interruptGrace = context.interruptGrace,
+                ),
+                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
             )
 
         span.setOutputValue(context, fileOperations, target.redactor)
@@ -194,12 +197,8 @@ class RunnerCmdExecutor(
         for (check in command.check) {
             val res =
                 session.shell.cmd(
-                    command = listOf(command.shell, "-c", check),
-                    stdOut = context.stdOut,
-                    stdErr = context.stdErr,
-                    stdIn = null,
-                    env = targetEnv,
-                    timeout = CHECK_TIMEOUT,
+                    ExecRequest(command = listOf(command.shell, "-c", check), timeout = CHECK_TIMEOUT, env = targetEnv),
+                    ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
                 )
             if (res.exitCode != 0) {
                 logger.error(

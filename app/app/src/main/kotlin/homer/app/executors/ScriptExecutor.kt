@@ -1,6 +1,8 @@
 package homer.app.executors
 
 import homer.app.SpanAttributes
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -23,13 +25,14 @@ class ScriptExecutor(
 
         val result =
             context.shell.cmd(
-                command = listOf(command.shell, "-s", "-"),
-                stdOut = context.stdOut,
-                stdErr = context.stdErr,
-                stdIn = command.content,
-                env = context.workspace.config.env,
-                timeout = context.timeoutFor(command),
-                interruptGrace = context.interruptGrace,
+                ExecRequest(
+                    command = listOf(command.shell, "-s", "-"),
+                    timeout = context.timeoutFor(command),
+                    stdIn = command.content,
+                    env = context.workspace.config.env,
+                    interruptGrace = context.interruptGrace,
+                ),
+                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
             )
 
         span.setOutputValue(context, fileOperations, redactor)

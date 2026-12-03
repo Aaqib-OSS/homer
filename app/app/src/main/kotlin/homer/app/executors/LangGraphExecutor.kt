@@ -2,6 +2,8 @@ package homer.app.executors
 
 import homer.app.EnvConstants
 import homer.app.SpanAttributes
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.models.AppConfig
 import homer.app.models.Command
@@ -43,13 +45,8 @@ class LangGraphExecutor(
 
         val result =
             context.shell.cmd(
-                command = argv,
-                stdOut = context.stdOut,
-                stdErr = context.stdErr,
-                stdIn = null,
-                env = env,
-                timeout = context.timeoutFor(command),
-                interruptGrace = context.interruptGrace,
+                ExecRequest(command = argv, timeout = context.timeoutFor(command), env = env, interruptGrace = context.interruptGrace),
+                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
             )
 
         span.setOutputValue(context, fileOperations, redactor)

@@ -2,6 +2,8 @@ package homer.app.runners.kubernetes
 
 import homer.app.exceptions.PodStartupException
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.models.KubernetesWorkload
 import homer.app.models.PodPhase
 import homer.app.models.ResourceSpec
@@ -526,7 +528,10 @@ class KubernetesRunnerTest {
 
         val e =
             assertThrows<homer.app.exceptions.PodFailedDuringExecutionException> {
-                session.shell.cmd(listOf("sleep"), tmp.resolve("o"), tmp.resolve("e"), timeout = kotlin.time.Duration.parse("10s"))
+                session.shell.cmd(
+                    ExecRequest(command = listOf("sleep"), timeout = kotlin.time.Duration.parse("10s")),
+                    ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                )
             }
 
         assertEquals("Kubernetes stopped the pod: maxRunSeconds (60 s) exceeded (DeadlineExceeded)", e.message)
@@ -558,7 +563,10 @@ class KubernetesRunnerTest {
 
         val e =
             assertThrows<homer.app.exceptions.PodFailedDuringExecutionException> {
-                session.shell.cmd(listOf("sleep"), tmp.resolve("o"), tmp.resolve("e"), timeout = kotlin.time.Duration.parse("10s"))
+                session.shell.cmd(
+                    ExecRequest(command = listOf("sleep"), timeout = kotlin.time.Duration.parse("10s")),
+                    ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                )
             }
 
         assertEquals(EXEC_CHANNEL_LOST, e.reason)
@@ -605,7 +613,10 @@ class KubernetesRunnerTest {
         stopped = true
 
         assertThrows<homer.app.exceptions.PodFailedDuringExecutionException> {
-            session.shell.cmd(listOf("sleep"), tmp.resolve("o"), tmp.resolve("e"), timeout = kotlin.time.Duration.parse("10s"))
+            session.shell.cmd(
+                ExecRequest(command = listOf("sleep"), timeout = kotlin.time.Duration.parse("10s")),
+                ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+            )
         }
 
         val openStartMs = reads.first()
@@ -642,7 +653,10 @@ class KubernetesRunnerTest {
         assertEquals("/apis/batch/v1/namespaces/homer/jobs", create.url.encodedPath)
         assertEquals("controller-uid=uid-1", selector.captured)
         assertEquals("homer-7-job-x1y2z", (session as KubernetesRunnerSession).podName)
-        session.shell.cmd(listOf("true"), tmp.resolve("o"), tmp.resolve("e"), timeout = kotlin.time.Duration.parse("10s"))
+        session.shell.cmd(
+            ExecRequest(command = listOf("true"), timeout = kotlin.time.Duration.parse("10s")),
+            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+        )
         assertEquals(listOf("homer-7-job-x1y2z"), execPods)
         val jobName = captured.first().jobName!!
         assertTrue(jobName.startsWith("homer-7-"), jobName)
@@ -805,7 +819,10 @@ class KubernetesRunnerTest {
         stopped = true
 
         assertThrows<homer.app.exceptions.PodFailedDuringExecutionException> {
-            session.shell.cmd(listOf("sleep"), tmp.resolve("o"), tmp.resolve("e"), timeout = kotlin.time.Duration.parse("10s"))
+            session.shell.cmd(
+                ExecRequest(command = listOf("sleep"), timeout = kotlin.time.Duration.parse("10s")),
+                ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+            )
         }
 
         val last = captured.last()
