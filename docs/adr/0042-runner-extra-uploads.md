@@ -266,7 +266,9 @@ now walks the tree for both `TarStreams.pack` (Kubernetes / external runners) an
 upload, and owns every rule of the 2026-09-30 and 2026-11-20 amendments: containment of symlinks
 and directories against the root's realpath, the 64-level depth cap (`UploadWalk.MAX_DEPTH`), the
 visited set, the hard-link skip, excludes and the walk order. Each transport supplies only its sink,
-which decides how a checked entry is written; neither calls `toRealPath`.
+which decides how a checked entry is written; neither calls `toRealPath`. The names the earlier
+amendments use map onto it: `TarStreams.addDirContents` and `WorkspaceSync.uploadDirInto` are now
+`UploadWalk.entries`, and `MAX_UPLOAD_DEPTH` is `UploadWalk.MAX_DEPTH`.
 
 The seam is a lazily yielded sequence of entries rather than a callback interface: the tar sink
 writes to a blocking stream and the SFTP sink suspends on its transfer deadline (ADR-0064), and a

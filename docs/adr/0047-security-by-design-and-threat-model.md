@@ -497,6 +497,10 @@ writes), and the record also refuses a path once the paths it holds total 64 Mi 
 refusal is the byte ceiling's exception: `413` on the runner tar route, a failed sync-down or op
 elsewhere.
 
+> **Amendment (2026-12-03) — the depth constant moved.** `MAX_UPLOAD_DEPTH` is now
+> `UploadWalk.MAX_DEPTH`, the walk both transports share ([ADR-0042](0042-runner-extra-uploads.md),
+> amendment 2026-12-03); the 65-segment bound is unchanged.
+
 Paths are recorded in every mode, not only `MIRROR`: counting created paths needs their distinct
 set, since a legitimate tree's entries share ancestors, and counting every ancestor of every entry
 would refuse a tree of 100,000 files ten levels deep. The record's character bound, not the entry
