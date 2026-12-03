@@ -378,6 +378,7 @@ jobs:
       - run: node tools/quality/kotlin-warnings.mjs app/build/gradle-check.log
       - run: node tools/quality/architecture-backend.mjs
       - run: node tools/quality/duplication.mjs
+      - run: node tools/quality/duplication.mjs tests
       - run: node tools/quality/dto-contract.mjs
       - run: node tools/quality/detekt.mjs
       - run: node tools/quality/query-plans.mjs
