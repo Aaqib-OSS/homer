@@ -61,23 +61,38 @@ class SizeLimitsTest {
     }
 
     @Test
-    fun `functions and constructors of non-data classes stay within MAX_PARAMETERS`() {
+    fun `functions stay within MAX_FUNCTION_PARAMETERS`() {
         val sizes =
             mainScopes().flatMap { scope ->
-                val functions =
-                    scope
-                        .functions(includeNested = true, includeLocal = false)
-                        .filterNot { it.hasOverrideModifier }
-                        .map { fn -> parameterSize(fn, fn.name) }
-                val constructors =
-                    scope.classes(includeNested = true, includeLocal = false).filterNot { it.hasDataModifier }.flatMap { cls ->
-                        (listOfNotNull(cls.primaryConstructor) + cls.secondaryConstructors).map { ctor ->
-                            parameterSize(ctor, "${cls.name} constructor")
-                        }
-                    }
-                functions + constructors
+                scope
+                    .functions(includeNested = true, includeLocal = false)
+                    .filterNot { it.hasOverrideModifier }
+                    .map { fn -> parameterSize(fn, fn.name, MAX_FUNCTION_PARAMETERS) }
             }
-        assertWithinCap("Parameters ≤ $MAX_PARAMETERS (root CLAUDE.md section 2)", "MAX_PARAMETERS", MAX_PARAMETERS, sizes)
+        assertWithinCap(
+            "Function parameters ≤ $MAX_FUNCTION_PARAMETERS (root CLAUDE.md section 2)",
+            "MAX_FUNCTION_PARAMETERS",
+            MAX_FUNCTION_PARAMETERS,
+            sizes,
+        )
+    }
+
+    @Test
+    fun `constructors of non-data classes stay within MAX_CONSTRUCTOR_PARAMETERS`() {
+        val sizes =
+            mainScopes().flatMap { scope ->
+                scope.classes(includeNested = true, includeLocal = false).filterNot { it.hasDataModifier }.flatMap { cls ->
+                    (listOfNotNull(cls.primaryConstructor) + cls.secondaryConstructors).map { ctor ->
+                        parameterSize(ctor, "${cls.name} constructor", MAX_CONSTRUCTOR_PARAMETERS)
+                    }
+                }
+            }
+        assertWithinCap(
+            "Constructor parameters ≤ $MAX_CONSTRUCTOR_PARAMETERS (root CLAUDE.md section 2)",
+            "MAX_CONSTRUCTOR_PARAMETERS",
+            MAX_CONSTRUCTOR_PARAMETERS,
+            sizes,
+        )
     }
 
     @Test
@@ -124,9 +139,10 @@ class SizeLimitsTest {
     private fun <T> parameterSize(
         declaration: T,
         name: String,
+        cap: Int,
     ): Size where T : KoParametersProvider, T : KoPathProvider, T : KoLocationProvider {
         val count = declaration.numParameters
-        return Size(count, violation(declaration, "$name has $count parameters (limit $MAX_PARAMETERS)"))
+        return Size(count, violation(declaration, "$name has $count parameters (limit $cap)"))
     }
 
     private fun mainScopes() = Sources.modules.map { Sources.main(it) }
@@ -150,11 +166,16 @@ class SizeLimitsTest {
         const val MAX_BODY_LINES = 60
 
         /**
-         * The widest non-override function or non-`data` constructor when the rule came in (ADR-0082); it may
-         * only be lowered. An override is skipped (the declaration it overrides is checked, when it is ours); a
+         * The widest non-override function when the rule came in (ADR-0082); it may only be lowered. An
+         * override is skipped (the declaration it overrides is checked, when it is ours).
+         */
+        const val MAX_FUNCTION_PARAMETERS = 13
+
+        /**
+         * The widest non-`data` constructor when the rule came in (ADR-0082); it may only be lowered. A
          * `data` class is a parameter object.
          */
-        const val MAX_PARAMETERS = 13
+        const val MAX_CONSTRUCTOR_PARAMETERS = 13
         val DECLARATION_KEYWORD = Regex("""\b(fun|class|object|interface)\b""")
     }
 }

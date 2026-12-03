@@ -3,7 +3,7 @@ status: accepted
 date: 2026-10-12
 deciders: Lukáš Vlk
 consulted: ADR-0081
-amended: 2026-10-13, 2026-10-14, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-11, 2026-11-13, 2026-11-14, 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20, 2026-12-03
+amended: 2026-10-13, 2026-10-14, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-11, 2026-11-13, 2026-11-14, 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20, 2026-12-01, 2026-12-03
 ---
 
 # ADR-0082: Quality checks are reported first and made required one by one
@@ -357,6 +357,13 @@ locally too.
 > The parameter cap (13) came in `required` after GH #257's parameter objects, at the widest signatures
 > then left (`createWorkspaceConfig`, `handleResume`, `AgentExecutor`'s constructor); it may only be
 > lowered.
+
+> **Amendment (2026-12-01) — parameter cap split (GH #495).** The single backend parameter cap is now
+> two, each ratcheted like the other size caps: `MAX_FUNCTION_PARAMETERS` for functions (overrides
+> excluded) and `MAX_CONSTRUCTOR_PARAMETERS` for constructors of non-`data` classes. Wide constructors
+> are mostly dependency injection and wide functions mostly missing parameter objects, so one shared
+> number let either grow up to the other's worst case. Both start at 13, the value the shared cap held,
+> and may only be lowered.
 
 > **Amendment (2026-11-16) —** `dto-contract` widened from the hand-kept root list to every wire type the
 > backend sends: the request and response bodies, the error body, and the `data:` payload of every SSE
