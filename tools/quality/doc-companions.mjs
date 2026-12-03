@@ -14,13 +14,17 @@ export const RULES_FILE = path.join(import.meta.dirname, 'doc-companions.json');
 const matchesAny = (file, globs = []) => globs.some((glob) => path.posix.matchesGlob(file, glob));
 const isGlobList = (value) => Array.isArray(value) && value.length > 0 && value.every((g) => typeof g === 'string' && g !== '');
 
-/** The rules of a `doc-companions.json` text; a rule without a name, `see`, `paths` or `companions` is an error. */
+const isOptional = (value, valid) => value === undefined || valid(value);
+const isName = (value) => typeof value === 'string' && value !== '';
+
+/** The rules of a `doc-companions.json` text; a missing required field, or a malformed `except` or `label`, is an error. */
 export function parseRules(text) {
   const { rules } = JSON.parse(text);
   if (!Array.isArray(rules)) throw new Error('doc-companions.json: no "rules" array');
   for (const rule of rules) {
-    const valid = typeof rule.name === 'string' && typeof rule.see === 'string' && isGlobList(rule.paths) && isGlobList(rule.companions);
-    if (!valid || (rule.except !== undefined && !isGlobList(rule.except))) throw new Error(`doc-companions.json: malformed rule ${JSON.stringify(rule)}`);
+    const required = typeof rule.name === 'string' && typeof rule.see === 'string' && isGlobList(rule.paths) && isGlobList(rule.companions);
+    const valid = required && isOptional(rule.except, isGlobList) && isOptional(rule.label, isName);
+    if (!valid) throw new Error(`doc-companions.json: malformed rule ${JSON.stringify(rule)}`);
   }
   return rules;
 }

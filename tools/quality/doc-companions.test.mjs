@@ -85,7 +85,11 @@ test('a malformed rule is an error, not a rule that never fires', () => {
   assert.throws(() => parseRules('{}'), /no "rules" array/);
   assert.throws(() => parseRules('{"rules":[{"name":"x","see":"y","paths":[],"companions":["a"]}]}'), /malformed rule/);
   assert.throws(() => parseRules('{"rules":[{"name":"x","see":"y","paths":["a"],"companions":["b"],"except":"c"}]}'), /malformed rule/);
+  for (const label of ['1', '["x"]', '""']) {
+    assert.throws(() => parseRules(`{"rules":[{"name":"x","see":"y","paths":["a"],"companions":["b"],"label":${label}}]}`), /malformed rule/, label);
+  }
   assert.equal(parseRules('{"rules":[{"name":"x","see":"y","paths":["a"],"companions":["b"]}]}').length, 1);
+  assert.equal(parseRules('{"rules":[{"name":"x","see":"y","paths":["a"],"companions":["b"],"label":"skip"}]}')[0].label, 'skip');
 });
 
 test('labels are a JSON array of names; unset or null on a push is none', () => {
