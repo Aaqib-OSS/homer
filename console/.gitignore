@@ -5,6 +5,8 @@ node_modules/
 
 # Testing
 /coverage
+/playwright-report
+/test-results
 
 # Quality reports (npm run quality:report, npm run mutation)
 /reports
