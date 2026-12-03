@@ -65,13 +65,14 @@ class LlmHarnessExecutor<C>(
         val compiledPrompt = compilePrompt(command, env)
         val redactor = context.secretRedactor()
         span.setAttribute(SpanAttributes.INPUT_VALUE, redactor.redact(compiledPrompt))
+        val step = LlmStep(command, compiledPrompt, context, span, redactor)
 
         // Tier 0 is the step as declared; each `escalate` entry is a further tier, run only when its
         // `when` judges the previous tier's outcome bad. No `escalate` = exactly one pass. See ADR-0079.
         var attemptBase = 0
         for (tier in 0..command.escalate.size) {
             val current = if (tier == 0) command else harness.escalated(command, command.escalate[tier - 1])
-            val argv = escalation.tierArgv(tier, current, argv0, env, span, redactor)
+            val argv = escalation.tierArgv(step, tier, current, argv0)
 
             val processEnv =
                 buildMap {
@@ -83,14 +84,14 @@ class LlmHarnessExecutor<C>(
 
             val (outcome, settlement) =
                 try {
-                    runWithRetry(current, argv, compiledPrompt, processEnv, context, span, redactor, attemptBase)
+                    runWithRetry(step, Tier(current, argv, processEnv, attemptBase))
                 } catch (e: MalformedLlmOutputException) {
-                    if (!escalation.escalates(command, tier, OUTCOME_MALFORMED, MALFORMED_EXIT_CODE, context, span, redactor)) throw e
+                    if (!escalation.escalates(step, tier, OUTCOME_MALFORMED, MALFORMED_EXIT_CODE)) throw e
                     attemptBase += current.retryPolicy().attempts
                     continue
                 }
-            telemetryHandOff.report(outcome, settlement, current, compiledPrompt, span, redactor)
-            val escalating = escalation.escalates(command, tier, outcome.outcomeName, outcome.result.exitCode, context, span, redactor)
+            telemetryHandOff.report(outcome, settlement, step.trace(current))
+            val escalating = escalation.escalates(step, tier, outcome.outcomeName, outcome.result.exitCode)
             if (!escalating) return outcome.result
             attemptBase += current.retryPolicy().attempts
         }
@@ -112,17 +113,11 @@ class LlmHarnessExecutor<C>(
      * and a non-zero one returned, so `continueIfFail` and `finishExitCode` apply.
      */
     private suspend fun runWithRetry(
-        command: C,
-        argv: List<String>,
-        compiledPrompt: String,
-        processEnv: Map<String, String>,
-        context: ExecutionContext,
-        span: Span,
-        redactor: SecretRedactor,
-        // Escalation tiers continue the attempt numbering so each tier writes its own artifacts.
-        attemptBase: Int = 0,
+        step: LlmStep<C>,
+        tier: Tier<C>,
     ): Attempted<RetryOutcome.Returned> {
-        val retry = command.retryPolicy()
+        val retry = tier.command.retryPolicy()
+        val span = step.span
         span.setAttribute("retry.attempts", retry.attempts.toLong())
 
         // The cost cap is checked before the run starts (AgentRunStarter, RunHandlers); the executor
@@ -132,13 +127,24 @@ class LlmHarnessExecutor<C>(
 
         for (attemptIndex in 0 until retry.attempts) {
             if (attemptIndex > 0) backOffBeforeRetry(retry, attemptIndex, span)
-            last = runAttempt(command, argv, compiledPrompt, processEnv, context, span, redactor, attemptBase, attemptIndex)
+            last = runAttempt(step, tier, attemptIndex)
             // A usable result or a terminal cap ends the loop; a failure goes on to the next attempt.
             if (last.outcome is RetryOutcome.Success || last.outcome is RetryOutcome.CappedStop) break
         }
 
         return Attempted(returnedOrThrow(last?.outcome, retry, span), last?.settlement)
     }
+
+    /**
+     * One escalation tier as its attempts run it: the tier's [command], [argv] and [processEnv]. Tiers continue the
+     * attempt numbering, so each writes its own artifacts: [attemptBase] is the number of the tier's first attempt.
+     */
+    private data class Tier<T>(
+        val command: T,
+        val argv: List<String>,
+        val processEnv: Map<String, String>,
+        val attemptBase: Int,
+    )
 
     /** An attempt's [outcome] and, when it returned on a preview, the background [settlement] of its cost (ADR-0089). */
     private data class Attempted<O : RetryOutcome>(
@@ -148,28 +154,36 @@ class LlmHarnessExecutor<C>(
 
     /** Runs attempt [attemptIndex] of [runWithRetry], accounting its spend whatever happens to it. */
     private suspend fun runAttempt(
-        command: C,
-        argv: List<String>,
-        compiledPrompt: String,
-        processEnv: Map<String, String>,
-        context: ExecutionContext,
-        span: Span,
-        redactor: SecretRedactor,
-        attemptBase: Int,
+        step: LlmStep<C>,
+        tier: Tier<C>,
         attemptIndex: Int,
     ): Attempted<RetryOutcome> {
+        val command = tier.command
+        val context = step.context
+        val span = step.span
         // The default artifactNameTemplate gives every attempt one file, truncated in place; a
         // template using HMR_CMD_ATTEMPT gives each attempt its own.
-        val attemptOut = context.artifactNames.stdOut(attemptBase + attemptIndex)
-        val attemptErr = context.artifactNames.stdErr(attemptBase + attemptIndex)
-        trackAttemptArtifacts(command, context, redactor, compiledPrompt, attemptOut, attemptErr, attemptBase + attemptIndex)
+        val attemptNumber = tier.attemptBase + attemptIndex
+        val attemptOut = context.artifactNames.stdOut(attemptNumber)
+        val attemptErr = context.artifactNames.stdErr(attemptNumber)
+        trackAttemptArtifacts(
+            context,
+            CommandArtifactPaths(
+                attemptOut,
+                attemptErr,
+                kind = command.kind,
+                attemptIndex = attemptNumber,
+                redactor = step.redactor,
+                prompt = step.prompt,
+            ),
+        )
         val dropFilter = harness.stdOutFilter(command)
         // Opens the attempt's window on Homer's clock, never a runner's: the resolver prices the attempt
         // from the requests inside it (ADR-0061).
-        val attempt = Attempt(command, compiledPrompt, context, span, redactor, attemptOut, System.currentTimeMillis())
+        val attempt = Attempt(command, step.prompt, context, span, step.redactor, attemptOut, System.currentTimeMillis())
         val result =
             try {
-                runShell(attempt, argv, processEnv, attemptErr, dropFilter)
+                runShell(attempt, tier.argv, tier.processEnv, attemptErr, dropFilter)
             } finally {
                 withContext(NonCancellable) {
                     dropFilter?.let { output.appendDropSummary(it, attemptErr, span) }
@@ -178,9 +192,10 @@ class LlmHarnessExecutor<C>(
         // Every attempt is accounted before it is judged: a killed or crashed CLI still made billable
         // requests. Strict validation stays below, for exit 0 only (ADR-0061).
         val (accounting, settlement) = accountFinished(attempt, endedAtMs = System.currentTimeMillis())
+        val accounted = result.copy(llmAccounting = accounting)
 
-        if (result.exitCode != 0) return Attempted(output.nonZeroOutcome(command, result, accounting, attemptOut, span), settlement)
-        return Attempted(output.exitZeroOutcome(command, result, accounting, attemptOut, attemptIndex, span), settlement)
+        if (result.exitCode != 0) return Attempted(output.nonZeroOutcome(command, accounted, attemptOut, span), settlement)
+        return Attempted(output.exitZeroOutcome(command, accounted, attemptOut, attemptIndex, span), settlement)
     }
 
     /** One attempt's fixed inputs, shared by the steps of [runAttempt]; [startedAtMs] opens its wall-clock window. */
@@ -200,27 +215,11 @@ class LlmHarnessExecutor<C>(
      * agentdebug), which nothing tracks against.
      */
     private suspend fun trackAttemptArtifacts(
-        command: C,
         context: ExecutionContext,
-        redactor: SecretRedactor,
-        compiledPrompt: String,
-        attemptOut: Path,
-        attemptErr: Path,
-        attemptNumber: Int,
+        paths: CommandArtifactPaths,
     ) {
         if (context.processId < 0) return
-        stepRecords.setCommandArtifacts(
-            context.processId,
-            context.cmdIndex,
-            CommandArtifactPaths(
-                attemptOut,
-                attemptErr,
-                kind = command.kind,
-                attemptIndex = attemptNumber,
-                redactor = redactor,
-                prompt = compiledPrompt,
-            ),
-        )
+        stepRecords.setCommandArtifacts(context.processId, context.cmdIndex, paths)
     }
 
     /** The attempt's shell call; a throw is accounted, with its telemetry handed off, before it is rethrown. */
@@ -259,7 +258,7 @@ class LlmHarnessExecutor<C>(
         endedAtMs: Long,
     ): LlmAttemptAccounting.Accounted =
         try {
-            accounting.finished(attempt.out, attempt.context, attempt.span, attempt.startedAtMs, endedAtMs)
+            accounting.finished(attempt.out, attempt.context, attempt.span, LlmAttemptAccounting.Window(attempt.startedAtMs, endedAtMs))
         } catch (e: CancellationException) {
             // A cancellation during the resolver's poll must not lose the spend: re-account it locally,
             // uncancellable and without the lookup, then rethrow (ADR-0061).
@@ -282,20 +281,14 @@ class LlmHarnessExecutor<C>(
         val stopped = attempt.context.interruptGrace != null
         runCatching {
             withContext(NonCancellable) {
-                val accounted =
-                    accounting.account(attempt.out, attempt.context, attempt.span, allowRemoteLookup, attempt.startedAtMs, endedAtMs)
+                val window = LlmAttemptAccounting.Window(attempt.startedAtMs, endedAtMs)
+                val accounted = accounting.account(attempt.out, attempt.context, attempt.span, window, allowRemoteLookup)
                 if (stopped) {
                     attempt.context.facts.interruptedAccounting = accounted
                     attempt.context.facts.cliSessionId = accounted.sessionId
                 }
-                telemetryHandOff.emitAbortTelemetry(
-                    attempt.out,
-                    accounted,
-                    attempt.compiledPrompt,
-                    attempt.command,
-                    attempt.span,
-                    attempt.redactor,
-                )
+                val trace = LlmStepTrace(attempt.compiledPrompt, attempt.span, attempt.redactor, LlmStepInfo(attempt.command))
+                telemetryHandOff.emitAbortTelemetry(attempt.out, accounted, trace)
             }
         }.onFailure {
             logger.warn("cost accounting failed after {} ({}); the original exception is rethrown", abortedBy, it.message)
@@ -324,4 +317,19 @@ class LlmHarnessExecutor<C>(
         const val OUTCOME_MALFORMED = "malformed"
         const val MALFORMED_EXIT_CODE = -1
     }
+}
+
+/**
+ * One execution of an LLM step, fixed across its tiers and attempts: the [command] as declared, the [prompt] compiled
+ * for it, the [context] it runs in, its command [span] and the [redactor] masking its secret inputs.
+ */
+internal data class LlmStep<C>(
+    val command: C,
+    val prompt: String,
+    val context: ExecutionContext,
+    val span: Span,
+    val redactor: SecretRedactor,
+) where C : Command, C : Command.LlmCommand {
+    /** How tier command [current]'s stream is traced: under this step's span, named after [current]. */
+    fun trace(current: C) = LlmStepTrace(prompt, span, redactor, LlmStepInfo(current))
 }

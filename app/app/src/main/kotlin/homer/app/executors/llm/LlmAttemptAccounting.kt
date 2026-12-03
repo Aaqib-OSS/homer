@@ -33,6 +33,12 @@ internal class LlmAttemptAccounting(
         val settlement: Deferred<LlmAccounting>?,
     )
 
+    /** An attempt's wall-clock window on Homer's clock, which a request-window endpoint prices it from (ADR-0061). */
+    data class Window(
+        val startedAtMs: Long,
+        val endedAtMs: Long,
+    )
+
     /**
      * Accounts a finished attempt: with a session lookup, the pending harness figure at once and a background [settle]
      * that replaces it (ADR-0089); otherwise [account] inline, where a cancellation escapes to the caller.
@@ -41,34 +47,28 @@ internal class LlmAttemptAccounting(
         stdoutFile: Path,
         context: ExecutionContext,
         span: Span,
-        startedAtMs: Long,
-        endedAtMs: Long,
+        window: Window,
     ): Accounted {
         if (!pricing.looksUpSessions) {
-            return Accounted(
-                account(stdoutFile, context, span, startedAtMs = startedAtMs, endedAtMs = endedAtMs),
-                null,
-            )
+            return Accounted(account(stdoutFile, context, span, window), null)
         }
         val scan = pricing.scan(stdoutFile, span)
         val pending = pricing.preview(scan).also { annotate(span, scan, it) }.toAccounting()
-        return Accounted(pending, settlementScope.async { settle(scan, context, pending, startedAtMs, endedAtMs) })
+        return Accounted(pending, settlementScope.async { settle(scan, context, pending, window) })
     }
 
     /**
-     * Prices and charges one attempt inline, whatever its exit code. [allowRemoteLookup] false skips
-     * [LlmCostResolver.resolve] for a cancelled caller, charging the CLI figure; [startedAtMs]/[endedAtMs] are the
-     * attempt's wall-clock window, which a request-window endpoint is priced from (ADR-0061).
+     * Prices and charges one attempt inline, whatever its exit code, from the requests inside its [window].
+     * [allowRemoteLookup] false skips [LlmCostResolver.resolve] for a cancelled caller, charging the CLI figure.
      */
     suspend fun account(
         stdoutFile: Path,
         context: ExecutionContext,
         span: Span,
+        window: Window,
         allowRemoteLookup: Boolean = true,
-        startedAtMs: Long? = null,
-        endedAtMs: Long? = null,
     ): LlmAccounting {
-        val priced = pricing.price(stdoutFile, span, allowRemoteLookup, startedAtMs, endedAtMs)
+        val priced = pricing.price(stdoutFile, span, allowRemoteLookup, window.startedAtMs, window.endedAtMs)
 
         // CWE-841: cancellation may escape only before the charge,
         // so the caller's re-account cannot double-charge. See ADR-0061.
@@ -88,15 +88,14 @@ internal class LlmAttemptAccounting(
         scan: LlmAccountingScan,
         context: ExecutionContext,
         pending: LlmAccounting,
-        startedAtMs: Long,
-        endedAtMs: Long,
+        window: Window,
     ): LlmAccounting =
         runCatching {
             // A lookup that is cancelled (shutdown) or blows up still leaves a real spend to
             // charge: fall back to the harness figure without touching the network.
             val priced =
-                runCatching { pricing.price(scan, allowRemoteLookup = true, startedAtMs, endedAtMs) }
-                    .getOrElse { pricing.price(scan, allowRemoteLookup = false, startedAtMs, endedAtMs) }
+                runCatching { pricing.price(scan, allowRemoteLookup = true, window.startedAtMs, window.endedAtMs) }
+                    .getOrElse { pricing.price(scan, allowRemoteLookup = false, window.startedAtMs, window.endedAtMs) }
             withContext(NonCancellable) {
                 charge(priced, context)
                 val settled = priced.toAccounting()

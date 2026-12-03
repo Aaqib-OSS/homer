@@ -7,7 +7,6 @@ import homer.app.infra.parseNdjsonLenient
 import homer.app.infra.translateStream
 import homer.app.models.Command
 import homer.app.models.CommandResult
-import homer.app.models.LlmAccounting
 import io.opentelemetry.api.trace.Span
 import org.slf4j.Logger
 import java.nio.file.Path
@@ -21,11 +20,10 @@ internal class LlmAttemptOutput<C>(
     private val harness: LlmHarness<C>,
     private val logger: Logger,
 ) where C : Command, C : Command.LlmCommand {
-    /** What an exit-0 attempt means: a usable result, a terminal cap, or malformed output to retry. */
+    /** What an exit-0 attempt, its [result] already accounted, means: a usable result, a terminal cap, or malformed output to retry. */
     fun exitZeroOutcome(
         command: C,
         result: CommandResult,
-        accounting: LlmAccounting,
         attemptOut: Path,
         attemptIndex: Int,
         span: Span,
@@ -40,11 +38,11 @@ internal class LlmAttemptOutput<C>(
             }
         return when (val inspection = harness.inspect(stream.events, stream.raw, command, exitCode = 0)) {
             Inspection.Success -> {
-                RetryOutcome.Success(result.copy(llmAccounting = accounting), attemptIndex, stream)
+                RetryOutcome.Success(result, attemptIndex, stream)
             }
 
             is Inspection.Terminal -> {
-                cappedStop(result, accounting, inspection, stream, span)
+                cappedStop(result, inspection, stream, span)
             }
 
             is Inspection.Malformed -> {
@@ -54,34 +52,32 @@ internal class LlmAttemptOutput<C>(
     }
 
     /**
-     * What a non-zero attempt means: a harness with a terminal stop configured has its stream read, leniently and
-     * bounded, for an [Inspection.Terminal]; anything else stays the exit's own failure, never malformed (ADR-0070).
+     * What a non-zero attempt, its [result] already accounted, means: a harness with a terminal stop configured has its
+     * stream read, leniently and bounded, for an [Inspection.Terminal]; anything else stays the exit's own failure (ADR-0070).
      */
     fun nonZeroOutcome(
         command: C,
         result: CommandResult,
-        accounting: LlmAccounting,
         attemptOut: Path,
         span: Span,
     ): RetryOutcome {
         // Nothing to look for without an opt-in cap: the exit code is the whole verdict, and the
         // stream is left to the telemetry hand-off's own lenient read.
-        if (!harness.terminalStopConfigured(command)) return RetryOutcome.OtherFailure(result.copy(llmAccounting = accounting))
+        if (!harness.terminalStopConfigured(command)) return RetryOutcome.OtherFailure(result)
         // Agent-written (ADR-0047 rule 2): a failed read or a throwing inspect (Claude's version pin) keeps the
         // exit's failure, carrying any read made so the telemetry hand-off never parses the file twice.
         val stream =
             runCatching { readLeniently(attemptOut, span) }.getOrNull()
-                ?: return RetryOutcome.OtherFailure(result.copy(llmAccounting = accounting))
+                ?: return RetryOutcome.OtherFailure(result)
         val terminal =
             runCatching { harness.inspect(stream.events, stream.raw, command, result.exitCode) as? Inspection.Terminal }.getOrNull()
-                ?: return RetryOutcome.OtherFailure(result.copy(llmAccounting = accounting), stream)
-        return cappedStop(result, accounting, terminal, stream, span)
+                ?: return RetryOutcome.OtherFailure(result, stream)
+        return cappedStop(result, terminal, stream, span)
     }
 
     /** The terminal stop both exit paths share: the configured exit code, its stream, never retried. */
     private fun cappedStop(
         result: CommandResult,
-        accounting: LlmAccounting,
         inspection: Inspection.Terminal,
         stream: TranslatedStream,
         span: Span,
@@ -89,7 +85,7 @@ internal class LlmAttemptOutput<C>(
         // Not retried — a fresh attempt would spend the same budget the same way.
         logger.warn("{} stopped at a terminal cap; returning exit code {}", harness.id, inspection.exitCode)
         span.setAttribute(inspection.stopAttribute, true)
-        return RetryOutcome.CappedStop(result.copy(exitCode = inspection.exitCode, llmAccounting = accounting), stream)
+        return RetryOutcome.CappedStop(result.copy(exitCode = inspection.exitCode), stream)
     }
 
     /**

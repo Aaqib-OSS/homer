@@ -35,19 +35,25 @@ class LlmAttemptOutputTest {
 
     private val claudeOutput = LlmAttemptOutput(ClaudeHarness(), LoggerFactory.getLogger(LlmAttemptOutputTest::class.java))
 
+    /** An attempt's shell result as the executor judges it: already carrying the attempt's [accounting]. */
+    private fun accountedResult(
+        exitCode: Int,
+        stdOut: Path,
+    ) = TestFixtures.mockCommandResult(exitCode = exitCode, stdOut = stdOut).copy(llmAccounting = accounting)
+
     @Test
     fun `an exit-0 attempt with a successful turn end is a success, and an empty stdout is malformed`(
         @TempDir dir: Path,
     ) {
         val out = dir.resolve("out").also { it.writeText("{\"t\":\"start\",\"sid\":\"s\"}\n{\"t\":\"end\",\"ok\":true}\n") }
-        val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = out)
+        val result = accountedResult(exitCode = 0, stdOut = out)
 
-        val success = output.exitZeroOutcome(command, result, accounting, out, attemptIndex = 0, span = TestFixtures.mockSpan())
+        val success = output.exitZeroOutcome(command, result, out, attemptIndex = 0, span = TestFixtures.mockSpan())
         assertIs<RetryOutcome.Success>(success)
         assertEquals(accounting, success.result.llmAccounting)
 
         out.writeText("")
-        val empty = output.exitZeroOutcome(command, result, accounting, out, attemptIndex = 0, span = TestFixtures.mockSpan())
+        val empty = output.exitZeroOutcome(command, result, out, attemptIndex = 0, span = TestFixtures.mockSpan())
         assertContains(assertIs<RetryOutcome.MalformedFailure>(empty).exception.message.orEmpty(), "stdout is empty")
     }
 
@@ -64,11 +70,11 @@ class LlmAttemptOutputTest {
                     """{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":529}""" + "\n",
                 )
             }
-        val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = out)
+        val result = accountedResult(exitCode = 0, stdOut = out)
 
         val failure =
             assertIs<RetryOutcome.MalformedFailure>(
-                claude.exitZeroOutcome(command, result, accounting, out, attemptIndex = 0, span = TestFixtures.mockSpan()),
+                claude.exitZeroOutcome(command, result, out, attemptIndex = 0, span = TestFixtures.mockSpan()),
             )
         assertEquals(
             "result event is not a successful turn: is_error (terminal_reason=api_error, api_error_status=529)",
@@ -83,11 +89,11 @@ class LlmAttemptOutputTest {
         // Denial path (CWE-754/CWE-636, ADR-0070): the whole stream gates exit 0, so a later failed
         // turn end sends the attempt to retry or escalation instead of on to the next step.
         val out = dir.resolve("out").also { it.writeText(mixedCapture()) }
-        val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = out)
+        val result = accountedResult(exitCode = 0, stdOut = out)
 
         val failure =
             assertIs<RetryOutcome.MalformedFailure>(
-                claudeOutput.exitZeroOutcome(command, result, accounting, out, attemptIndex = 0, span = TestFixtures.mockSpan()),
+                claudeOutput.exitZeroOutcome(command, result, out, attemptIndex = 0, span = TestFixtures.mockSpan()),
             )
         assertContains(failure.exception.reason, "result event is not a successful turn:")
     }
@@ -98,11 +104,11 @@ class LlmAttemptOutputTest {
     ) {
         // The non-zero path is unchanged: without a maxTurnsExitCode opt-in the stream is not read at all.
         val out = dir.resolve("out").also { it.writeText(mixedCapture()) }
-        val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+        val result = accountedResult(exitCode = 1, stdOut = out)
 
         val failure =
             assertIs<RetryOutcome.OtherFailure>(
-                claudeOutput.nonZeroOutcome(command, result, accounting, out, TestFixtures.mockSpan()),
+                claudeOutput.nonZeroOutcome(command, result, out, TestFixtures.mockSpan()),
             )
 
         assertEquals(1, failure.result.exitCode)
@@ -123,10 +129,10 @@ class LlmAttemptOutputTest {
         @TempDir dir: Path,
     ) {
         val out = dir.resolve("out").also { it.writeText("""{"type":"result","subtype":"error_max_turns","session_id":"s"}""" + "\n") }
-        val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+        val result = accountedResult(exitCode = 1, stdOut = out)
         val span = TestFixtures.mockSpan()
 
-        val capped = assertIs<RetryOutcome.CappedStop>(claudeOutput.nonZeroOutcome(cappedCommand, result, accounting, out, span))
+        val capped = assertIs<RetryOutcome.CappedStop>(claudeOutput.nonZeroOutcome(cappedCommand, result, out, span))
 
         assertEquals(75, capped.result.exitCode)
         assertEquals(accounting, capped.result.llmAccounting)
@@ -149,8 +155,7 @@ class LlmAttemptOutputTest {
             assertIs<RetryOutcome.CappedStop>(
                 claudeOutput.exitZeroOutcome(
                     isErrorCommand,
-                    TestFixtures.mockCommandResult(exitCode = 0, stdOut = out),
-                    accounting,
+                    accountedResult(exitCode = 0, stdOut = out),
                     out,
                     attemptIndex = 0,
                     span = span,
@@ -176,8 +181,7 @@ class LlmAttemptOutputTest {
                 assertIs<RetryOutcome.OtherFailure>(
                     claudeOutput.nonZeroOutcome(
                         cmd,
-                        TestFixtures.mockCommandResult(exitCode = 1, stdOut = out),
-                        accounting,
+                        accountedResult(exitCode = 1, stdOut = out),
                         out,
                         TestFixtures.mockSpan(),
                     ),
@@ -204,7 +208,7 @@ class LlmAttemptOutputTest {
 
         val failure =
             assertIs<RetryOutcome.OtherFailure>(
-                claudeOutput.nonZeroOutcome(both, TestFixtures.mockCommandResult(exitCode = 1, stdOut = out), accounting, out, span),
+                claudeOutput.nonZeroOutcome(both, accountedResult(exitCode = 1, stdOut = out), out, span),
             )
 
         assertEquals(1, failure.result.exitCode)
@@ -218,12 +222,12 @@ class LlmAttemptOutputTest {
         // The read is driven by the adapter's opt-in, not by a Claude-specific rule (ADR-0070).
         val fake = FakeHarness(terminalExit = 9, terminalStopConfigured = true)
         val out = dir.resolve("out").also { it.writeText("""{"t":"stop"}""") }
-        val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+        val result = accountedResult(exitCode = 1, stdOut = out)
 
         val capped =
             assertIs<RetryOutcome.CappedStop>(
                 LlmAttemptOutput(fake, LoggerFactory.getLogger(LlmAttemptOutputTest::class.java))
-                    .nonZeroOutcome(command, result, accounting, out, TestFixtures.mockSpan()),
+                    .nonZeroOutcome(command, result, out, TestFixtures.mockSpan()),
             )
 
         assertEquals(9, capped.result.exitCode)
@@ -235,12 +239,12 @@ class LlmAttemptOutputTest {
     ) {
         val fake = FakeHarness()
         val out = dir.resolve("out").also { it.writeText("""{"t":"stop"}""") }
-        val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+        val result = accountedResult(exitCode = 1, stdOut = out)
 
         val failure =
             assertIs<RetryOutcome.OtherFailure>(
                 LlmAttemptOutput(fake, LoggerFactory.getLogger(LlmAttemptOutputTest::class.java))
-                    .nonZeroOutcome(command, result, accounting, out, TestFixtures.mockSpan()),
+                    .nonZeroOutcome(command, result, out, TestFixtures.mockSpan()),
             )
 
         assertEquals(1, failure.result.exitCode)
@@ -268,10 +272,10 @@ class LlmAttemptOutputTest {
 
         for ((text, what) in streams) {
             val out = dir.resolve("out").also { it.writeText(text) }
-            val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+            val result = accountedResult(exitCode = 1, stdOut = out)
 
             val failure =
-                assertIs<RetryOutcome.OtherFailure>(claudeOutput.nonZeroOutcome(cappedCommand, result, accounting, out, span), what)
+                assertIs<RetryOutcome.OtherFailure>(claudeOutput.nonZeroOutcome(cappedCommand, result, out, span), what)
 
             assertEquals(1, failure.result.exitCode, what)
             assertEquals(accounting, failure.result.llmAccounting, what)
@@ -294,11 +298,11 @@ class LlmAttemptOutputTest {
             )
 
         for ((out, what) in unreadable) {
-            val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+            val result = accountedResult(exitCode = 1, stdOut = out)
 
             val failure =
                 assertIs<RetryOutcome.OtherFailure>(
-                    claudeOutput.nonZeroOutcome(cappedCommand, result, accounting, out, TestFixtures.mockSpan()),
+                    claudeOutput.nonZeroOutcome(cappedCommand, result, out, TestFixtures.mockSpan()),
                     what,
                 )
 
@@ -323,10 +327,10 @@ class LlmAttemptOutputTest {
                     """.trimIndent() + "\n",
                 )
             }
-        val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+        val result = accountedResult(exitCode = 1, stdOut = out)
 
         val failure =
-            assertIs<RetryOutcome.OtherFailure>(pinned.nonZeroOutcome(cappedCommand, result, accounting, out, TestFixtures.mockSpan()))
+            assertIs<RetryOutcome.OtherFailure>(pinned.nonZeroOutcome(cappedCommand, result, out, TestFixtures.mockSpan()))
 
         assertEquals(1, failure.result.exitCode)
     }
@@ -344,11 +348,11 @@ class LlmAttemptOutputTest {
                         """{"type":"result","subtype":"error_max_turns","session_id":"s"}""" + "\n",
                 )
             }
-        val result = TestFixtures.mockCommandResult(exitCode = 1, stdOut = out)
+        val result = accountedResult(exitCode = 1, stdOut = out)
 
         val failure =
             assertIs<RetryOutcome.OtherFailure>(
-                claudeOutput.nonZeroOutcome(cappedCommand, result, accounting, out, TestFixtures.mockSpan()),
+                claudeOutput.nonZeroOutcome(cappedCommand, result, out, TestFixtures.mockSpan()),
             )
 
         assertEquals(1, failure.result.exitCode)

@@ -2,8 +2,8 @@ package homer.app.services
 
 import homer.app.executors.llm.LlmStepInfo
 import homer.app.executors.llm.LlmStepTelemetry
+import homer.app.executors.llm.LlmStepTrace
 import homer.app.infra.LlmTurnCosts
-import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
 import homer.app.infra.TranslatedStream
 import homer.app.infra.coRunCatching
@@ -36,10 +36,7 @@ class LlmTelemetryService(
 
     override suspend fun process(
         stream: TranslatedStream,
-        prompt: String,
-        parentSpan: Span,
-        redactor: SecretRedactor,
-        step: LlmStepInfo,
+        trace: LlmStepTrace,
         // Split across the attempt's turn ends by [LlmTurnCosts.allocate].
         resolvedCostUsd: Double?,
     ) {
@@ -48,10 +45,10 @@ class LlmTelemetryService(
                 logger.warn("LLM output is empty, skipping telemetry")
                 return
             }
-            emitTelemetry(stream, prompt, parentSpan, redactor, step, resolvedCostUsd)
+            emitTelemetry(stream, trace, resolvedCostUsd)
         }.onFailure { e ->
-            parentSpan.setStatus(StatusCode.ERROR, e.message ?: "Unknown error")
-            parentSpan.recordException(e)
+            trace.parentSpan.setStatus(StatusCode.ERROR, e.message ?: "Unknown error")
+            trace.parentSpan.recordException(e)
             logger.error("Failed to process LLM telemetry", e)
         }
     }
@@ -59,16 +56,13 @@ class LlmTelemetryService(
     /** The spans and logs of a non-empty [stream]; see [process] for the parameters. */
     private suspend fun emitTelemetry(
         stream: TranslatedStream,
-        prompt: String,
-        parentSpan: Span,
-        redactor: SecretRedactor,
-        step: LlmStepInfo,
+        trace: LlmStepTrace,
         resolvedCostUsd: Double?,
     ) {
         // [improper_input_validation / CWE-20] the adapter's preview lines are
         // agent-controlled stdout; redact before they reach app.log. See ADR-0061.
         stream.malformedPreview.forEach {
-            logger.warn("Adapter flagged an LLM event as malformed (may indicate a CLI schema change); raw: {}", redactor.redact(it))
+            logger.warn("Adapter flagged an LLM event as malformed (may indicate a CLI schema change); raw: {}", trace.redactor.redact(it))
         }
         val spans = linkedMapOf<String, LlmSpanData>()
         val turnEnds = stream.events.filterIsInstance<LlmEvent.TurnEnd>()
@@ -76,15 +70,15 @@ class LlmTelemetryService(
         logger.info("Processing ${stream.events.size} LLM events for Langfuse")
         var state = EventState()
         for (event in stream.events) {
-            state = onEvent(event, state, spans, parentSpan, prompt, redactor, step, turnCosts)
+            state = onEvent(event, state, spans, trace, turnCosts)
         }
-        parentSpan.setAttribute("telemetry.llm.ignored_events", stream.ignored)
-        parentSpan.setAttribute("telemetry.llm.malformed_events", stream.malformed)
+        trace.parentSpan.setAttribute("telemetry.llm.ignored_events", stream.ignored)
+        trace.parentSpan.setAttribute("telemetry.llm.malformed_events", stream.malformed)
         // A resolved charge with no turn end to carry it still gets a generation.
         resolvedCostUsd?.takeIf { turnEnds.isEmpty() }?.let { unattributedCost ->
-            emitNoResultGeneration(step, prompt, state.seen, unattributedCost, parentSpan, redactor)
+            emitNoResultGeneration(trace, state.seen, unattributedCost)
         }
-        spanEmitter.emitGenerationSpans(spans, parentSpan, redactor)
+        spanEmitter.emitGenerationSpans(spans, trace.parentSpan, trace.redactor)
     }
 
     /** The loop-local scalars one LLM event can change, carried through [onEvent]. */
@@ -102,16 +96,13 @@ class LlmTelemetryService(
         event: LlmEvent,
         state: EventState,
         spans: MutableMap<String, LlmSpanData>,
-        parentSpan: Span,
-        prompt: String,
-        redactor: SecretRedactor,
-        step: LlmStepInfo,
+        trace: LlmStepTrace,
         turnCosts: List<Double?>,
     ): EventState {
         val completionStart = state.completionStart.plusSeconds(1)
         when (event) {
             is LlmEvent.SessionStart -> {
-                val sessionStartSeen = onSessionStart(event, state.sessionStartSeen, parentSpan)
+                val sessionStartSeen = onSessionStart(event, state.sessionStartSeen, trace.parentSpan)
                 return state.copy(
                     sessionStartSeen = sessionStartSeen,
                     seen = seenFromSession(state.seen, event),
@@ -139,13 +130,13 @@ class LlmTelemetryService(
             is LlmEvent.Prompt -> {}
 
             is LlmEvent.TurnEnd -> {
-                handleTurnEnd(event, state.seen, spans, parentSpan, prompt, completionStart, redactor, step, turnCosts[state.turnIndex])
+                handleTurnEnd(event, state.copy(completionStart = completionStart), spans, trace, turnCosts[state.turnIndex])
                 return state.copy(turnIndex = state.turnIndex + 1, completionStart = completionStart)
             }
 
             is LlmEvent.TransientError -> {
-                parentSpan.addEvent("llm.transient_error")
-                logger.warn("LLM transient error: {}", redactor.redact(event.message))
+                trace.parentSpan.addEvent("llm.transient_error")
+                logger.warn("LLM transient error: {}", trace.redactor.redact(event.message))
             }
         }
         return state.copy(completionStart = completionStart)
@@ -233,47 +224,41 @@ class LlmTelemetryService(
 
     /** A CLI killed before its result line wrote no turn end, yet the ledger charged the attempt. See ADR-0074. */
     private fun emitNoResultGeneration(
-        step: LlmStepInfo,
-        prompt: String,
+        trace: LlmStepTrace,
         seen: SeenModel?,
         resolvedCostUsd: Double,
-        parentSpan: Span,
-        redactor: SecretRedactor,
     ) {
         val now = Instant.now()
-        val model = resolveModel(seen, turnEndModel = null, step)
+        val model = resolveModel(seen, turnEndModel = null, trace.step)
         spanEmitter.emitGeneration(
-            LlmGeneration(generationName(step), prompt, metadata = null, model, LlmUsage(), resolvedCostUsd, now, now),
+            LlmGeneration(generationName(trace.step), trace.prompt, metadata = null, model, LlmUsage(), resolvedCostUsd, now, now),
             buildJsonObject { put("reason", FALLBACK_REASON_NO_RESULT_EVENT) },
-            parentSpan,
-            redactor,
+            trace.parentSpan,
+            trace.redactor,
             errorReason = FALLBACK_REASON_NO_RESULT_EVENT,
         )
         logger.error("LLM execution ended without a result event: cost={}", resolvedCostUsd)
     }
 
+    /** A turn end's generation; [state] is the stream's at this event, its completion start already advanced. */
     private fun handleTurnEnd(
         event: LlmEvent.TurnEnd,
-        seen: SeenModel?,
+        state: EventState,
         spans: MutableMap<String, LlmSpanData>,
-        parentSpan: Span,
-        prompt: String,
-        completionStart: Instant,
-        redactor: SecretRedactor,
-        step: LlmStepInfo,
+        trace: LlmStepTrace,
         cost: Double?,
     ) {
-        val name = generationName(step)
-        val resolved = resolveModel(seen, event.model, step)
+        val name = generationName(trace.step)
+        val resolved = resolveModel(state.seen, event.model, trace.step)
         val usage = event.usage.nonNegative()
-        val metadata = redactor.redact(LlmEventJson.encodeToString(LlmEvent.serializer(), event.copy(usage = usage)))
+        val metadata = trace.redactor.redact(LlmEventJson.encodeToString(LlmEvent.serializer(), event.copy(usage = usage)))
         val endTime = Instant.now()
         val startTime = event.durationMs?.let { endTime.minusMillis(it) } ?: endTime
 
-        val generation = LlmGeneration(name, prompt, metadata, resolved, usage, cost, startTime, endTime)
+        val generation = LlmGeneration(name, trace.prompt, metadata, resolved, usage, cost, startTime, endTime)
 
         if (event.status == TurnStatus.Success) {
-            spanEmitter.emitGeneration(generation, successOutput(event, name, resolved.name, usage, cost), parentSpan, redactor)
+            spanEmitter.emitGeneration(generation, successOutput(event, name, resolved.name, usage, cost), trace.parentSpan, trace.redactor)
 
             logger.info(
                 """
@@ -290,18 +275,18 @@ class LlmTelemetryService(
             if (cost != null) {
                 // Priced only as the last turn end of an attempt with no successful one. See ADR-0074.
                 val output = buildJsonObject { put("reason", reason) }
-                spanEmitter.emitGeneration(generation, output, parentSpan, redactor, reason)
+                spanEmitter.emitGeneration(generation, output, trace.parentSpan, trace.redactor, reason)
             } else {
                 spans[UUID.randomUUID().toString()] =
                     LlmSpanData(
                         name = name,
                         model = resolved.name,
-                        completionStartTime = completionStart,
+                        completionStartTime = state.completionStart,
                         usageDetails = emptyUsageDetails(),
                         metadata = buildJsonObject { put("reason", reason) },
                     )
             }
-            logger.error("LLM execution failed: reason={}", redactor.redact(reason))
+            logger.error("LLM execution failed: reason={}", trace.redactor.redact(reason))
         }
     }
 
