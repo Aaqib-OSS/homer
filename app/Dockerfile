@@ -66,8 +66,8 @@ RUN apk add --no-cache \
     py3-pip \
     py3-setuptools
 
-# zlib from the repository, newer than the base digest's build (W-022).
-RUN apk add --no-cache --upgrade zlib
+# zlib, BusyBox and OpenSSL from the repository, newer than the base digest's builds (W-022).
+RUN apk add --no-cache --upgrade zlib busybox busybox-binsh ssl_client libcrypto3 libssl3 openssl
 
 # The !<langgraph> runtime: the hash-pinned requirements.lock, never a resolve, which backtracks on
 # musl (ADR-0114). --break-system-packages: PEP 668 refuses a system-wide install on Alpine otherwise.
@@ -164,8 +164,8 @@ ENV HOMER_VERSION=$HOMER_VERSION
 RUN --mount=type=bind,source=app/require-java4shell-fix.sh,target=/tmp/require-java4shell-fix.sh sh /tmp/require-java4shell-fix.sh
 
 RUN apk add --no-cache bash curl git tar gzip util-linux
-# zlib from the repository, newer than the base digest's build (W-022).
-RUN apk add --no-cache --upgrade zlib
+# zlib, BusyBox and OpenSSL from the repository, newer than the base digest's builds (W-022).
+RUN apk add --no-cache --upgrade zlib busybox busybox-binsh ssl_client libcrypto3 libssl3 openssl
 
 RUN addgroup -g 1000 homer && \
     adduser -u 1000 -G homer -h /home/homer -s /bin/bash -D homer && \
