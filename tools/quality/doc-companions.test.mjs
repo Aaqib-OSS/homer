@@ -98,7 +98,8 @@ test('labels are a JSON array of names; unset or null on a push is none', () => 
   assert.deepEqual(parseLabels('["no-changelog", 3]'), ['no-changelog']);
 });
 
-test('main reads the committed change against the base and writes the gate files; no base reports itself skipped', (t) => {
+/** A fresh git repository as the working directory, restored and removed after test `t`. */
+function tempRepo(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-companions-'));
   const cwd = process.cwd();
   t.after(() => {
@@ -108,19 +109,26 @@ test('main reads the committed change against the base and writes the gate files
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim();
   const write = (file) => {
     fs.mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
-    fs.writeFileSync(path.join(root, file), file);
+    fs.writeFileSync(path.join(root, file), `${file} ${Math.random()}`);
+  };
+  const commit = (message) => {
+    git('add', '-A');
+    git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
   };
   git('init', '-q');
+  process.chdir(root);
+  return { git, write, commit };
+}
+
+test('main reads the committed change against the base and writes the gate files; no base reports itself skipped', (t) => {
+  const { write, commit } = tempRepo(t);
   write('README.md');
-  git('add', '.');
-  git('commit', '-qm', 'base');
-  const base = git('rev-parse', 'HEAD');
+  const base = commit('base');
   write('console/lib/a.ts');
-  git('add', '.');
-  git('commit', '-qm', 'change');
+  commit('change');
   write('console/lib/uncommitted.ts');
 
-  process.chdir(root);
   const report = main([base, 'out'], { PR_LABELS: '[]' });
   assert.match(report, /^Changed code without its changelog or canonical doc: 1 finding\(s\)\nconsole\/lib\/a\.ts:1 {2}changelog/);
   assert.equal(fs.readFileSync('out/doc-companions-summary.txt', 'utf8'), 'findings=1\nfiles=1\n');
@@ -128,4 +136,18 @@ test('main reads the committed change against the base and writes the gate files
   assert.equal(fs.readFileSync('labelled/doc-companions-summary.txt', 'utf8'), 'findings=0\nfiles=1\n');
   main([undefined, 'push'], {});
   assert.equal(fs.readFileSync('push/doc-companions-summary.txt', 'utf8'), 'findings=0\nskipped=no pull-request base\n');
+});
+
+test('a deleted source still fires its rule, and a deleted companion counts as changed', (t) => {
+  const { git, write, commit } = tempRepo(t);
+  for (const file of ['console/lib/a.ts', 'tools/quality/checks.json', 'docs/quality-checks.md']) write(file);
+  const base = commit('base');
+  git('rm', '-q', 'console/lib/a.ts');
+  const deletedSource = commit('delete a source');
+  assert.match(main([base, 'deleted-source'], {}), /^console\/lib\/a\.ts:1 {2}changelog .+a\.ts changed, but not CHANGELOG\.md/m);
+
+  write('tools/quality/checks.json');
+  git('rm', '-q', 'docs/quality-checks.md');
+  commit('delete a companion');
+  assert.match(main([deletedSource, 'deleted-companion'], {}), /: 0 finding\(s\)\n$/);
 });
