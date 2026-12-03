@@ -216,6 +216,6 @@ Two changes, short of the mirror the Consequences above name as the fallback:
 
 Jobs that restored main's Gradle cache still sent about 150 requests to Maven Central and the Gradle Plugin Portal a run, which a `429` fails. A probe of `homer-app-tests` from main's cache found them all for metadata files, 147 of them POMs, and found the restored cache holding each module's jar and signatures but not its POM. `setup-gradle` cleans the Gradle user home before it saves the cache (`cache-cleanup: on-success`, its default), deleting what Gradle did not record as used. Gradle answers dependency metadata from its parsed metadata cache, so the POMs look unused, while dependency verification ([ADR-0115](0115-gradle-dependency-verification.md)) checks every one and downloads it again. Every `setup-gradle` step now sets `cache-cleanup: never`; `E2eGradleCacheGateTest` fails one that does not.
 
-- Good: a job from a warm cache downloads no metadata; with no download, the earlier "signature checks' requests remain" (2026-12-02) applies only to the `.asc` files a new dependency brings.
+- Good: a job from a warm cache no longer downloads metadata. The probe saw 4 `.asc` requests in that job, not the 375 conditional `.asc` requests the 2026-11-22 amendment measured; that figure was measured in the image builds, which this change does not touch.
 - Bad: the cache keeps the dependency versions a bump replaced, until its key changes, so it grows between key changes.
 

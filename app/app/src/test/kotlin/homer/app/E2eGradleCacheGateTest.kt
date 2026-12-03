@@ -96,12 +96,12 @@ class E2eGradleCacheGateTest {
     @Test
     fun `no setup-gradle step cleans the cache it saves, which would drop the POMs verification reads`() {
         val setupGradle = Regex("""uses: gradle/actions/setup-gradle@[^\n]*\n((?:\s{8,}.*\n)*)""")
-        val workflows = File(repoRoot, ".github/workflows").listFiles { f -> f.name.endsWith(".yml") }!!.sorted()
+        val workflows = File(repoRoot, ".github/workflows").listFiles { f -> f.extension in setOf("yml", "yaml") }!!.sorted()
         assertTrue(workflows.any { setupGradle.containsMatchIn(it.readText()) }, "No workflow runs setup-gradle; move this guard with it.")
         for (file in workflows) {
             for (step in setupGradle.findAll(file.readText())) {
                 assertTrue(
-                    "cache-cleanup: never" in step.groupValues[1],
+                    step.groupValues[1].lines().any { it.trim() == "cache-cleanup: never" },
                     ".github/workflows/${file.name} runs setup-gradle with its cache cleanup, which deletes the POMs " +
                         "dependency verification downloads again on every run:\n${step.value}",
                 )
