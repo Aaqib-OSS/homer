@@ -281,7 +281,7 @@ jobs:
           LEGS: ${{ needs.homer-python-test-legs.result }}
 
   # tools/release/notes.sh writes the GitHub release page (release.yml's docs and release-notes
-  # jobs), which run on tags only.
+  # jobs), which run on tags only; tools/ci/gradle-home.sh builds release.yml's Gradle seed.
   release-notes-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -290,6 +290,7 @@ jobs:
         with:
           persist-credentials: false
       - run: tools/release/notes-test.sh
+      - run: tools/ci/gradle-home-test.sh
 
   # shellcheck, actionlint, zizmor and hadolint (check `infra-lint`, ADR-0082): release binaries refused
   # unless they match the pinned SHA-256; docs/quality-checks.md names the same versions.
@@ -421,15 +422,49 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      COMPOSE_FILE: docker-compose.e2e.yml
+      COMPOSE_FILE: docker-compose.e2e.yml:docker-compose.e2e.gradle-home.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker compose build
+      # The image builds' Gradle dependency cache, which only a push to main saves, as setup-gradle's
+      # cache (ADR-0084): `app/` seeds the app/Dockerfile builds, `e2e/` the test runner.
+      - name: Restore the Gradle dependency cache
+        id: gradle-home
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-home
+          key: e2e-gradle-home-v1-${{ hashFiles('app/gradle/**', 'app/**/*.gradle.kts', 'app/gradle.properties') }}
+          restore-keys: e2e-gradle-home-v1-
+      - name: Seed the image builds
+        run: |
+          echo "E2E_GRADLE_HOME=$RUNNER_TEMP/gradle-home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/gradle-home/app" "$RUNNER_TEMP/gradle-home/e2e"
+      - id: build
+        run: docker compose build
       # `run` returns the test JVM's exit code directly; `up --exit-code-from`
       # does not reliably abort with the one-shot fixtures-init in the stack.
       - run: docker compose run --name homer-e2e-runner e2e-runner
+      # Before `down`, which removes the runner container. The builder's cache comes from its layers of this run;
+      # the runner's from the container, which also resolved the test runtime classpath.
+      - name: Export the Gradle dependency cache
+        id: gradle-home-export
+        if: >-
+          !cancelled() && steps.build.outcome == 'success' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && steps.gradle-home.outputs.cache-hit != 'true'
+        run: |
+          next="$RUNNER_TEMP/gradle-home-next"
+          tools/ci/gradle-home.sh export "$next/app" "$E2E_GRADLE_HOME/app"
+          tools/ci/gradle-home.sh copy homer-e2e-runner "$next/e2e"
+          rm -rf "$E2E_GRADLE_HOME"
+          mv "$next" "$E2E_GRADLE_HOME"
+      # Two pushes to main may race to save one key; the seed is advisory, so losing it must not fail E2E.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && steps.gradle-home-export.outcome == 'success' }}
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/gradle-home
+          key: ${{ steps.gradle-home.outputs.cache-primary-key }}
       - name: Collect results and logs
         if: always()
         run: |
