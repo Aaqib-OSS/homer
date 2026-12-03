@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-14
 deciders: Lukáš Vlk
-amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02
+amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02, 2026-12-03
 ---
 
 # ADR-0084: GitHub Actions CI on GitHub-hosted runners, without Artifactory
@@ -211,3 +211,11 @@ Two changes, short of the mirror the Consequences above name as the fallback:
 - Neutral: a release that calls `ci.yml` reads the seed in its E2E job too, but never saves it. The
   images a release publishes come from `release.yml`'s own builds, which take no such cache
   (`ReleaseWorkflowGateTest`).
+
+## Amendment (2026-12-03): the rulesets are tracked as code (GH #518)
+
+The merge rules on `main` and the tag rule lived only in the repository's settings, so a renamed or removed job could drop out of the required checks, or block every merge, unnoticed until a pull request hit it. The three rulesets are exported to `.github/rulesets/` in the form GitHub's ruleset import reads, without the repository's ids. `RulesetGateTest` fails when a required check is no job a pull request runs, when a required matrix job would report only as `name (leg)`, when a required status outside GitHub Actions is not on its list, and when no pull request runs the code scanning tool the ruleset waits for.
+
+- Good: renaming or removing a required job now fails the change that does it.
+- Bad: the settings stay the source GitHub enforces. A change made there must be exported again (`gh api repos/livesport/homer/rulesets/<id>`, keeping `name`, `target`, `enforcement`, `conditions`, `bypass_actors` and `rules`); nothing compares the files with the live settings.
+
