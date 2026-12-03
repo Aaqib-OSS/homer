@@ -201,16 +201,7 @@ private fun Route.agentToolingRoutes(deps: AgentRouteDeps) {
 
         post("/agents/{agentName}/debug") {
             val agent = agentPermitting(call, Action.DEBUG, "debug", agentsService, authorizer) ?: return@post
-            handleAgentDebug(
-                serverId = serverId,
-                call = call,
-                agent = agent,
-                agentInputResolver = agentInputResolver,
-                processExecutor = processExecutor,
-                processFactory = processFactory,
-                telemetryService = telemetryService,
-                maintenanceGate = maintenanceModeService,
-            )
+            directStart.handleAgentDebug(call, agent)
         }
 
         // Admin-only; a denial is the same 404 as an unknown agent (ADR-0037, ADR-0047 rule 3).

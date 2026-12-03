@@ -31,7 +31,21 @@ import homer.app.services.ResultTokenService
 import homer.app.services.RunMessagesService
 import java.util.concurrent.atomic.AtomicBoolean
 
-// One dependency class per route file, built from ApiDeps by its `xxxDeps()` builder; field names match ApiDeps.
+// One dependency class per route file, built from ApiDeps by its `xxxDeps()` builder; field names match ApiDeps,
+// except `directStart`, the group the two files starting a run outside AgentRunStarter share.
+
+/**
+ * What a run start that builds its process itself, not through AgentRunStarter, needs: retry and resume
+ * (`RunRoutes.kt`) and debug (`AgentRoutes.kt`), which take the maintenance gate themselves (ADR-0092).
+ */
+internal data class DirectStartDeps(
+    val serverId: String,
+    val agentInputResolver: AgentInputResolver,
+    val telemetryService: TelemetryService,
+    val processFactory: ProcessFactory,
+    val processExecutor: ProcessExecutor,
+    val maintenanceModeService: MaintenanceModeService,
+)
 
 /** What `CallbackRoutes.kt` needs: the token-scoped services behind the `/api/v1/callback` endpoints. */
 internal data class CallbackDeps(
@@ -50,18 +64,13 @@ internal data class CallbackDeps(
 /** What `AgentRoutes.kt` needs: the agent catalog, its files, tooling, cron fires and debug runs. */
 internal data class AgentRouteDeps(
     val authorizer: Authorizer,
-    val serverId: String,
     val processManager: ProcessManager,
     val agentsService: AgentsService,
     val agentFilesService: AgentFilesService,
     val langGraphInspectService: LangGraphInspectService,
     val parallelRunsManager: ParallelRunsManager,
-    val agentInputResolver: AgentInputResolver,
-    val telemetryService: TelemetryService,
-    val processFactory: ProcessFactory,
-    val processExecutor: ProcessExecutor,
     val cronSchedulerService: CronSchedulerService,
-    val maintenanceModeService: MaintenanceModeService,
+    val directStart: DirectStartDeps,
 )
 
 /** What `ProcessRoutes.kt` needs: run status and kill, the process list and its artifacts. */
@@ -78,17 +87,12 @@ internal data class ProcessRouteDeps(
 /** What `RunRoutes.kt` needs: starting, retrying, resuming and introspecting a run. */
 internal data class RunRouteDeps(
     val authorizer: Authorizer,
-    val serverId: String,
     val processManager: ProcessManager,
     val agentsService: AgentsService,
     val langGraphRunStatusService: LangGraphRunStatusService,
-    val agentInputResolver: AgentInputResolver,
     val agentRunStarter: AgentRunStarter,
-    val telemetryService: TelemetryService,
-    val processFactory: ProcessFactory,
-    val processExecutor: ProcessExecutor,
-    val maintenanceModeService: MaintenanceModeService,
     val costMeter: CostMeter,
+    val directStart: DirectStartDeps,
 )
 
 /** What `DispatchContinuationRoutes.kt` needs: listing, reading and cancelling dispatches and continuations. */
@@ -163,17 +167,22 @@ internal fun ApiDeps.callbackDeps(): CallbackDeps =
 internal fun ApiDeps.agentRouteDeps(): AgentRouteDeps =
     AgentRouteDeps(
         authorizer = authorizer,
-        serverId = serverId,
         processManager = processManager,
         agentsService = agentsService,
         agentFilesService = agentFilesService,
         langGraphInspectService = langGraphInspectService,
         parallelRunsManager = parallelRunsManager,
+        cronSchedulerService = cronSchedulerService,
+        directStart = directStartDeps(),
+    )
+
+internal fun ApiDeps.directStartDeps(): DirectStartDeps =
+    DirectStartDeps(
+        serverId = serverId,
         agentInputResolver = agentInputResolver,
         telemetryService = telemetryService,
         processFactory = processFactory,
         processExecutor = processExecutor,
-        cronSchedulerService = cronSchedulerService,
         maintenanceModeService = maintenanceModeService,
     )
 
@@ -191,17 +200,12 @@ internal fun ApiDeps.processRouteDeps(): ProcessRouteDeps =
 internal fun ApiDeps.runRouteDeps(): RunRouteDeps =
     RunRouteDeps(
         authorizer = authorizer,
-        serverId = serverId,
         processManager = processManager,
         agentsService = agentsService,
         langGraphRunStatusService = langGraphRunStatusService,
-        agentInputResolver = agentInputResolver,
         agentRunStarter = agentRunStarter,
-        telemetryService = telemetryService,
-        processFactory = processFactory,
-        processExecutor = processExecutor,
-        maintenanceModeService = maintenanceModeService,
         costMeter = costMeter,
+        directStart = directStartDeps(),
     )
 
 internal fun ApiDeps.dispatchContinuationDeps(): DispatchContinuationDeps =
