@@ -185,8 +185,8 @@ class ResponseMappingTest {
         val response =
             processWithRunner("ssh-build-01").toResponse(
                 agent = null,
-                aliasVisible = false,
                 runnerType = "ssh",
+                disclosure = RunDisclosure(aliasVisible = false),
             )
 
         val runner = assertNotNull(response.runner)
@@ -199,8 +199,8 @@ class ResponseMappingTest {
         val response =
             processWithRunner("ssh-build-01").toResponse(
                 agent = null,
-                aliasVisible = true,
                 runnerType = "ssh",
+                disclosure = RunDisclosure(aliasVisible = true),
             )
 
         assertEquals("ssh-build-01", response.runner?.alias)
@@ -212,8 +212,8 @@ class ResponseMappingTest {
         val response =
             processWithTrace(null).toResponse(
                 agent = null,
-                aliasVisible = true,
                 runnerType = null,
+                disclosure = RunDisclosure(aliasVisible = true),
             )
 
         assertNull(response.runner)

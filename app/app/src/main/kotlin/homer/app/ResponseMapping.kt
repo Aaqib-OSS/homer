@@ -26,26 +26,36 @@ import homer.app.services.QuestionsService
 import homer.app.services.RunMessage
 import java.net.URI
 
+/** A run's live state, read beside its row: its open questions and the command it is running now. */
+data class RunLiveState(
+    val openQuestions: Int = 0,
+    val currentCommandKind: String? = null,
+    val currentCommandIndex: Int? = null,
+)
+
+/** What the caller may see of the other runs and the runner a run's response names (CWE-200). */
+data class RunDisclosure(
+    // Gates the flow root, so a foreign root is not leaked. See ADR-0058.
+    val rootVisible: Boolean = true,
+    // Fail closed, unlike `rootVisible`: the alias is admin-only (CWE-200). See ADR-0077.
+    val aliasVisible: Boolean = false,
+    // Fail closed, like `aliasVisible`: `failureReason` names the run that blocked this one,
+    // so its id is appended only when the caller can see that run. See ADR-0058.
+    val holderVisible: Boolean = false,
+)
+
 /**
  * Converts ProcessInfo to its response DTO. [agent] is the current definition (null if gone); secret
- * inputs are redacted per [redactInputParams]. [rootVisible] gates [rootProcessId], so a foreign flow
- * root is not leaked. See ADR-0058.
+ * inputs are redacted per [redactInputParams]. [disclosure] gates what names another run or the runner.
  */
 fun ProcessInfo.toResponse(
-    openQuestions: Int = 0,
     agent: Agent?,
     langfuse: LangfuseConfig = LangfuseConfig(),
-    rootVisible: Boolean = true,
-    currentCommandKind: String? = null,
-    currentCommandIndex: Int? = null,
-    // Fail closed, unlike `rootVisible`: the alias is admin-only (CWE-200). See ADR-0077.
-    aliasVisible: Boolean = false,
     // Generic backend kind for `this.runner.alias`, precomputed by the caller from
     // the config; always emitted so a non-admin row keeps a backend label.
     runnerType: String? = null,
-    // Fail closed, like `aliasVisible`: `failureReason` names the run that blocked this one,
-    // so its id is appended only when the caller can see that run. See ADR-0058.
-    holderVisible: Boolean = false,
+    live: RunLiveState = RunLiveState(),
+    disclosure: RunDisclosure = RunDisclosure(),
 ): ProcessInfoResponse =
     ProcessInfoResponse(
         id = this.id,
@@ -63,19 +73,19 @@ fun ProcessInfo.toResponse(
         executions = this.executions.map { it.toResponse() },
         currentCommand = this.currentCommand,
         currentCommandStart = this.currentCommandStart,
-        currentCommandKind = currentCommandKind,
-        currentCommandIndex = currentCommandIndex,
+        currentCommandKind = live.currentCommandKind,
+        currentCommandIndex = live.currentCommandIndex,
         purgeAt = this.purgeAt,
         inputParams = redactInputParams(this.inputParams, agent, this.secretInputKeys),
-        runner = this.runner?.toResponse(type = runnerType ?: "unknown", aliasVisible = aliasVisible),
+        runner = this.runner?.toResponse(type = runnerType ?: "unknown", aliasVisible = disclosure.aliasVisible),
         costUsd = this.costUsd,
         costSource = this.costSource,
-        openQuestions = openQuestions,
+        openQuestions = live.openQuestions,
         owner = this.owner,
         langfuseTraceUrl = langfuseTraceUrl(this.traceId, langfuse),
         parentProcessId = this.parentProcessId,
         // CWE-200: emitted only when the caller may open the root; a hidden root reads as null.
-        rootProcessId = if (rootVisible) this.rootProcessId else null,
+        rootProcessId = if (disclosure.rootVisible) this.rootProcessId else null,
         retainedTruncated = this.retainedTruncated,
         tags = screenTags(this.tags, this.inputParams, agent, this.secretInputKeys),
         // CWE-200: the blocking run's id is appended only when the caller may open it; the cap
@@ -83,7 +93,7 @@ fun ProcessInfo.toResponse(
         failureReason =
             this.failureReason?.let { reason ->
                 val holder = this.failureReasonRunId
-                if (holderVisible && holder != null) truncateFailureReason("$reason (run #$holder)") else reason
+                if (disclosure.holderVisible && holder != null) truncateFailureReason("$reason (run #$holder)") else reason
             },
         // The stop record names no other principal: the label it carries is the agent's own
         // step label, already served to every caller who can see the run.
