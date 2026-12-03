@@ -47,4 +47,16 @@ describe('fakeApi', () => {
 
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('answers a route function that returns a Reply or HANG the same way as the bare value', async () => {
+    fakeApi({ 'GET /api/v1/agents': () => new Reply(503), 'GET /api/v1/health': () => HANG });
+    const controller = new AbortController();
+
+    const agents = await fetch('http://homer.test/api/v1/agents');
+    const pending = fetch('http://homer.test/api/v1/health', { signal: controller.signal });
+    controller.abort();
+
+    expect([agents.status, agents.statusText]).toEqual([503, 'Service Unavailable']);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });
