@@ -126,7 +126,12 @@ class SshRunnerSessionTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = shellExiting(0)
             session(sync, shell = shell).cleanWorkspace()
-            coVerify { shell.cmd(match { it.command == listOf("rm", "-rf", "--", "/remote/p1") }, any()) }
+            coVerify {
+                shell.cmd(
+                    match { it.command == listOf("rm", "-rf", "--", "/remote/p1") && it.interruptGrace == null },
+                    match { it.stdOutFilter == null },
+                )
+            }
             coVerify(exactly = 0) { sync.removeRecursively(any()) }
         }
 

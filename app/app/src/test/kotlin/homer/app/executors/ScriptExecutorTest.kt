@@ -84,8 +84,8 @@ class ScriptExecutorTest {
             assertEquals(0, result.exitCode)
             coVerify {
                 mockShellExecutor.cmd(
-                    match { it.command == listOf("bash", "-s", "-") && it.stdIn == scriptContent },
-                    any(),
+                    match { it.command == listOf("bash", "-s", "-") && it.stdIn == scriptContent && it.interruptGrace == null },
+                    match { it.stdOutFilter == null },
                 )
             }
         }

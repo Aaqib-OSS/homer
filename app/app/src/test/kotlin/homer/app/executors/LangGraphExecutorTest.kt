@@ -93,9 +93,9 @@ class LangGraphExecutorTest {
                                 "my_graphs.flow",
                                 "--input-env",
                                 "HMR_LG_INPUT",
-                            ) && it.timeout == 60.seconds && it.stdIn == null
+                            ) && it.timeout == 60.seconds && it.stdIn == null && it.interruptGrace == null
                     },
-                    match { it.stdOut == mockStdOutPath && it.stdErr == mockStdErrPath },
+                    match { it.stdOut == mockStdOutPath && it.stdErr == mockStdErrPath && it.stdOutFilter == null },
                 )
             }
         }

@@ -83,8 +83,8 @@ class CmdExecutorTest {
             assertEquals(0, result.exitCode)
             coVerify {
                 mockShellExecutor.cmd(
-                    match { it.command == listOf("echo", "hello", "world") && it.stdIn == null },
-                    any(),
+                    match { it.command == listOf("echo", "hello", "world") && it.stdIn == null && it.interruptGrace == null },
+                    match { it.stdOutFilter == null },
                 )
             }
         }

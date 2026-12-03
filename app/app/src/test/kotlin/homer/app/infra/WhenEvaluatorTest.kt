@@ -61,7 +61,7 @@ class WhenEvaluatorTest {
 
             assertTrue(r is WhenEvaluator.Result.Skip)
             assertEquals(2, calls)
-            coVerify(exactly = 2) { shell.cmd(any(), any()) }
+            coVerify(exactly = 2) { shell.cmd(match { it.interruptGrace == null }, match { it.stdOutFilter == null }) }
         }
 
     @Test
