@@ -22,6 +22,7 @@ import kotlin.test.assertTrue
 class RulesetGateTest {
     private val ruleset = ".github/rulesets/main-pull-requests.json"
     private val githubActionsApp = "15368"
+    private val pullRequestTriggers = setOf("pull_request", "pull_request_target")
 
     /** Required statuses no workflow job reports, each with what posts it. */
     private val externalStatuses = mapOf("homer-ai-review" to "the AI review's commit status (ADR-0091)")
@@ -58,10 +59,10 @@ class RulesetGateTest {
 
     private val pullRequestWorkflows: List<String> =
         File(repoRoot, ".github/workflows")
-            .listFiles { f -> f.name.endsWith(".yml") }!!
+            .listFiles { f -> f.name.endsWith(".yml") || f.name.endsWith(".yaml") }!!
             .sorted()
             .map { it.readText() }
-            .filter { "pull_request" in yaml.parseToYamlNode(it).triggers() }
+            .filter { yaml.parseToYamlNode(it).triggers().any { trigger -> trigger in pullRequestTriggers } }
 
     private val pullRequestJobs: List<PullRequestJob> =
         pullRequestWorkflows.flatMap { text ->
