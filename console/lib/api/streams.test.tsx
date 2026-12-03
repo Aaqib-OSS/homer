@@ -335,7 +335,7 @@ function Harness({
   enabled: boolean;
   onState: (s: LogStreamState) => void;
 }) {
-  const s = useProcessLogStream(1, 0, 'out', enabled);
+  const s = useProcessLogStream({ processId: 1, cmd: 0, stream: 'out', enabled });
   onState(s);
   return null;
 }

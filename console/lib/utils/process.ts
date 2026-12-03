@@ -142,12 +142,17 @@ function tagFilters(raw: string | null): string[] {
   return [...new Set(splitCommaList(raw))];
 }
 
-function anyFilter(
-  selectedStatuses: ProcessStatus[],
-  selectedAgent: string,
-  parentProcessId: number | undefined,
-  selectedTags: string[],
-): boolean {
+function anyFilter({
+  selectedStatuses,
+  selectedAgent,
+  parentProcessId,
+  selectedTags,
+}: {
+  selectedStatuses: ProcessStatus[];
+  selectedAgent: string;
+  parentProcessId: number | undefined;
+  selectedTags: string[];
+}): boolean {
   return (
     selectedStatuses.length > 0 ||
     selectedAgent !== '' ||
@@ -171,7 +176,7 @@ export function parseProcessListParams(searchParams: Pick<URLSearchParams, 'get'
   const showRoots = rootsView && parentProcessId === undefined;
   // `tag` is one comma-joined URL value; a run must carry every listed subject tag (ADR-0060).
   const selectedTags = tagFilters(searchParams.get('tag'));
-  const hasFilters = anyFilter(selectedStatuses, selectedAgent, parentProcessId, selectedTags);
+  const hasFilters = anyFilter({ selectedStatuses, selectedAgent, parentProcessId, selectedTags });
   return {
     selectedStatuses,
     selectedAgent,

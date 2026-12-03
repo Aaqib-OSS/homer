@@ -226,7 +226,12 @@ function useExpandedExecutions() {
 function useExecutionsView(processId: number, process: ProcessInfo | undefined) {
   const expansion = useExpandedExecutions();
   const [liveWorkflowExpanded, setLiveWorkflowExpanded] = useState(false);
-  const lg = useProcessLangGraphView(processId, process, expansion.expanded.size > 0, liveWorkflowExpanded);
+  const lg = useProcessLangGraphView({
+    processId,
+    process,
+    anyExpanded: expansion.expanded.size > 0,
+    liveWorkflowExpanded,
+  });
   return { expansion, lg, toggleLiveWorkflow: () => setLiveWorkflowExpanded((v) => !v) };
 }
 

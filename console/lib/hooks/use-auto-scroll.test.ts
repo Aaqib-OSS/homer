@@ -44,7 +44,7 @@ describe('useAutoScroll', () => {
     const { sentinel, scrollIntoView } = makeSentinel({ scrollHeight: 1000, scrollTop: 880, clientHeight: 100 });
     const ref = { current: sentinel };
 
-    const { rerender } = renderHook(({ deps }) => useAutoScroll(ref, true, deps), {
+    const { rerender } = renderHook(({ deps }) => useAutoScroll({ sentinelRef: ref, enabled: true, deps }), {
       initialProps: { deps: [1] },
     });
     scrollIntoView.mockClear();
@@ -58,7 +58,7 @@ describe('useAutoScroll', () => {
     const { sentinel, scrollIntoView } = makeSentinel({ scrollHeight: 1000, scrollTop: 0, clientHeight: 100 });
     const ref = { current: sentinel };
 
-    const { rerender } = renderHook(({ deps }) => useAutoScroll(ref, true, deps), {
+    const { rerender } = renderHook(({ deps }) => useAutoScroll({ sentinelRef: ref, enabled: true, deps }), {
       initialProps: { deps: [1] },
     });
     scrollIntoView.mockClear();
@@ -75,7 +75,7 @@ describe('useAutoScroll', () => {
     wrapper.appendChild(sentinel);
     const ref = { current: sentinel };
 
-    const { rerender } = renderHook(({ deps }) => useAutoScroll(ref, true, deps), {
+    const { rerender } = renderHook(({ deps }) => useAutoScroll({ sentinelRef: ref, enabled: true, deps }), {
       initialProps: { deps: [1] },
     });
     rerender({ deps: [2] });
@@ -88,20 +88,20 @@ describe('useAutoScroll', () => {
     sentinel.scrollIntoView = scrollIntoView;
     const ref = { current: sentinel };
 
-    renderHook(() => useAutoScroll(ref, true, [1]));
+    renderHook(() => useAutoScroll({ sentinelRef: ref, enabled: true, deps: [1] }));
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'end' });
   });
 
   it('does nothing while the sentinel is not mounted', () => {
     const ref = { current: null };
-    expect(() => renderHook(() => useAutoScroll(ref, true, [1]))).not.toThrow();
+    expect(() => renderHook(() => useAutoScroll({ sentinelRef: ref, enabled: true, deps: [1] }))).not.toThrow();
   });
 
   it('does nothing when disabled', () => {
     const { sentinel, scrollIntoView } = makeSentinel({ scrollHeight: 1000, scrollTop: 880, clientHeight: 100 });
     const ref = { current: sentinel };
 
-    const { rerender } = renderHook(({ deps }) => useAutoScroll(ref, false, deps), {
+    const { rerender } = renderHook(({ deps }) => useAutoScroll({ sentinelRef: ref, enabled: false, deps }), {
       initialProps: { deps: [1] },
     });
     rerender({ deps: [2] });

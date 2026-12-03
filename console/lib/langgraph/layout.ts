@@ -231,12 +231,17 @@ function drawnRect(g: dagre.graphlib.Graph, realSize: Map<string, { width: numbe
   };
 }
 
-function laidOutNodes(
-  g: dagre.graphlib.Graph,
-  rectOf: (iid: string) => Rect,
-  realId: Map<string, string>,
-  meta: Map<string, { label: string; terminal: boolean }>,
-): LaidOutNode[] {
+function laidOutNodes({
+  g,
+  rectOf,
+  realId,
+  meta,
+}: {
+  g: dagre.graphlib.Graph;
+  rectOf: (iid: string) => Rect;
+  realId: Map<string, string>;
+  meta: Map<string, { label: string; terminal: boolean }>;
+}): LaidOutNode[] {
   return g.nodes().map((iid) => {
     const r = rectOf(iid);
     const id = realId.get(iid)!;
@@ -254,12 +259,17 @@ function laidOutNodes(
   });
 }
 
-function laidOutEdges(
-  g: dagre.graphlib.Graph,
-  rectOf: (iid: string) => Rect,
-  grown: Map<string, unknown>,
-  edgeMeta: Map<string, EdgeMeta>,
-): LaidOutEdge[] {
+function laidOutEdges({
+  g,
+  rectOf,
+  grown,
+  edgeMeta,
+}: {
+  g: dagre.graphlib.Graph;
+  rectOf: (iid: string) => Rect;
+  grown: Map<string, unknown>;
+  edgeMeta: Map<string, EdgeMeta>;
+}): LaidOutEdge[] {
   return g.edges().map((e) => {
     const laid = g.edge(e);
     const info = edgeMeta.get(e.name!)!;
@@ -337,8 +347,8 @@ export function layoutTopology(topology: LangGraphTopology): GraphLayout | null 
   }
 
   const rectOf = drawnRect(g, realSize);
-  const nodes = laidOutNodes(g, rectOf, realId, meta);
-  const edges = laidOutEdges(g, rectOf, realSize, edgeMeta);
+  const nodes = laidOutNodes({ g, rectOf, realId, meta });
+  const edges = laidOutEdges({ g, rectOf, grown: realSize, edgeMeta });
   const graph = g.graph();
   let width = graph.width ?? 0;
   for (const [iid, loops] of loopsByNode) {

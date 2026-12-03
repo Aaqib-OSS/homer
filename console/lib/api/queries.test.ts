@@ -42,14 +42,18 @@ import type { ProcessInfo, ProcessStatus, RunnersStatusResponse } from '@/types/
 // throw real instances that survive `instanceof HomerApiError` checks.
 const { HomerApiError } = vi.hoisted(() => {
   class HomerApiError extends Error {
+    status?: number;
+    statusText?: string;
+    body?: unknown;
     constructor(
       message: string,
-      public status?: number,
-      public statusText?: string,
-      public body?: unknown,
+      { status, statusText, body }: { status?: number; statusText?: string; body?: unknown } = {},
     ) {
       super(message);
       this.name = 'HomerApiError';
+      this.status = status;
+      this.statusText = statusText;
+      this.body = body;
     }
   }
   return { HomerApiError };
@@ -733,7 +737,7 @@ describe('useProcessLangGraph', () => {
 
   it('resolves to null when the backend 404s (process is not a LangGraph run)', async () => {
     vi.mocked(homerApi.getProcessLangGraph).mockRejectedValue(
-      new HomerApiError('Not Found', 404),
+      new HomerApiError('Not Found', { status: 404 }),
     );
 
     const { result } = renderHook(
@@ -747,7 +751,7 @@ describe('useProcessLangGraph', () => {
 
   it('rethrows non-404 errors', async () => {
     vi.mocked(homerApi.getProcessLangGraph).mockRejectedValue(
-      new HomerApiError('Server Error', 500),
+      new HomerApiError('Server Error', { status: 500 }),
     );
 
     const { result } = renderHook(

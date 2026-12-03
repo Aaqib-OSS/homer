@@ -17,12 +17,17 @@ function scrollContainerOf(element: HTMLElement): HTMLElement | null {
  * While `enabled`, scrolls `sentinelRef` into view on every change to `deps` when
  * its scroll container is within `threshold` px of the bottom (always, if none).
  */
-export function useAutoScroll(
-  sentinelRef: RefObject<HTMLElement | null>,
-  enabled: boolean,
-  deps: unknown[],
-  threshold = 120
-): void {
+export function useAutoScroll({
+  sentinelRef,
+  enabled,
+  deps,
+  threshold = 120,
+}: {
+  sentinelRef: RefObject<HTMLElement | null>;
+  enabled: boolean;
+  deps: unknown[];
+  threshold?: number;
+}): void {
   useEffect(() => {
     if (!enabled) return;
     const sentinel = sentinelRef.current;

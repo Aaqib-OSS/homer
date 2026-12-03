@@ -4,13 +4,13 @@ import { render, screen, fireEvent } from '@testing-library/react';
 type LogState = { content: string; ended: boolean };
 const logStream = vi.hoisted(() => ({
   byStream: {} as Record<string, LogState>,
-  calls: [] as unknown[][],
+  calls: [] as unknown[],
 }));
 
 vi.mock('@/lib/api/streams', () => ({
-  useProcessLogStream: (...args: unknown[]) => {
-    logStream.calls.push(args);
-    return logStream.byStream[args[2] as string];
+  useProcessLogStream: (options: { stream: string }) => {
+    logStream.calls.push(options);
+    return logStream.byStream[options.stream];
   },
 }));
 
@@ -40,8 +40,8 @@ describe('DebugLogPanel', () => {
 
   it('tails stdout and stderr of the given command, following live', () => {
     render(<DebugLogPanel processId={42} commandIndex={1} onClose={vi.fn()} />);
-    expect(logStream.calls).toContainEqual([42, 1, 'out', true]);
-    expect(logStream.calls).toContainEqual([42, 1, 'err', true]);
+    expect(logStream.calls).toContainEqual({ processId: 42, cmd: 1, stream: 'out', enabled: true });
+    expect(logStream.calls).toContainEqual({ processId: 42, cmd: 1, stream: 'err', enabled: true });
   });
 
   it('shows a waiting placeholder until output arrives', () => {

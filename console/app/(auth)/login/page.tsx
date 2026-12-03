@@ -272,13 +272,19 @@ interface LoginAttempt {
 
 // The form's submit handler with its error and in-flight state: checks the
 // endpoint, activates its instance, then logs in.
-function useLoginSubmit(
-  store: InstancesStore,
-  attempt: LoginAttempt,
-  returnPath: string | null,
-  revealEndpoint: () => void,
-  startCooldown: () => void,
-) {
+function useLoginSubmit({
+  store,
+  attempt,
+  returnPath,
+  revealEndpoint,
+  startCooldown,
+}: {
+  store: InstancesStore;
+  attempt: LoginAttempt;
+  returnPath: string | null;
+  revealEndpoint: () => void;
+  startCooldown: () => void;
+}) {
   const { login } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -333,13 +339,13 @@ function LoginForm() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cooldown, setCooldown] = useCooldown();
-  const { error, isLoading, handleSubmit } = useLoginSubmit(
+  const { error, isLoading, handleSubmit } = useLoginSubmit({
     store,
-    { endpoint: endpointField.endpoint, blocked: endpointField.blocked, mode, username, password },
-    nextParam,
-    endpointField.reveal,
-    () => setCooldown(LOGIN_REFILL_PERIOD_SECONDS),
-  );
+    attempt: { endpoint: endpointField.endpoint, blocked: endpointField.blocked, mode, username, password },
+    returnPath: nextParam,
+    revealEndpoint: endpointField.reveal,
+    startCooldown: () => setCooldown(LOGIN_REFILL_PERIOD_SECONDS),
+  });
   const bearerMode = mode === 'bearer';
 
   return (

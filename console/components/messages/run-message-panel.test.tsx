@@ -135,8 +135,10 @@ describe('RunMessagePanel', () => {
   });
 
   it('shows the server msg on a 409 and keeps the typed text', async () => {
-    const err = new HomerApiError('API request failed: Conflict', 409, 'Conflict', {
-      msg: 'Process 7 is no longer accepting messages',
+    const err = new HomerApiError('API request failed: Conflict', {
+      status: 409,
+      statusText: 'Conflict',
+      body: { msg: 'Process 7 is no longer accepting messages' },
     });
     const mutateAsync = vi.fn().mockRejectedValue(err);
     useRunMessagesMock.mockReturnValue({ data: { messages: [] } });
@@ -151,7 +153,7 @@ describe('RunMessagePanel', () => {
   });
 
   it('falls back to the error message when the body has no msg', () => {
-    const err = new HomerApiError('API request failed: Too Many Requests', 429, 'Too Many Requests');
+    const err = new HomerApiError('API request failed: Too Many Requests', { status: 429, statusText: 'Too Many Requests' });
     useRunMessagesMock.mockReturnValue({ data: { messages: [] } });
     useSendRunMessageMock.mockReturnValue(sendHook({ isError: true, error: err }));
     render(<RunMessagePanel process={run('WORKING')} />);

@@ -88,15 +88,19 @@ export type TransportFailure = 'timeout' | 'unreachable' | 'invalid-response';
 
 class HomerApiError extends Error {
   public failure?: TransportFailure;
+  public status?: number;
+  public statusText?: string;
+  public body?: unknown;
 
   constructor(
     message: string,
-    public status?: number,
-    public statusText?: string,
-    public body?: unknown,
+    { status, statusText, body }: { status?: number; statusText?: string; body?: unknown } = {},
   ) {
     super(message);
     this.name = 'HomerApiError';
+    this.status = status;
+    this.statusText = statusText;
+    this.body = body;
   }
 }
 
@@ -159,23 +163,26 @@ class HomerApiClient {
     endpoint: string,
     options: RequestInit = {}
   ): Promise<T> {
-    return this.send(endpoint, options, { 'Content-Type': 'application/json' }, async (response) => {
-      if (!response.ok) {
-        const body = await readErrorBody(response);
-        notifyIfSessionExpired(response.status, endpoint);
-        throw new HomerApiError(
-          `API request failed: ${response.statusText}`,
-          response.status,
-          response.statusText,
-          body,
-        );
-      }
+    return this.send(endpoint, {
+      options,
+      defaultHeaders: { 'Content-Type': 'application/json' },
+      read: async (response) => {
+        if (!response.ok) {
+          const body = await readErrorBody(response);
+          notifyIfSessionExpired(response.status, endpoint);
+          throw new HomerApiError(`API request failed: ${response.statusText}`, {
+            status: response.status,
+            statusText: response.statusText,
+            body,
+          });
+        }
 
-      if (response.status === 204) {
-        return undefined as T;
-      }
+        if (response.status === 204) {
+          return undefined as T;
+        }
 
-      return await response.json();
+        return await response.json();
+      },
     });
   }
 
@@ -183,20 +190,23 @@ class HomerApiClient {
     endpoint: string,
     options: RequestInit = {}
   ): Promise<{ blob: Blob; headers: Headers }> {
-    return this.send(endpoint, options, {}, async (response) => {
-      if (!response.ok) {
-        if (response.status === 401 && appConfig.auth.enabled) {
-          notifyAuthExpired('http-401');
+    return this.send(endpoint, {
+      options,
+      defaultHeaders: {},
+      read: async (response) => {
+        if (!response.ok) {
+          if (response.status === 401 && appConfig.auth.enabled) {
+            notifyAuthExpired('http-401');
+          }
+          throw new HomerApiError(`API request failed: ${response.statusText}`, {
+            status: response.status,
+            statusText: response.statusText,
+          });
         }
-        throw new HomerApiError(
-          `API request failed: ${response.statusText}`,
-          response.status,
-          response.statusText
-        );
-      }
 
-      const blob = await response.blob();
-      return { blob, headers: response.headers };
+        const blob = await response.blob();
+        return { blob, headers: response.headers };
+      },
     });
   }
 
@@ -207,14 +217,20 @@ class HomerApiClient {
    */
   private async send<T>(
     endpoint: string,
-    options: RequestInit,
-    defaults: Record<string, string>,
-    read: (response: Response) => Promise<T>,
+    {
+      options,
+      defaultHeaders,
+      read,
+    }: {
+      options: RequestInit;
+      defaultHeaders: Record<string, string>;
+      read: (response: Response) => Promise<T>;
+    },
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`;
 
     const headers: Record<string, string> = {
-      ...defaults,
+      ...defaultHeaders,
       [CSRF_HEADER]: '1',
       ...(options.headers as Record<string, string>),
       ...this.authorizationHeader(),
@@ -527,11 +543,10 @@ class HomerApiClient {
       if (response.status === 401 && appConfig.auth.enabled) {
         notifyAuthExpired('http-401');
       }
-      throw new HomerApiError(
-        `Failed to fetch artifact: ${response.statusText}`,
-        response.status,
-        response.statusText
-      );
+      throw new HomerApiError(`Failed to fetch artifact: ${response.statusText}`, {
+        status: response.status,
+        statusText: response.statusText,
+      });
     }
 
     const content = await response.text();

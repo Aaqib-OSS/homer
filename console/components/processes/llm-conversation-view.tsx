@@ -402,7 +402,7 @@ export function LlmConversationView({
 
   const showLiveHeader = live && result === undefined;
   const bottomRef = useRef<HTMLDivElement>(null);
-  useAutoScroll(bottomRef, live, [events.length]);
+  useAutoScroll({ sentinelRef: bottomRef, enabled: live, deps: [events.length] });
 
   return (
     <div className="flex flex-col gap-3">

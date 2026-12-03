@@ -10,7 +10,7 @@ vi.mock('@/lib/instances/store', async (importOriginal) => ({
 
 describe('describeApiError', () => {
   it.each([401, 403])('tells the operator to sign in or check auth on HTTP %i', (status) => {
-    expect(describeApiError(new HomerApiError('x', status, 'Unauthorized'))).toBe(
+    expect(describeApiError(new HomerApiError('x', { status, statusText: 'Unauthorized' }))).toBe(
       'The API rejected the request — sign in, or check the console/backend auth configuration.',
     );
   });
@@ -42,15 +42,15 @@ describe('describeApiError', () => {
   });
 
   it('reports a 404 as not found, in the caller\'s words when given', () => {
-    expect(describeApiError(new HomerApiError('x', 404, 'Not Found'))).toBe('Not found.');
-    expect(describeApiError(new HomerApiError('x', 404, 'Not Found'), 'Process 9 is gone.')).toBe('Process 9 is gone.');
+    expect(describeApiError(new HomerApiError('x', { status: 404, statusText: 'Not Found' }))).toBe('Not found.');
+    expect(describeApiError(new HomerApiError('x', { status: 404, statusText: 'Not Found' }), 'Process 9 is gone.')).toBe('Process 9 is gone.');
   });
 
   it('reports any other status with its code and text', () => {
-    expect(describeApiError(new HomerApiError('x', 500, 'Internal Server Error'))).toBe(
+    expect(describeApiError(new HomerApiError('x', { status: 500, statusText: 'Internal Server Error' }))).toBe(
       'The API request failed with HTTP 500 Internal Server Error.',
     );
-    expect(describeApiError(new HomerApiError('x', 502, ''))).toBe('The API request failed with HTTP 502.');
+    expect(describeApiError(new HomerApiError('x', { status: 502, statusText: '' }))).toBe('The API request failed with HTTP 502.');
   });
 
   it('falls back to the message of an error that did not come from the API client', () => {
@@ -62,7 +62,7 @@ describe('describeApiError', () => {
     const status = fc.integer({ min: 300, max: 599 }).filter((s) => ![401, 403, 404].includes(s));
     fc.assert(
       fc.property(status, fc.string(), (s, text) => {
-        expect(describeApiError(new HomerApiError('x', s, text))).toContain(`HTTP ${s}`);
+        expect(describeApiError(new HomerApiError('x', { status: s, statusText: text }))).toContain(`HTTP ${s}`);
       }),
     );
   });
