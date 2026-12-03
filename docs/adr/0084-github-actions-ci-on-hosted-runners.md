@@ -238,4 +238,6 @@ The Gradle dependency, wrapper and user-home entries are no family of it. The fi
 
 - Good: superseded entries leave before GitHub's eviction reaches the ones a build needs.
 - Bad: a family entry idle for two days that a job would still have restored is recomputed; none of them is downloaded from Maven Central.
+- Bad: the families are an allowlist kept by hand. A family a workflow adds or renames is never pruned until it is listed, so the cache grows as before. The choice errs that way on purpose: an unlisted key is never deleted.
+- Neutral: `gh` cuts a listing at its limit without saying so, so the script refuses to prune when either listing reaches 1,000 entries; a truncated open-PR list would make an open PR look closed.
 

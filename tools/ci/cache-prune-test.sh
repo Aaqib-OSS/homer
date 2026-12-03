@@ -32,10 +32,10 @@ jq -n '
 mkdir -p "$scratch/bin"
 cat >"$scratch/bin/gh" <<'SH'
 #!/bin/sh
-case "$1 $2" in
-  "pr list") echo '[7]' ;;
-  "cache list") cat "$STUB_CACHES" ;;
-  "cache delete") echo "$3" >>"$STUB_LOG"; [ "$3" != "${STUB_FAIL_ID:-none}" ] ;;
+case "$*" in
+  "pr list --state open --limit 1000 --json number --jq [.[].number]") if [ -n "${STUB_OPEN:-}" ]; then cat "$STUB_OPEN"; else echo '[7]'; fi ;;
+  "cache list --limit 1000 --json id,key,ref,lastAccessedAt") cat "$STUB_CACHES" ;;
+  "cache delete "*) echo "$3" >>"$STUB_LOG"; [ "$3" != "${STUB_FAIL_ID:-none}" ] ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 SH
@@ -51,6 +51,12 @@ grep -qF 'Deleting gradle-transforms-v2-bbb (refs/heads/main)' "$scratch/out" ||
 
 : >"$STUB_LOG"
 if STUB_FAIL_ID=2 "$script" >/dev/null 2>&1; then fail "a failed delete succeeds"; fi
+
+# A listing at the limit may be truncated, so nothing is deleted: an open PR past it would look closed.
+jq -n '[range(1000)]' >"$scratch/many.json"
+: >"$STUB_LOG"
+if STUB_OPEN="$scratch/many.json" "$script" >/dev/null 2>&1; then fail "a listing at the limit prunes"; fi
+[ -s "$STUB_LOG" ] && fail "a listing at the limit still deletes"
 
 [ "$failures" -eq 0 ] || exit 1
 echo "cache-prune.sh: all checks passed"

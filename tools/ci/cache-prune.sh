@@ -7,11 +7,16 @@ set -eu
 # entries are no family here: losing one makes the next jobs download the whole graph.
 FAMILIES='^(gradle-transforms-v2|gradle-build-cache-v2|codeql-trap-.+|console-mutation-incremental-v1|dependency-check-nvd-v2|e2e-gradle-home-v1)$'
 MAX_IDLE_DAYS=2
+LIMIT=1000
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-gh pr list --state open --limit 1000 --json number --jq '[.[].number]' >"$work/open.json"
-gh cache list --limit 1000 --json id,key,ref,lastAccessedAt >"$work/caches.json"
+gh pr list --state open --limit "$LIMIT" --json number --jq '[.[].number]' >"$work/open.json"
+gh cache list --limit "$LIMIT" --json id,key,ref,lastAccessedAt >"$work/caches.json"
+# gh truncates a listing at the limit without saying so: a truncated open-PR list would delete an open PR's caches.
+for list in open caches; do
+  [ "$(jq length "$work/$list.json")" -lt "$LIMIT" ] || { echo "The $list listing reached $LIMIT entries; refusing to prune." >&2; exit 1; }
+done
 
 jq -r --slurpfile open "$work/open.json" --arg families "$FAMILIES" --argjson days "$MAX_IDLE_DAYS" '
   def accessed: .lastAccessedAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
