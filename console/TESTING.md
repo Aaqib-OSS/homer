@@ -122,8 +122,10 @@ and which requests it sent (method, path, query, headers, body). The pieces:
   real `AuthProvider`. Component tests that need only the providers use it
   too.
 - [`test/fixtures.ts`](test/fixtures.ts) — typed sample DTOs from
-  `types/homer.ts` (`processInfo`, `agentInfo`, `processList`, …), each
-  taking overrides.
+  `types/homer.ts`. The single-object ones (`processInfo`, `execution`,
+  `agentInfo`, `admin`, `health`) take overrides; the list wrappers
+  (`agentsList`, `questionsList`, `runMessages`) take their items, and
+  `processList` its items plus overrides of the page fields.
 
 An integration suite turns bearer auth on the way the root layout does —
 `window.__HOMER_CONFIG__` set in `vi.hoisted`, before `app-config` loads —

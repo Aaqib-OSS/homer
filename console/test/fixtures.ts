@@ -14,7 +14,7 @@ import type {
 
 const START = 1_700_000_000;
 
-/** A finished run as `GET /api/v1/status/{id}` sends it; each fixture here takes overrides for what a test is about. */
+/** A finished run as `GET /api/v1/status/{id}` sends it, with `overrides` for the fields a test is about. */
 export function processInfo(overrides: Partial<ProcessInfo> = {}): ProcessInfo {
   return {
     id: 1,
