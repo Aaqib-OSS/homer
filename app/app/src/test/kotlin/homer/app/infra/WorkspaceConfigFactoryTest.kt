@@ -656,6 +656,26 @@ class WorkspaceConfigFactoryTest {
         assertFalse("REPO_TOKEN" in otherRun.secretEnvNames)
     }
 
+    @Test
+    fun `a blank runner alias is refused when runner env names are @SYSENV-backed`() {
+        val redactingFactory =
+            WorkspaceConfigFactory(
+                workspaceRoot = "/tmp/homer",
+                globalEnv = emptyMap(),
+                textCompiler = textCompiler,
+                sysEnvBackedRunnerEnvNames = mapOf("macos" to setOf("REPO_TOKEN")),
+            )
+
+        assertFailsWith<IllegalArgumentException> {
+            redactingFactory.createWorkspaceConfig(
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
+                queryParams = emptyMap(),
+                runner = RunnerEnvLayer(),
+            )
+        }
+    }
+
     // ---- Telemetry redaction seeding ----
 
     @Test

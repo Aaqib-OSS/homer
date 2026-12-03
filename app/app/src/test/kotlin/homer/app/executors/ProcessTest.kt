@@ -282,6 +282,52 @@ class ProcessTest {
         }
 
     @Test
+    fun `a child run's workspace config receives its chain, ancestor lock keys, parent and root`() =
+        runTest {
+            val childProcess =
+                Process(
+                    processDeps(),
+                    RunSpec(
+                        agent = testAgent,
+                        queryParams = testQueryParams,
+                        parentContext = testContext,
+                        invocationChain = listOf("root-agent", "parent-agent"),
+                        ancestorLockKeys = listOf("root-lock", "parent-lock"),
+                        parentProcessId = 7,
+                        rootProcessId = 3,
+                    ),
+                )
+            every {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns TestFixtures.mockWorkspaceConfig()
+
+            childProcess.execute(42, mockSpan)
+
+            verify {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    lineage =
+                        RunLineage(
+                            processId = 42,
+                            invocationChain = listOf("root-agent", "parent-agent"),
+                            ancestorLockKeys = listOf("root-lock", "parent-lock"),
+                            parentProcessId = 7,
+                            rootProcessId = 3,
+                        ),
+                    agent = any(),
+                    queryParams = any(),
+                    secretEnvNames = any(),
+                    runner = any(),
+                )
+            }
+        }
+
+    @Test
     fun `workspace config receives the queued runner's alias, env facets and secret names`() =
         runTest {
             every { mockRunner.alias } returns "tags:linux"
