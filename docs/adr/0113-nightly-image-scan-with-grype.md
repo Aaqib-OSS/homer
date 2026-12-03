@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-amended: 2026-11-18
+amended: 2026-11-18, 2026-12-03
 deciders: Lukáš Vlk
 consulted: ADR-0082, ADR-0086, ADR-0088
 ---
@@ -84,3 +84,13 @@ outcome, which `continue-on-error` does not mask. The job holds `issues: write` 
 read`, checks out only its script (`tools/quality/image-scan-alert.sh`, tested with a `gh` stub),
 and writes no package name into the issue: an npm scope there would mention a GitHub account. A
 person closes the issue once a run passes; the rest of the decision, report-first included, stands.
+
+## Amendment (2026-12-03): the image builds retry a Maven Central `429`
+
+The scan of 2026-12-03 never ran. Maven Central answered the `homer-app` build's
+`./gradlew dependencies` with `429 Too Many Requests` after 31 seconds, so the tracking issue
+reported a build error rather than a finding. Release builds already absorb the same throttle
+([ADR-0084](0084-github-actions-ci-on-hosted-runners.md), amendment 2026-11-22). Step `Build the
+images` now builds each image up to three times and waits 60, then 120 seconds between attempts. A
+retry resumes from the build's own cached layers. The job's 60-minute timeout bounds the waits. A
+build that still fails after the third attempt fails the job and files the issue, as before.
