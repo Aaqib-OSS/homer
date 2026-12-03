@@ -286,8 +286,8 @@ jobs:
         env:
           LEGS: ${{ needs.homer-python-test-legs.result }}
 
-  # tools/release/notes.sh writes the GitHub release page (release.yml's docs and release-notes
-  # jobs), which run on tags only; tools/ci/gradle-home.sh builds release.yml's Gradle seed.
+  # tools/release/notes.sh (release.yml, tags only), tools/ci/gradle-home.sh (release.yml's Gradle seed)
+  # and tools/ci/cache-prune.sh (nightly) run nowhere a pull request reaches.
   release-notes-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -297,6 +297,7 @@ jobs:
           persist-credentials: false
       - run: tools/release/notes-test.sh
       - run: tools/ci/gradle-home-test.sh
+      - run: tools/ci/cache-prune-test.sh
 
   # shellcheck, actionlint, zizmor and hadolint (check `infra-lint`, ADR-0082): release binaries refused
   # unless they match the pinned SHA-256; docs/quality-checks.md names the same versions.

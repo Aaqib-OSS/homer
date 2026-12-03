@@ -1,4 +1,4 @@
-# Daily: dependency-check and the image scan. Weekly (Sunday): the full mutation runs, the backend sharded
+# Daily: dependency-check, the image scan and the cache prune. Weekly (Sunday): the full mutation runs, the backend sharded
 # per package (ADR-0082). Schedules skip a private copy, whose Actions minutes go to per-commit CI.
 name: Nightly
 
@@ -163,6 +163,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: tools/quality/image-scan-alert.sh
+
+  # Deletes superseded cache entries before GitHub's 10 GB limit evicts the Gradle dependency cache (ADR-0084).
+  cache-prune:
+    if: github.event_name == 'workflow_dispatch' || (github.event.schedule == '17 2 * * *' && !github.event.repository.private)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci/cache-prune.sh
+          sparse-checkout-cone-mode: false
+      - name: Delete superseded cache entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/ci/cache-prune.sh
 
   # The backend shards: one per package directory, the matrix of backend-mutation.
   backend-mutation-shards:
