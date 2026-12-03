@@ -40,3 +40,11 @@ test('production leaves the tests out, and the test scope scans nothing but test
   for (const tests of ['**/src/test/**', '**/*.test.*']) assert.ok(production.includes(tests), tests);
   assert.deepEqual(SCOPES.tests.args.slice(0, 2), ['--pattern', '{**/src/test/**/*.kt,**/*.test.ts,**/*.test.tsx}']);
 });
+
+test('the test scope counts only clones of 30 lines or more and skips generated directories', () => {
+  const tests = SCOPES.tests.args;
+  assert.equal(tests[tests.indexOf('--min-lines') + 1], '30');
+  for (const generated of ['**/node_modules/**', '**/build/**', '**/.next/**', '**/coverage/**', '**/reports/**']) {
+    assert.ok(tests[tests.indexOf('--ignore') + 1].split(',').includes(generated), generated);
+  }
+});
