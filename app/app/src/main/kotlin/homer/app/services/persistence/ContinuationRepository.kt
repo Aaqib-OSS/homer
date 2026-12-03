@@ -1,6 +1,7 @@
 package homer.app.services.persistence
 
 import homer.app.EnvConstants
+import homer.app.models.RecordPageRequest
 import homer.app.models.ResultEnvParam
 import homer.app.services.Continuation
 import homer.app.services.ContinuationKind
@@ -192,12 +193,8 @@ class ContinuationRepository(
     suspend fun page(
         status: ContinuationStatus?,
         agentName: String?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
-    ): RecordPage<Continuation> =
-        records.page(status?.name, agentName, visibleOwner, visibleAgents, offset, limit) { rows -> rows.toContinuations() }
+        request: RecordPageRequest,
+    ): RecordPage<Continuation> = records.page(status?.name, agentName, request) { rows -> rows.toContinuations() }
 
     /**
      * Deletes settled continuations (every status but PENDING and DISPATCHING) created before

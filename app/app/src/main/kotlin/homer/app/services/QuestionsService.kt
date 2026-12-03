@@ -11,6 +11,7 @@ import homer.app.executors.QuestionRegistration
 import homer.app.infra.SecretRedactor
 import homer.app.infra.matchesTokenConstantTime
 import homer.app.models.QuestionsConfig
+import homer.app.models.RecordPageRequest
 import homer.app.services.persistence.QuestionsRepository
 import homer.app.services.persistence.RecordPage
 import kotlinx.coroutines.CompletableDeferred
@@ -249,11 +250,8 @@ class QuestionsService(
     suspend fun page(
         status: QuestionStatus?,
         processId: Int?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
-    ): RecordPage<Question> = repository.page(status, processId, visibleOwner, visibleAgents, offset, limit)
+        request: RecordPageRequest,
+    ): RecordPage<Question> = repository.page(status, processId, request)
 
     /** Count of OPEN questions per process id (processes without one are absent). */
     suspend fun openCountByProcess(): Map<Int, Int> = repository.openCountByProcess()
