@@ -7,7 +7,6 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
-import org.slf4j.LoggerFactory
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.channels.Channels
@@ -21,14 +20,11 @@ import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
 // Transport-neutral gzip'd-tar packing/extraction for the Kubernetes sync and the external runner
 // protocol; extraction treats the far side as a trust boundary. See ADR-0043, ADR-0055, ADR-0066.
 object TarStreams {
-    private val logger = LoggerFactory.getLogger(TarStreams::class.java)
-
     // Extraction bound where the caller configures none; matches `maxTransferBytes`'s default.
     const val DEFAULT_MAX_EXTRACTED_BYTES: Long = 1L * 1024 * 1024 * 1024
 
@@ -41,21 +37,14 @@ object TarStreams {
     /** Most characters the paths one extraction records may total, about 134 a path at the entry cap (CWE-770). */
     const val MAX_RECORDED_PATH_CHARS: Long = 64L * 1024 * 1024
 
-    /** Directory nesting an upload walk descends, here and in the ssh upload (ADR-0047 rule 4, CWE-674). */
-    internal const val MAX_UPLOAD_DEPTH = 64
-
     /** Longest tar entry name, in UTF-8 bytes, an extraction accepts: Linux's `PATH_MAX` (ADR-0047 rule 4, CWE-770). */
     internal const val MAX_ENTRY_NAME_BYTES = 4096
 
     /** Most segments (`.` aside) a tar entry name may have: [pack] emits names one segment deeper than its walk's depth. */
-    internal const val MAX_ENTRY_SEGMENTS = MAX_UPLOAD_DEPTH + 1
+    internal const val MAX_ENTRY_SEGMENTS = UploadWalk.MAX_DEPTH + 1
 
     /** Octal `0100`, the owner-execute mode bit. */
     internal const val OWNER_EXECUTE_BIT = 64
-
-    // Realpath of an operator-configured pack source, so [pack]'s symlink refusal does not break
-    // a legitimate link; never call on an agent-written path (ADR-0047 rule 2, CWE-59). See ADR-0042.
-    fun resolvedPackSource(local: Path): Path = runCatching { local.toRealPath() }.getOrDefault(local)
 
     /**
      * Writes [local] as a gzip'd tar to [out] and closes [out]; a directory contributes its contents, a regular
@@ -80,7 +69,7 @@ object TarStreams {
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             when {
                 local.isDirectory() -> {
-                    addDirContents(tar, local, "", excludes, local, omitDirEntries, mutableSetOf(local.toRealPath()), 0, viaLink = false)
+                    UploadWalk.entries(local, excludes).forEach { addEntry(tar, it, omitDirEntries) }
                 }
 
                 local.isRegularFile() -> {
@@ -173,95 +162,26 @@ object TarStreams {
             .forEach { Files.deleteIfExists(it) }
     }
 
-    // [visited]/[depth] bound the walk: a symlink resolving back inside the upload root would loop forever
-    // (ADR-0047 rule 4, CWE-835). A real directory is always packed; only a symlink to a visited one skips.
-    private fun addDirContents(
+    /** One entry of [pack]'s walk: a directory's own entry unless [omitDirEntries] names it, a file's bytes. */
+    private fun addEntry(
         out: TarArchiveOutputStream,
-        dir: Path,
-        prefix: String,
-        excludes: List<String>,
-        root: Path,
+        entry: UploadEntry,
         omitDirEntries: Set<String>,
-        visited: MutableSet<Path>,
-        depth: Int,
-        viaLink: Boolean,
     ) {
-        // Below the root the walk only ever descends on a checked realpath.
-        val realDir = if (depth == 0) root.toRealPath() else dir
-        walkEntries(dir, prefix, excludes)
-            .forEach { (entry, entryName) ->
-                // Pack the resolved target, not the link: addFile must read the checked path, so
-                // re-pointing the link changes nothing. Escaping links warn+skip, never fail.
-                val source = containedSource(entry, root)
-                if (source == null) {
-                    logger.warn("Skipping symlink '{}' escaping the upload root", entry)
-                    return@forEach
-                }
-                when {
-                    source.isDirectory() -> {
-                        addDirEntry(out, entry, source, entryName, excludes, root, omitDirEntries, visited, depth, viaLink, realDir)
-                    }
-
-                    source.isRegularFile() -> {
-                        if (PathSafety.isHardLinked(source)) {
-                            // A hardlink's other name may be outside the root and containment cannot be
-                            // decided, so warn+skip (pnpm/Nix dedupe legitimate ones in real workspaces).
-                            logger.warn("Skipping '{}': hard-linked file, its other name may be outside the upload root", entry)
-                            return@forEach
-                        }
-                        addFile(out, source, entryName)
-                    }
+        when (entry) {
+            is UploadEntry.Dir -> {
+                // A directory the walk does not descend is still packed, as an empty entry.
+                if (entry.relative !in omitDirEntries) {
+                    out.putArchiveEntry(TarArchiveEntry("${entry.relative}/"))
+                    out.closeArchiveEntry()
                 }
             }
-    }
 
-    /** A directory entry of [addDirContents]' walk: its tar entry, then its contents within the walk's bounds. */
-    private fun addDirEntry(
-        out: TarArchiveOutputStream,
-        entry: Path,
-        source: Path,
-        entryName: String,
-        excludes: List<String>,
-        root: Path,
-        omitDirEntries: Set<String>,
-        visited: MutableSet<Path>,
-        depth: Int,
-        viaLink: Boolean,
-        realDir: Path,
-    ) {
-        // Descend on the realpath checked here, not the entry's name: a link repointed after its
-        // check would lead out of the root (CWE-59). See ADR-0047's 2026-09-23 amendment.
-        val real = realPathInside(source, root)
-        if (real == null) {
-            logger.warn("Skipping '{}': does not resolve inside the upload root", entry)
-            return
-        }
-        if (entryName !in omitDirEntries) {
-            out.putArchiveEntry(TarArchiveEntry("$entryName/"))
-            out.closeArchiveEntry()
-        }
-        val throughLink = viaLink || real != realDir.resolve(entry.name)
-        when {
-            depth >= MAX_UPLOAD_DEPTH -> {
-                logger.warn("Skipping '{}': upload nesting exceeds {} levels", entry, MAX_UPLOAD_DEPTH)
-            }
-
-            // Always add: a real directory's realpath must stop a later link to it.
-            !visited.add(real) && throughLink -> {
-                logger.warn("Skipping '{}': already packed as another path", entry)
-            }
-
-            else -> {
-                addDirContents(out, real, entryName, excludes, root, omitDirEntries, visited, depth + 1, throughLink)
+            is UploadEntry.File -> {
+                addFile(out, entry.source, entry.relative)
             }
         }
     }
-
-    /** [path]'s realpath when it resolves inside [root]; null when it resolves outside or not at all. */
-    private fun realPathInside(
-        path: Path,
-        root: Path,
-    ): Path? = runCatching { path.toRealPath() }.getOrNull()?.takeIf { it.startsWith(root.toRealPath()) }
 
     // Opens [file] NOFOLLOW_LINKS before reading size or bytes, so one pinned handle answers both and a swapped-in
     // symlink is refused (ADR-0047 rule 2, CWE-367). An ancestor-dir swap residual is accepted (ADR-0047).
@@ -298,49 +218,6 @@ object TarStreams {
         var mode = 0
         POSIX_MODE_BITS.forEach { (perm, bit) -> if (perm in perms) mode = mode or bit }
         return mode
-    }
-
-    // The entries of [dir] an upload walk visits, each with its [prefix]-joined name: real ones
-    // first, then symlinks, each group by name. Shared with the ssh `WorkspaceSync` upload.
-    internal fun walkEntries(
-        dir: Path,
-        prefix: String,
-        excludes: List<String>,
-    ): List<Pair<Path, String>> =
-        dir
-            .listDirectoryEntries()
-            // The symlink flag is read once so a flip mid-sort cannot break the comparator; it pins
-            // only the order, and handling re-stats each entry safely either way.
-            .map { it to Files.isSymbolicLink(it) }
-            .sortedWith(compareBy({ it.second }, { it.first.name }))
-            .map { (entry, _) -> entry to if (prefix.isEmpty()) entry.name else "$prefix/${entry.name}" }
-            .filterNot { (entry, entryName) -> isExcluded(excludes, entryName, entry.name) }
-
-    // Whether the walk skips [name] at [entryName]: a `/`-prefixed exclude matches that
-    // root-anchored path, any other the bare name. Shared with the ssh upload.
-    internal fun isExcluded(
-        excludes: List<String>,
-        entryName: String,
-        name: String,
-    ): Boolean =
-        excludes.any {
-            if (it.startsWith("/")) {
-                it.length == entryName.length + 1 && it.regionMatches(1, entryName, 0, entryName.length)
-            } else {
-                it == name
-            }
-        }
-
-    // What the walk reads for [entry]: the entry, or a symlink's target when it stays inside
-    // [root]; null when the link escapes or cannot be resolved. Shared with the ssh upload.
-    internal fun containedSource(
-        entry: Path,
-        root: Path,
-    ): Path? {
-        if (!Files.isSymbolicLink(entry)) return entry
-        val real = runCatching { entry.toRealPath() }.getOrNull()
-        val contained = real != null && runCatching { real.startsWith(root.toRealPath()) }.getOrDefault(false)
-        return if (contained) real else null
     }
 
     // Resolve a remote-supplied entry name against [base], rejecting anything not strictly

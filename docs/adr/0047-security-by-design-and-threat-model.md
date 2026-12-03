@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-21
 deciders: Lukáš Vlk
-amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01
+amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03
 ---
 # ADR-0047: Security is a design input, and these are the boundaries it defends
 
@@ -199,6 +199,10 @@ corresponding row.
 2026-09-30: the ssh runner's SFTP upload walk (`WorkspaceSync.uploadDirInto` and
 `uploadFile`) opens each file once with `NOFOLLOW_LINKS` as `addFile` does, and
 its remaining ancestor-swap residual is covered by the same decision.
+
+> **Amendment (2026-12-03) — one walk for both transports.** Both walks named above are now
+> `UploadWalk.entries`, which `TarStreams.pack` and the SFTP upload share
+> ([ADR-0042](0042-runner-extra-uploads.md), amendment 2026-12-03); the residual is unchanged.
 
 ## Amendment (2026-09-30): the tar extract walk's ancestor-swap residual is accepted too
 
