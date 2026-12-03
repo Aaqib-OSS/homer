@@ -1,0 +1,21 @@
+# CI's E2E job layers this over docker-compose.e2e.yml: each image build starts from the Gradle dependency cache
+# the job restored, as build context `gradle-home` (ADR-0084). A local run leaves it out and resolves as before.
+x-app-gradle-home: &app-gradle-home
+  additional_contexts:
+    gradle-home: ${E2E_GRADLE_HOME:?set E2E_GRADLE_HOME to the restored Gradle dependency cache}/app
+
+services:
+  homer-backend:
+    build: *app-gradle-home
+  homer-runner:
+    build: *app-gradle-home
+  homer-runner-crash:
+    build: *app-gradle-home
+  homer-runner-affinity-a:
+    build: *app-gradle-home
+  homer-runner-affinity-b:
+    build: *app-gradle-home
+  e2e-runner:
+    build:
+      additional_contexts:
+        gradle-home: ${E2E_GRADLE_HOME:?set E2E_GRADLE_HOME to the restored Gradle dependency cache}/e2e

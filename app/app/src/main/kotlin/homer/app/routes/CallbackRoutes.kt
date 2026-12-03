@@ -101,7 +101,7 @@ private fun Route.callbackQuestionRoutes(deps: CallbackDeps) {
                 val result =
                     questionsService.awaitAnswer(id, waitSec)
                         ?: throw QuestionNotFoundException(id)
-                call.respond(result.toResponse())
+                call.respond(result.toResponse(dispatchService.maskedAnswer(result)))
             }
         }
     }

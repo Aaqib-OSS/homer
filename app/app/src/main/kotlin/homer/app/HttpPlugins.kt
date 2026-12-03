@@ -119,6 +119,9 @@ fun Application.configureCors(allowedOrigins: List<String>) {
         // finished artifact as still streaming.
         exposeHeader(HomerHeaders.FILE_COMPLETE)
         exposeHeader(HomerHeaders.PROCESS_STATUS)
+        // Non-safelisted too: a cross-origin stream consumer reads the `Retry-After` hint off a
+        // refused (`429`) SSE open to know when to retry.
+        exposeHeader(HttpHeaders.RetryAfter)
 
         // Credentials only with pinned origins: anyHost() plus credentials reflects any Origin.
         // See ADR-0016.

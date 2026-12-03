@@ -130,6 +130,13 @@ function intAtLeast(raw: string | null, min: number): number | undefined {
   return Number.isNaN(parsed) || parsed < min ? undefined : parsed;
 }
 
+/** A run id is a positive safe integer; `abc`, `0`, `-1`, `1.5` and `1e3` are not. */
+export function parseProcessId(raw: string): number | null {
+  if (!/^[1-9]\d*$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
 /** The comma-joined `tag` value as trimmed, non-empty, de-duplicated tags. */
 function tagFilters(raw: string | null): string[] {
   return [...new Set(splitCommaList(raw))];

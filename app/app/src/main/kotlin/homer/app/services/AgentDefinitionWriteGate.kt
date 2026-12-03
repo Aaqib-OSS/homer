@@ -61,7 +61,7 @@ internal class AgentDefinitionWriteGate(
                     add("Invalid agent name '${agent.name}': only letters, digits, '-', '_' allowed")
                 }
                 if (agent.commands.isEmpty()) add("Agent must have at least one command")
-                sysEnvAllowlist.refusal(agent.env)?.let { add("Agent '${agent.name}' $it") }
+                sysEnvAllowlist.refusal(agent)?.let { add("Agent '${agent.name}' $it") }
             }
         } catch (e: Exception) {
             logger.debug("Agent definition rejected: {}", e.message)

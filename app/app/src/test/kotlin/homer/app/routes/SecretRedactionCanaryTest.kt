@@ -94,6 +94,10 @@ class SecretRedactionCanaryTest {
         val questionId: String,
         val dispatchId: Int,
         val continuationId: Int,
+        /** The dispatch-bound question whose answer is the canary under the target's `secret: true` input. */
+        val answeredQuestionId: String,
+        /** The asking run's callback token, which the two `RUN_CALLBACK` rows probe with. */
+        val callbackToken: String,
     )
 
     @Test
@@ -134,13 +138,25 @@ class SecretRedactionCanaryTest {
     }
 
     @Test
-    fun `no served response body carries the secret-input or SYSENV canary`() =
+    fun `no served response body or log line carries the secret-input or SYSENV canary`() =
         testApplication {
             val canary = seedCanaryRun()
             val served = CANARY_ROUTES.filter { it.payload != null && it.payload != CanaryPayload.SSE }
             assertTrue(served.isNotEmpty(), "the sweep must probe something")
-            val failures = served.mapNotNull { row -> probe(row, canary) }
+            // The probes are what the server writes to the log, so the capture brackets them alone.
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            val root = LoggerFactory.getLogger(LogbackLogger.ROOT_LOGGER_NAME) as LogbackLogger
+            root.addAppender(appender)
+            val failures =
+                try {
+                    served.mapNotNull { row -> probe(row, canary) }
+                } finally {
+                    root.detachAppender(appender)
+                    appender.stop()
+                }
             assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+            val log = appender.list.joinToString("\n") { it.formattedMessage }
+            assertTrue(canaries.none { it in log }, "the server log leaked a canary: ${preview(log)}")
         }
 
     @Test
@@ -336,18 +352,25 @@ class SecretRedactionCanaryTest {
         val processes = app.get<ProcessManager>()
         val watched = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))
         val questions = app.get<QuestionsService>()
-        questions.registerProcess(watched, CANARY_AGENT)
+        val callbackToken = questions.registerProcess(watched, CANARY_AGENT)
         val question = questions.ask(watched, "Proceed?")
         val dispatch =
             app
                 .get<DispatchService>()
                 .create(watched, "Pick?", emptyList(), CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null)
+        // A dispatch-bound answer that becomes the target's `secret: true` input: the questions list must
+        // serve it masked, or the canary reaches the sweep through this row (ADR-0052).
+        val answered =
+            app
+                .get<DispatchService>()
+                .create(watched, "Which token?", emptyList(), CANARY_AGENT, "canary", emptyMap(), null)
+        questions.answer(answered.questionId, secretCanary)
         val watchedToo = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))
         val continuation =
             app
                 .get<ContinuationService>()
                 .create(watched, watchedToo, CANARY_AGENT, mapOf("canary" to secretCanary), "result", null, null)
-        return Canary(processId, watched, question.id, dispatch.dispatchId, continuation)
+        return Canary(processId, watched, question.id, dispatch.dispatchId, continuation, answered.questionId, callbackToken)
     }
 
     /**
@@ -425,11 +448,12 @@ class SecretRedactionCanaryTest {
         row: CanaryRoute,
         canary: Canary,
     ): String? {
+        val bearer = if (row.auth == CanaryAuth.RUN_CALLBACK) canary.callbackToken else ADMIN_TOKEN
         val (status, body) =
             send(
                 row.route.substringBefore(' '),
                 fill(row.target ?: row.route.substringAfter(' '), canary),
-                ADMIN_TOKEN,
+                bearer,
                 row.body?.let { fill(it, canary) },
                 readBody = true,
             )
@@ -461,11 +485,60 @@ class SecretRedactionCanaryTest {
         assertTrue(mcpToolFailed("""{"jsonrpc":"2.0","id":1,"result":{"isError":true}}"""))
         assertFalse(mcpToolFailed("""{"jsonrpc":"2.0","id":1,"result":{"content":[]}}"""))
         assertFalse(mcpToolFailed("""{"id":1,"error":"a stored run error"}"""))
+        // `/mcp/questions` answers in SSE mode: a failure framed inside the `data:` envelope is one too.
+        assertTrue(
+            mcpToolFailed(
+                """event: message
+data: {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad"}}
+
+: heartbeat
+
+""",
+            ),
+        )
+        assertTrue(mcpToolFailed("""data: {"jsonrpc":"2.0","id":1,"result":{"isError":true}}"""))
+        assertFalse(
+            mcpToolFailed(
+                """event: message
+data: {"jsonrpc":"2.0","id":1,"result":{"content":[]}}
+
+""",
+            ),
+        )
+        // A reply split across two `data:` lines of one frame is still one message.
+        assertTrue(
+            mcpToolFailed(
+                """data: {"jsonrpc":"2.0","id":1,
+data: "error":{"code":-32602,"message":"bad"}}
+
+""",
+            ),
+        )
     }
 
-    /** Whether [body] is a JSON-RPC `error` reply or a tool result flagged `isError`; both still answer `200`. */
-    private fun mcpToolFailed(body: String): Boolean {
-        val reply = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return false
+    /**
+     * Whether [body] is a JSON-RPC `error` reply or a tool result flagged `isError`; both still answer `200`.
+     * The `/mcp/questions` row answers in SSE mode, so its `data:` frames are unwrapped first — otherwise a
+     * failure reply framed as SSE parses as nothing and the guard passes without having read the answer.
+     */
+    private fun mcpToolFailed(body: String): Boolean = sseJsonMessages(body).any(::jsonRpcReplyFailed)
+
+    /** [body]'s JSON-RPC messages: one per SSE frame's `data:` lines when it is SSE-framed, else the body alone. */
+    private fun sseJsonMessages(body: String): List<String> {
+        val messages =
+            body.trim().split(Regex("\n\r?\n")).mapNotNull { frame ->
+                frame
+                    .lineSequence()
+                    .filter { it.startsWith("data:") }
+                    .joinToString("\n") { it.removePrefix("data:").trim() }
+                    .takeIf { it.isNotEmpty() }
+            }
+        return messages.ifEmpty { listOf(body.trim()) }
+    }
+
+    /** Whether [message] is a JSON-RPC `error` reply or a tool result flagged `isError`. */
+    private fun jsonRpcReplyFailed(message: String): Boolean {
+        val reply = runCatching { json.parseToJsonElement(message).jsonObject }.getOrNull() ?: return false
         val flagged = (reply["result"] as? JsonObject)?.get("isError")?.jsonPrimitive?.boolean == true
         return flagged || ("jsonrpc" in reply && "error" in reply)
     }
@@ -596,6 +669,7 @@ class SecretRedactionCanaryTest {
                 "{processId}" to "${canary.processId}",
                 "{watchedId}" to "${canary.watchedId}",
                 "{questionId}" to canary.questionId,
+                "{answeredQuestionId}" to canary.answeredQuestionId,
                 "{dispatchId}" to "${canary.dispatchId}",
                 "{continuationId}" to "${canary.continuationId}",
                 "{agentName}" to CANARY_AGENT,

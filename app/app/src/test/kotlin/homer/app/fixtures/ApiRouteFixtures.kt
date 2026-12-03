@@ -12,6 +12,8 @@ import homer.app.routes.apiV1Routes
 import homer.app.routes.callbackDeps
 import homer.app.routes.callbackRoutes
 import homer.app.services.Authorizer
+import homer.app.services.DispatchService
+import homer.app.services.QuestionsService
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
@@ -29,6 +31,7 @@ import io.ktor.server.auth.authenticate
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 
@@ -42,6 +45,9 @@ internal fun ApplicationTestBuilder.mountApiV1Routes(stubDeps: ApiDeps.() -> Uni
             // Unauthenticated, no grants, as in unsecured-mode production: every Authorizer check passes.
             // Tests of grants enforcement stub `authorizer` themselves.
             every { authorizer } returns Authorizer(emptyMap(), emptyMap(), enabled = false)
+            // The questions list masks through this service; a bare relaxed mock would blank every answer.
+            // Tests of masking stub a real one.
+            every { dispatchService } returns passthroughDispatchService()
             stubDeps()
         }
     application {
@@ -62,7 +68,12 @@ internal fun ApplicationTestBuilder.mountApiV1Routes(stubDeps: ApiDeps.() -> Uni
  * 404/409/429 via HomerException subclasses, matching production wiring.
  */
 internal fun ApplicationTestBuilder.mountCallbackRoutes(stubDeps: ApiDeps.() -> Unit = {}): ApiDeps {
-    val deps = mockk<ApiDeps>(relaxed = true, block = stubDeps)
+    val deps =
+        mockk<ApiDeps>(relaxed = true) {
+            // The answer poll masks through this service; a bare relaxed mock would blank every answer.
+            every { dispatchService } returns passthroughDispatchService()
+            stubDeps()
+        }
     application {
         configureStatusPages()
         routing {
@@ -72,6 +83,17 @@ internal fun ApplicationTestBuilder.mountCallbackRoutes(stubDeps: ApiDeps.() -> 
     }
     return deps
 }
+
+/**
+ * A [DispatchService] whose answer masking is the identity: the question's own answer, what a plain
+ * question is served with. Route tests that do not exercise dispatch masking stub the service this way
+ * instead of building a real one.
+ */
+internal fun passthroughDispatchService(): DispatchService =
+    mockk(relaxed = true) {
+        coEvery { maskedAnswer(any<QuestionsService.Question>()) } answers { firstArg<QuestionsService.Question>().answer }
+        every { maskedAnswer(any<QuestionsService.Question>(), any()) } answers { firstArg<QuestionsService.Question>().answer }
+    }
 
 /** The production [Authorizer] for a bearer-only config holding [tokens]. */
 internal fun authorizerFor(tokens: Map<String, TokenConfig>): Authorizer =

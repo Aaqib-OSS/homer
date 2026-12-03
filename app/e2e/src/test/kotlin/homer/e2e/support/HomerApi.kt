@@ -5,6 +5,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -62,6 +63,30 @@ object HomerApi {
 
     /** The last completed agent scan's load errors; admin-only, and no credential gets the `401`. */
     suspend fun agentLoadErrors(): LoadErrors = decode(E2e.client.get("/api/v1/agents/load-errors"))
+
+    private var agentNameCounter = 0
+
+    /** Unique per run: agent dirs persist in the volume between suite runs without `down -v`. */
+    fun uniqueAgentName(prefix: String): String {
+        agentNameCounter += 1
+        return "e2e-$prefix-${System.currentTimeMillis()}-$agentNameCounter"
+    }
+
+    /** Fire `POST /api/v1/agents` and return the raw response (callers assert the code). */
+    suspend fun createAgent(name: String): HttpResponse =
+        E2e.client.post("/api/v1/agents") {
+            setBody(TextContent("""{"name":${E2e.json.encodeToString(name)}}""", ContentType.Application.Json))
+        }
+
+    /** Fire `PUT /api/v1/agents/{agent}/files/{path}` and return the raw response (callers assert the code). */
+    suspend fun putFile(
+        agent: String,
+        path: String,
+        content: String,
+    ): HttpResponse =
+        E2e.client.put("/api/v1/agents/$agent/files/$path") {
+            setBody(TextContent("""{"content":${E2e.json.encodeToString(content)}}""", ContentType.Application.Json))
+        }
 
     suspend fun questions(
         status: String? = null,

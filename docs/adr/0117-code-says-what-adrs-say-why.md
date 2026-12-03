@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-19
 deciders: Lukáš Vlk
 consulted: ADR-0047, ADR-0082
-amended: 2026-11-20, 2026-11-21
+amended: 2026-11-20, 2026-11-21, 2026-12-01
 ---
 
 # ADR-0117: Code says what, ADRs say why
@@ -133,6 +133,13 @@ The rollout is a ratchet, as in ADR-0082:
 - A budget more than its slack above the count fails as stale, naming the value to lower it to. The
   slack is 5% of the budget, rounded up, at least 1.
 - Budgets only go down. The cleanup issues #345–#350 lower them.
+
+> **Amendment (2026-12-01) — a suppression an accepted ADR mandates may raise the affected area's
+> `suppression` budget by the minimum needed, one finding at a time.** "Budgets only go down" is
+> the rule for drift; it does not cover a suppression the code cannot fix. When a contract in
+> another accepted ADR forces the suppression (here `homer_fanout`'s keyword signature is frozen
+> public API per ADR-0105, so it carries `# noqa: PLR0913`, raising `suppression.python` from 4 to
+> 5), the budget rises by that minimum and this ADR records the exception.
 
 `CommentHygieneTest` and the `@Suppress` and `eslint-disable` budgets are deleted. `comment-policy`
 replaces them.

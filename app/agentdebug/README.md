@@ -126,11 +126,11 @@ Execute agent commands locally.
 
 `validate` exits 1 when the agent is not found or schema validation fails,
 and exits 0 when it passes. `run` exits 1 if a command fails (non-zero exit
-without `continueIfFail`), a `when` predicate fails to evaluate, or `--cmd N`
-names an index outside `0..count-1` — that last one fails before anything
-runs, with an error naming the valid range (the range is omitted when the
-agent has no commands); `run` exits 0 otherwise,
-including when commands were skipped.
+without `continueIfFail` and not the command's `finishExitCode`), a `when`
+predicate fails to evaluate, or `--cmd N` names an index outside
+`0..count-1` — that last one fails before anything runs, with an error naming
+the valid range (the range is omitted when the agent has no commands); `run`
+exits 0 otherwise, including when commands were skipped.
 
 Commands with a `when:` predicate are evaluated before each real run (dry-run
 only prints the predicate, never evaluates it): a false predicate prints
@@ -221,7 +221,8 @@ either is missing, the agent is skipped and an error is printed to stderr.
 
 Agents are listed by `name`; one without a `description` shows only the
 command count, a multi-line `description` is printed as written, and an agent
-with a `cron` schedule gets `, cron: <expression>` after its command count.
+with a `cron` schedule gets `, cron: <expression>` after its command count,
+plus `, schedule off` when the schedule is switched off with `cron.enabled`.
 
 ### validate
 
@@ -289,6 +290,13 @@ which demonstrates `[ENV ]` lines printed for `resultEnvParam` captures and
 ─────────────────────────────────────────────────────
 [INFO] Done: 5 executed, 0 skipped
 ```
+
+A captured `[ENV ]` value is screened like every other run sink: one that came
+from a declared `secret: true` input or an `@SYSENV:` value prints as `***`.
+A command exiting with its `finishExitCode` ends the run there with
+`[INFO] finishExitCode=N reached. Finishing run.`, the remaining commands not
+executed and `run` still exiting 0, as on the server; a command with
+`continueIfFail: true` is not stopped by its `finishExitCode`.
 
 The `[INFO] Env: ...` counts are input counts only (`global`/`agent`/`input`
 tally `globalEnv`/agent `env`/`--input` file entries) — the total is the
@@ -386,5 +394,5 @@ A `docker exec -e VAR=...` value reaches commands only if `VAR` is on
 - Langfuse prompts are not available (placeholder text is used)
 - No lock management or parallel runs control
 - Authentication not required (running locally)
-- Telemetry exports to the local log only (no Langfuse); declared `secret: true` inputs and `@SYSENV:` values (agent `env:` and `globalEnv`) are still redacted in spans, log lines and `--dry-run` output
+- Telemetry exports to the local log only (no Langfuse); declared `secret: true` inputs and `@SYSENV:` values (agent `env:` and `globalEnv`) are still redacted in spans, log lines, captured `[ENV ]` output and `--dry-run` output
 - The questions tooling is not available: no `homer-ask` helper on `PATH`, and `HMR_CALLBACK_TOKEN` / `HMR_MCP_CONFIG` are unset

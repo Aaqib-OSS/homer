@@ -199,45 +199,6 @@ class DebugAgentRunner(
         }
     }
 
-    /** The run's counters, fed one [StepOutcome] per command. */
-    private class RunTally {
-        var executed = 0
-        var skipped = 0
-        var hadError = false
-
-        /** Counts [outcome]; true when it stops the run. */
-        fun record(outcome: StepOutcome): Boolean =
-            when (outcome) {
-                StepOutcome.EXECUTED -> {
-                    executed++
-                    false
-                }
-
-                StepOutcome.SKIPPED -> {
-                    skipped++
-                    false
-                }
-
-                StepOutcome.PRINTED -> {
-                    false
-                }
-
-                StepOutcome.FAILED -> {
-                    executed++
-                    hadError = true
-                    true
-                }
-
-                StepOutcome.ABORTED -> {
-                    hadError = true
-                    true
-                }
-            }
-    }
-
-    /** How one command of the run ended, for the counters and the stop decision in [run]. */
-    private enum class StepOutcome { EXECUTED, SKIPPED, PRINTED, FAILED, ABORTED }
-
     private suspend fun runCommand(
         i: Int,
         cmd: Command,
@@ -357,17 +318,34 @@ class DebugAgentRunner(
         val durationSec = (System.currentTimeMillis() - startMs) / 1000.0
         println("[CMD $i] exit=${finalResult.exitCode}  duration=${durationSec}s")
 
-        // Apply resultEnvParam
+        // Apply resultEnvParam; the raw values still reach the workspace, only the printed line is screened (CWE-532).
         val envFromResult = ResultToEnvMapper(finalResult).mapToEnv(cmd.resultEnvParam)
+        val redactor = SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames)
         envFromResult.forEach { (key, value) ->
-            println("[ENV ] $key=$value")
+            println("[ENV ] $key=${redactor.redact(value)}")
         }
         if (envFromResult.isNotEmpty()) {
             workspace.appendToEnv(envFromResult)
         }
 
-        if (finalResult.exitCode != 0 && !cmd.continueIfFail) {
-            println("[ERROR] Command failed with exit=${finalResult.exitCode}. Stopping.")
+        return stopOutcome(cmd, finalResult.exitCode)
+    }
+
+    /**
+     * The outcome [exitCode] forces on [cmd]'s run: `FINISHED` at its `finishExitCode`, `FAILED` on an
+     * unhandled non-zero exit, else `EXECUTED`. Mirrors `AgentExecutor`'s `finishRun = !continueIfFail && isFinishCode`.
+     */
+    private fun stopOutcome(
+        cmd: Command,
+        exitCode: Int,
+    ): StepOutcome {
+        val isFinishCode = cmd.finishExitCode != null && exitCode == cmd.finishExitCode
+        if (!cmd.continueIfFail && isFinishCode) {
+            println("[INFO] finishExitCode=$exitCode reached. Finishing run.")
+            return StepOutcome.FINISHED
+        }
+        if (exitCode != 0 && !cmd.continueIfFail) {
+            println("[ERROR] Command failed with exit=$exitCode. Stopping.")
             return StepOutcome.FAILED
         }
         return StepOutcome.EXECUTED
@@ -444,3 +422,47 @@ class DebugAgentRunner(
         reader.flushRemaining(path.readText())
     }
 }
+
+/** The run's counters, fed one [StepOutcome] per command. */
+private class RunTally {
+    var executed = 0
+    var skipped = 0
+    var hadError = false
+
+    /** Counts [outcome]; true when it stops the run. */
+    fun record(outcome: StepOutcome): Boolean =
+        when (outcome) {
+            StepOutcome.EXECUTED -> {
+                executed++
+                false
+            }
+
+            StepOutcome.SKIPPED -> {
+                skipped++
+                false
+            }
+
+            StepOutcome.PRINTED -> {
+                false
+            }
+
+            StepOutcome.FAILED -> {
+                executed++
+                hadError = true
+                true
+            }
+
+            StepOutcome.ABORTED -> {
+                hadError = true
+                true
+            }
+
+            StepOutcome.FINISHED -> {
+                executed++
+                true
+            }
+        }
+}
+
+/** How one command of the run ended, for the counters and the stop decision in `DebugAgentRunner.run`. */
+private enum class StepOutcome { EXECUTED, SKIPPED, PRINTED, FAILED, ABORTED, FINISHED }

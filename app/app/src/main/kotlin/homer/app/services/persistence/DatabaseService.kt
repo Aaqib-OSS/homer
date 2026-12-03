@@ -115,6 +115,12 @@ class DatabaseService(
             )
             rawStatement { st ->
                 val current = st.executeQuery("PRAGMA user_version").use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+                if (current > SCHEMA_VERSION) {
+                    throw IllegalStateException(
+                        "Database schema version $current is newer than this Homer's $SCHEMA_VERSION; " +
+                            "run the newer release or restore a backup taken before the upgrade",
+                    )
+                }
                 if (current < SCHEMA_VERSION) {
                     upgradeSchema(st, current)
                     st.execute("PRAGMA user_version = $SCHEMA_VERSION")
@@ -135,18 +141,25 @@ class DatabaseService(
         }.onFailure { logger.warn("PRAGMA optimize failed: {}", it.message) }
     }
 
-    /** Runs [optimize] every [intervalMs] until [close]. */
+    /** Runs [optimize] every [intervalMs] until [stopMaintenance] or [close]. */
     fun startMaintenance(
         scope: CoroutineScope,
         intervalMs: Long = OPTIMIZE_INTERVAL_MS,
-    ) {
-        maintenance =
+    ): Job {
+        val started =
             scope.launch(ioDispatcher) {
                 while (isActive) {
                     delay(intervalMs)
                     optimize()
                 }
             }
+        maintenance = started
+        return started
+    }
+
+    /** Cancels the hourly loop before the shutdown drain, which would otherwise join it. [close] cancels it too. See ADR-0102. */
+    fun stopMaintenance() {
+        maintenance?.cancel()
     }
 
     fun close() {

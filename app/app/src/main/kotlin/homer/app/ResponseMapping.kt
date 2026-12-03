@@ -207,7 +207,9 @@ fun Dispatch.toResponse(redactedParams: Map<String, String>): DispatchResponse =
 fun Dispatch.toSummary(): DispatchSummary =
     DispatchSummary(id = id, agentName = agentName, status = status.name, dispatchedProcessId = dispatchedProcessId, error = error)
 
-fun QuestionsService.Question.toResponse(): QuestionResponse =
+/** [answer] must come from `DispatchService.maskedAnswer`: a dispatch-bound answer is the target run's secret
+ * input, and the raw value may not leave the server. See ADR-0052. */
+fun QuestionsService.Question.toResponse(answer: String?): QuestionResponse =
     QuestionResponse(
         id = id,
         processId = processId,
@@ -220,7 +222,10 @@ fun QuestionsService.Question.toResponse(): QuestionResponse =
         answeredAt = answeredAt,
     )
 
-fun QuestionsService.Question.toResponse(dispatch: DispatchSummary?): QuestionResponse = toResponse().copy(dispatch = dispatch)
+fun QuestionsService.Question.toResponse(
+    answer: String?,
+    dispatch: DispatchSummary?,
+): QuestionResponse = toResponse(answer).copy(dispatch = dispatch)
 
 fun RunMessage.toResponse(): RunMessageResponse =
     RunMessageResponse(

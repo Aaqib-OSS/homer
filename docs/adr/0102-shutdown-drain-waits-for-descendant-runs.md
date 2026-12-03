@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-10
 deciders: Lukáš Vlk
 consulted: ADR-0020, ADR-0047, ADR-0058, ADR-0066, ADR-0083, ADR-0092
-amended: 2026-11-21
+amended: 2026-11-21, 2026-12-01
 ---
 
 # ADR-0102: The shutdown drain re-reads the run jobs it joins, admits the runs they start, and stops the consumers last
@@ -84,6 +84,20 @@ admission plus a `503` refusal**.
   full `shutdownDrainSec` and log a timeout warning for work no run ever owed. An explicit registry
   was weighed and rejected: it is a second place run starts must register, and a start that forgets
   to fails silently in the opposite direction — a run lost at exit instead of a slow shutdown.
+
+  > **Amendment (2026-12-01) — the four startup sweeps are scope children.** The workspace purge,
+  > database maintenance, dispatch and continuation sweeps start on the application scope, not on an
+  > inline scope of their own, and each is stopped before the drain begins (database maintenance with
+  > the new `stopMaintenance()`; `close()` still cancels it). A fifth sweep added the same way is
+  > therefore cancelled with the scope, so nothing outlives it. Parentage is not an exemption from
+  > the invariant above, though: the drain joins every child it does not find in `excluded`, so each
+  > sweep's `stop()` (or `stopMaintenance()`) must still run before it — a sweep whose stop is
+  > dropped burns the whole `shutdownDrainSec` window on a loop that never ends. Stop-before-drain
+  > rather than `excluded` is deliberate, not incidental: the sweeps owe no work during shutdown —
+  > every due row, purge and expiry is swept again at the next boot's reconciliation — so stopping
+  > them early keeps their writes out of the drain window, and only the consumer loops earn the
+  > `excluded` treatment, because a run already queued for a static runner must still be claimed
+  > until the drain ends.
 - **The consumers.** `RunnerRegistry.consumerJobs()` exposes the consumer and heartbeat-sweeper loops
   `start` launched, and the drain excludes them from what it joins — their `while (isActive)` loops
   never complete on their own, so counting them would make every drain burn its whole budget.
@@ -115,6 +129,10 @@ admission plus a `503` refusal**.
   consumers stop, and the database closes last (ADR-0020). `MaintenanceModeService.stop()` stays before
   the drain, so a start already parked at the gate is failed with its wait-timeout error instead of
   holding a request for the whole window.
+
+  > **Amendment (2026-12-01) — database maintenance stops before the drain.** `DatabaseService.stopMaintenance()`
+  > joins the `stop()` calls above, ahead of the drain: the hourly loop never ends on its own, so leaving
+  > it to `close()` — which runs after the drain — would make every shutdown burn the whole window.
 
 **Why not the others:**
 

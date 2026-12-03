@@ -195,7 +195,7 @@ llmPrice:
 | `langfuse` | `LangfuseConfig` | No | empty | Langfuse integration configuration |
 | `globalEnv` | `Map<String, String>` | No | `{}` | Global environment variables for all processes; a run on an `ssh` or `kubernetes` runner fails on a key that is not a shell identifier (`^[A-Za-z_][A-Za-z0-9_]*$`) |
 | `parentEnvAllowlist` | `List<String>` | No | `["PATH","HOME","LANG","TZ"]` | Host JVM env keys layered under `globalEnv` for the `local` runner only — remote runners never receive them — see [`parentEnvAllowlist`](#parentenvallowlist) |
-| `agentSysEnvAllowlist` | `List<String>` | No | `[]` | Host variable names an agent's `env` may reference with `@SYSENV:`, beside the names `globalEnv` already references; an agent naming any other variable fails to load — see [`agentSysEnvAllowlist`](#agentsysenvallowlist) |
+| `agentSysEnvAllowlist` | `List<String>` | No | `[]` | Host variable names an agent's `env` or `cron.enabled` may reference with `@SYSENV:`, beside the names `globalEnv` already references; an agent naming any other variable fails to load — see [`agentSysEnvAllowlist`](#agentsysenvallowlist) |
 | `openTelemetryExport` | `OpenTelemetryExport` | No | `LANGFUSE` | OpenTelemetry export destination |
 | `runners` | `Map<String, RunnerConfig>` | No | `{}` | Named pluggable execution backends — see [Runners](#runners-pluggable-execution-backends) |
 | `costLimits` | `CostLimits` | No | `{}` | Soft caps on LLM harness spend (`claude`, `codex`, `opencode`) — see [Cost Limits](#cost-limits) |
@@ -1874,6 +1874,11 @@ databasePath: "./homer.db"
 - The file (and its WAL sidecar files) is created automatically if absent.
 - The value supports `@SYSENV:VAR_NAME` resolution, like other config secrets.
 - Relative paths are resolved from Homer's current working directory at startup.
+- **Newer schema refused:** a database whose schema version is newer than this
+  binary's — an older release started over an upgraded database, typically
+  after a rollback — fails startup with a message naming both versions, instead
+  of opening tables whose shape it does not know. Run the newer release, or
+  restore a backup taken before the upgrade.
 - **Restart semantics:** process records and questions survive restarts. On
   boot, any process still `CREATED`/`WORKING` from a previous run — whose
   driving coroutine is gone — is marked **`UNKNOWN`** (a terminal status) and
@@ -2193,11 +2198,11 @@ See [ADR-0065](../docs/adr/0065-remote-runner-env-composition.md) for the ration
 
 ### `agentSysEnvAllowlist`
 
-The host variable names an agent definition's `env` may reference with
-`@SYSENV:`. An agent definition is not operator-owned the way this file is: a
-caller holding the `edit` grant writes it through the agent-file API, so without
-this list a definition alone could pull any variable in Homer's environment into
-the agent's runs, on any runner. The names
+The host variable names an agent definition's `env` — or its `cron.enabled` —
+may reference with `@SYSENV:`. An agent definition is not operator-owned the way
+this file is: a caller holding the `edit` grant writes it through the agent-file
+API, so without this list a definition alone could pull any variable in Homer's
+environment into the agent's runs, on any runner. The names
 allowed are the ones listed here **plus** every host variable `globalEnv`
 already references with `@SYSENV:` — a variable the operator already hands to
 every agent stays usable from an agent's own `env`. The `globalEnv` keys do not
@@ -2856,7 +2861,7 @@ The retry handler opens a span named `agent_retry_request` with attribute `retry
 
 Four read-only SSE endpoints under `/api/v1/stream/*` stream realtime updates to clients. All require the same bearer authentication as other `/api/v1/*` endpoints. All emit a `: ping` comment line immediately on connect — flushing the response headers, which Netty otherwise defers until the first body byte — and every 15 seconds thereafter to keep idle connections open through proxies.
 
-**Concurrent streams are capped per caller.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints; a further stream request gets `429 Too Many Requests` without opening the stream.
+**Concurrent streams are capped per caller and server-wide.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints, and all callers together at most 1000; a further stream request gets `429 Too Many Requests` without opening the stream. The `429` is bodiless, `Cache-Control: no-store`, with `Retry-After: 1`. The server-wide slot is reserved first and rolled back when the per-caller cap refuses, rather than checked together with the per-caller count in one fused step: the fused form would put both counters behind one lock on the open path, so the reserve-and-rollback keeps the per-caller update lock-free at the cost of reserving a slot a refusal gives straight back — a refusal leaves neither count changed either way.
 
 **Single-instance only.** Events are broadcast in-process via a `MutableSharedFlow`; there is no cross-node pub/sub. Horizontal scaling (running multiple Homer replicas behind a load balancer) would require adding Redis/Kafka as a backplane — not currently supported.
 

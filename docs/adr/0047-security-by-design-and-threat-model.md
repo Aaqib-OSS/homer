@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-21
 deciders: Lukáš Vlk
-amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30
+amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01
 ---
 # ADR-0047: Security is a design input, and these are the boundaries it defends
 
@@ -526,6 +526,32 @@ Kubernetes sync-up and the upload-tar route the server serves — was rejected t
 ADR-0066 fix their transfer semantics, so only the download path this bound exists for passes the
 budget; the parameter stays optional and `pack` is unbounded where no caller sets it, including by
 count, as the 2026-11-26 amendment records.
+
+## Amendment (2026-12-01): the bounded evaluators stay two types
+
+Rule 4's executor bound exists twice, as `BoundedRegex` for author-supplied patterns and
+`BoundedJsonPath` for caller-supplied documents read through author-written paths. The two share
+one shape — a small daemon pool, a bounded queue whose overflow is shed, a timed `get`, a
+`cancel(true)` on timeout, and an unwrap that reads a cancelled worker as a timeout — and the
+shape is deliberately not extracted into a shared skeleton:
+
+- **What differs is the interrupt mechanism, which is the whole of the safety argument.** A regex
+  aborts through an `InterruptibleCharSequence` that throws on the next character read; a JsonPath
+  evaluation aborts through a provider that throws between array elements. Neither interruptible
+  wrapper belongs to the other evaluator, so a common skeleton could carry only the pool
+  bookkeeping — the part that is trivial — while the two interrupt paths, the part a reviewer must
+  read, stay split across the callers.
+- **The failure types are separate hierarchies** (`RegexTimeoutException` vs
+  `JsonPathTimeoutException`), so a caller cannot catch one evaluator's shed as the other's, and
+  the defaults differ (a match is 1 s, a document evaluation 5 s).
+- Both are `internal`, small (about a hundred lines each), and stable; a parameterized skeleton
+  would save roughly a hundred lines and cost every reader one indirection to follow the
+  concurrency argument.
+
+What the two must not do is drift on the mechanism itself: both clear the worker's interrupt flag
+at start and on completion, so a match or evaluation that outlives its cancel cannot fail the next
+submission on that thread as a phantom timeout (AR-18). That parity is what review checks, not the
+pool plumbing.
 
 ## Pros and Cons of the Options
 

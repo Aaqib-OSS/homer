@@ -17,8 +17,8 @@ private val logger = LoggerFactory.getLogger("homer.app.Application")
 
 /**
  * Joins the application scope's run jobs, re-reading the scope after each join, within [drainTimeout],
- * then closes the remaining runner sessions. [excluded] runner-consumer loops keep claiming queued
- * runs until the drain ends. See ADR-0102.
+ * then closes the remaining runner sessions. The startup sweeps are stopped before it, so only run jobs
+ * and cost settlements are joined; [excluded] consumer loops keep claiming until it ends. ADR-0102.
  */
 internal fun drainInFlightJobsThenCloseSessions(
     applicationScope: CoroutineScope,

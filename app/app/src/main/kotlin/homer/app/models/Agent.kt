@@ -11,7 +11,15 @@ import java.nio.file.FileSystems
 data class CronConfig(
     val expression: String,
     val timezone: String = "UTC",
-)
+    // The raw `enabled` as written: a literal boolean or one `@SYSENV:VAR` reference. Resolved at
+    // agent load, so only a loaded agent's `scheduled` is meaningful. See ADR-0037.
+    @Serializable(with = BooleanOrStringSerializer::class)
+    val enabled: String? = null,
+) {
+    /** Whether the scheduler fires this agent by itself; true unless the resolved [enabled] is false. */
+    @Transient
+    val scheduled: Boolean = enabled == null || enabled.equals("true", ignoreCase = true)
+}
 
 @Serializable
 data class Agent(

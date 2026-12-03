@@ -3,7 +3,7 @@ status: accepted
 date: 2026-10-12
 deciders: Lukáš Vlk
 consulted: ADR-0081
-amended: 2026-10-13, 2026-10-14, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-11, 2026-11-13, 2026-11-14, 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20, 2026-12-01
+amended: 2026-10-13, 2026-10-14, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-11, 2026-11-13, 2026-11-14, 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20, 2026-12-01, 2026-12-03
 ---
 
 # ADR-0082: Quality checks are reported first and made required one by one
@@ -79,6 +79,7 @@ into this gate as the `crap` check.
 | `architecture-console` | dependency-cruiser | `console/CLAUDE.md` layout and data flow |
 | `unused-console` | knip | unused files, exports, dependencies |
 | `duplication` | jscpd over both stacks' production code | DRY |
+| `duplication-tests` | jscpd over both stacks' tests, clones of 30 lines or more; added 2026-12-03, see the amendment below | DRY |
 | `diff-coverage` | changed lines vs. Kover and V8 coverage, threshold 80% per file | new code is tested |
 | `detekt` | detekt 2.0 `detektMain` (type-resolved) SARIF, coroutines / exceptions / potential-bugs rule sets plus the five unused-code rules of `style`; added 2026-10-13, unused-code rules 2026-11-16, see the amendments below | likely defects and dead code in code bodies |
 | `query-plans` | `EXPLAIN QUERY PLAN` of every distinct SQL statement production code ran in `:app:test`, on a fresh schema; added 2026-10-14, see the amendment below | `app/CLAUDE.md` § SQLite rules, rule 1 |
@@ -448,3 +449,8 @@ The `@Suppress` and `eslint-disable` budgets and their reason rules moved from `
 ## Amendment (2026-11-20): a real Kover coverage floor (GH #350)
 
 The Kover rule was `minBound(0)`, a floor nothing could fall under. Each backend module with tests now has a line-coverage floor, `koverMinLine` in its `gradle.properties`, one point under the coverage measured on 2026-11-20 rounded down to the whole percent: `app` 97 (measured 98.05), `homer-runner` 93 (94.4), `agentdebug` 90 (91.7). The point of headroom exists because `diff-coverage` asks only 80% of a PR's changed lines, so a floor at the measured value would block normal PRs. `kotlin-jvm.gradle.kts` reads it per module, so no module is held to another's floor; a module without the property (`utils`, `architecture`, `e2e`: no covered lines) gets no rule rather than a failing one. CI already runs `koverVerify`. Floors are raised by hand as coverage grows and are never lowered.
+
+## Amendment (2026-12-03): `duplication-tests` (GH #517)
+
+`duplication` leaves tests out, and tests are where copy-paste piled up (#258). `duplication-tests` runs the same jscpd scan over the tests of both stacks, `src/test/**/*.kt`, `*.test.ts` and `*.test.tsx`, as a check of its own, so a test clone never fails the required production check. Tests repeat their arrange blocks by design, so it counts a clone from 30 lines, not jscpd's default 5. It starts as `warn` with 9 clones on 2026-12-03.
+

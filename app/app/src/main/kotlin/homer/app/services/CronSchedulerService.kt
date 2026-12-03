@@ -68,21 +68,27 @@ internal class CronSchedulerService(
 
     fun getScheduleStatus(agent: Agent): ScheduleStatus? {
         val cron = agent.cron ?: return null
-        // Schedules are validated at agent load (AgentsService), so this should not
-        // throw; guard anyway so one bad agent can never 500 the whole agents listing.
-        val next =
-            try {
-                getNextRunTime(cron)?.toEpochSecond()
-            } catch (e: Exception) {
-                logger.error("Failed to compute next run time for agent '{}' (invalid schedule)", agent.name, e)
-                null
-            }
+        // A schedule that is off has no next fire; its past runs still report. See ADR-0080.
+        val next = if (cron.scheduled) nextRunOrNull(cron, agent.name) else null
         val last = lastRunMap[agent.name]
         return ScheduleStatus(next, last?.runAt, last?.processId)
     }
 
+    // Schedules are validated at agent load (AgentsService), so this should not throw;
+    // guard anyway so one bad agent can never 500 the whole agents listing.
+    private fun nextRunOrNull(
+        cron: CronConfig,
+        agentName: String,
+    ): Long? =
+        try {
+            getNextRunTime(cron)?.toEpochSecond()
+        } catch (e: Exception) {
+            logger.error("Failed to compute next run time for agent '{}' (invalid schedule)", agentName, e)
+            null
+        }
+
     internal suspend fun tick(now: ZonedDateTime) {
-        val due = agentsService.agents.values.filter { it.cron != null && matchesCronSafe(it, it.cron, now) }
+        val due = agentsService.agents.values.filter { isDue(it, now) }
         if (maintenanceMode.isEnabled()) {
             // Skipped, not queued: a tick that does not fire is never replayed (matching is
             // per minute), so a long maintenance window builds no backlog. See ADR-0092.
@@ -92,6 +98,15 @@ internal class CronSchedulerService(
             return
         }
         due.forEach { fireAgent(it, now) }
+    }
+
+    /** Whether [agent] is due at [now]: it declares a schedule, that schedule is on, and it matches. */
+    private fun isDue(
+        agent: Agent,
+        now: ZonedDateTime,
+    ): Boolean {
+        val cron = agent.cron ?: return false
+        return cron.scheduled && matchesCronSafe(agent, cron, now)
     }
 
     // Validated at load, but a throw inside the tick filter would terminate the

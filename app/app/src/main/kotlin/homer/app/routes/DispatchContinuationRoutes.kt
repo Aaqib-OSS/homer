@@ -5,11 +5,11 @@ import homer.app.exceptions.DispatchNotFoundException
 import homer.app.exceptions.ValidationException
 import homer.app.models.ContinuationListResponse
 import homer.app.models.DispatchListResponse
-import homer.app.redactStoredParams
 import homer.app.services.Continuation
 import homer.app.services.ContinuationStatus
 import homer.app.services.Dispatch
 import homer.app.services.DispatchStatus
+import homer.app.services.redactStoredParams
 import homer.app.toResponse
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall

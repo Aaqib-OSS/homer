@@ -3,6 +3,7 @@ package homer.app.infra
 import com.charleskorn.kaml.Yaml
 import homer.app.EnvConstants
 import homer.app.models.Agent
+import homer.app.models.CronConfig
 import kotlinx.serialization.json.Json
 import org.slf4j.Logger
 import java.nio.file.Files
@@ -96,7 +97,7 @@ internal class AgentScanner(
                 agent.copy(
                     name = validatedName,
                     env = resolvedEnv,
-                    cron = agent.cron.takeUnless { cronDisabled },
+                    cron = resolvedCron(agent.cron).takeUnless { cronDisabled },
                     writable = Files.isWritable(dir),
                     sysEnvBackedEnvNames = sysEnvBackedEnvNames,
                     sysEnvBackedEnvKeys = sysEnvBackedEnvKeys,
@@ -120,12 +121,16 @@ internal class AgentScanner(
     ): Pair<String, Boolean>? {
         val validatedName = validator.checkAgentName(agent, rel, errors) ?: return null
         val cronDisabled = validator.checkDefinition(agent, rel, errors) ?: return null
-        val refusal = sysEnvAllowlist.refusal(agent.env) ?: return validatedName to cronDisabled
+        val refusal = sysEnvAllowlist.refusal(agent) ?: return validatedName to cronDisabled
         val msg = "Agent '${agent.name}' in $rel $refusal; the agent is skipped."
         logger.error(msg)
         errors.add(msg)
         return null
     }
+
+    /** [cron] with its `enabled` reference resolved; `null` when the agent declares no schedule. */
+    private fun resolvedCron(cron: CronConfig?): CronConfig? =
+        cron?.let { it.copy(enabled = CronEnabled.resolve(it.enabled, sysEnvResolver)) }
 
     /** Reads and decodes [agentPath], refusing a file over the size cap; `null` = skip it. */
     private fun readAgent(

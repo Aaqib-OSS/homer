@@ -342,11 +342,14 @@ like the Questions badge it stays visible when the sidebar is collapsed.
 Navigate to **Schedules** from the sidebar (admin only) for an overview
 of every agent with a `cron` field: its cron expression, timezone, next
 run time, and last run (linking to that run's process detail page when
-one exists). Sorted by soonest next run.
+one exists). Sorted by soonest next run. A schedule switched off with
+`cron.enabled` shows an **Off** badge in the Next run cell instead of a
+time and sorts last.
 
 Each row's **Run** button fires that agent immediately through the same
 path a cron tick uses — source `cron`, owner `system:cron`, and no
-parameter prompt. A required input without a default never shows a Run
+parameter prompt. It stays available when the schedule is switched off
+with `cron.enabled`: manual runs are always allowed. A required input without a default never shows a Run
 button at all: such a schedule is refused when the agent is loaded, so
 the agent has no cron to list. A fire refused by the cost cap or the
 cooldown starts no run and is only logged, never surfaced — the dialog
@@ -412,8 +415,10 @@ detail page:
   field is always available
 - Open questions bound to a dispatch can be cancelled (with a confirmation
   prompt); cancelling expires the question and the target agent never starts
-- Answered questions show the submitted answer; questions whose run
-  ended unanswered grey out as **Expired**
+- Answered questions show the submitted answer (a dispatch-bound answer
+  whose `answerParam` is a `secret: true` input of the target shows `***`,
+  as on `/dispatches`); questions whose run ended unanswered grey out as
+  **Expired**
 - The panel updates live via the `question.asked` / `question.answered` /
   `question.expired` SSE events; answering an already-answered question
   (e.g. from a stale second window) surfaces an inline conflict notice
@@ -651,9 +656,9 @@ active one (one active at a time — not a merged dashboard).
   active one) if it should be signed out. Cookie sessions are per-origin in
   the browser, so switching back to an already-authed instance needs no re-login.
 - **Per-instance tokens** — bearer tokens are namespaced per instance
-  (`homer_auth_token::{instanceId}`) and deleted with the instance; a legacy
-  single-instance token is migrated into the seeded default instance on first
-  load, so upgrades don't log bearer users out.
+  (`homer_auth_token::{instanceId}`) and deleted with the instance. A token
+  the single-instance console left under the bare key is deleted on load, never
+  carried over, so its users sign in again.
 - **Backend setup for cross-origin** — each instance must allow the console
   origin in `server.corsAllowedOrigins`, and cookie-mode instances must run
   HTTPS with `cookieSameSite: none`. See

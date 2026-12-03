@@ -47,7 +47,6 @@ import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.request.path
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.koin.core.qualifier.named
@@ -409,6 +408,8 @@ private fun Application.subscribeShutdownDrain(
         // requests until their own wait expires, burning the whole drain window. See ADR-0092.
         background.maintenanceModeService.stop()
         background.workspacePurgeService.stop()
+        // Before the drain: the hourly loop never ends on its own, so joining it would burn the whole window. See ADR-0102.
+        databaseService.stopMaintenance()
         background.dispatchSweepService.stop()
         background.continuationSweepService.stop()
 
@@ -438,10 +439,10 @@ private fun Application.startBackgroundWork(
     runBlocking { get<StartupReconciliation>().reconcile() }
 
     background.cronSchedulerService.start()
-    background.workspacePurgeService.start(CoroutineScope(Dispatchers.Default))
-    databaseService.startMaintenance(CoroutineScope(Dispatchers.Default))
-    background.dispatchSweepService.start(CoroutineScope(Dispatchers.Default))
-    background.continuationSweepService.start(CoroutineScope(Dispatchers.Default))
+    background.workspacePurgeService.start(background.applicationScope)
+    databaseService.startMaintenance(background.applicationScope)
+    background.dispatchSweepService.start(background.applicationScope)
+    background.continuationSweepService.start(background.applicationScope)
     background.runnerRegistry.start(background.applicationScope)
     runBlocking { get<KubernetesRunnerStartupSweep>().sweep() }
 }

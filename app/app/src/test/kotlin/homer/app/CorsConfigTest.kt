@@ -102,6 +102,23 @@ class CorsConfigTest {
         }
 
     @Test
+    fun `Retry-After is exposed to cross-origin JS`() =
+        testApplication {
+            application {
+                configureCors(listOf("http://console.example.com"))
+                routing { get("/test") { call.respond(HttpStatusCode.OK) } }
+            }
+            val response =
+                client.get("/test") {
+                    header(HttpHeaders.Origin, "http://console.example.com")
+                }
+            // Retry-After is not CORS-safelisted; without exposing it a cross-origin consumer of a
+            // refused (`429`) stream open cannot read the backoff hint.
+            val exposed = response.headers[HttpHeaders.AccessControlExposeHeaders].orEmpty().lowercase()
+            assertTrue(exposed.contains("retry-after"), "Expose-Headers must include retry-after; got '$exposed'")
+        }
+
+    @Test
     fun `preflight allows the X-Homer-CSRF request header`() =
         testApplication {
             application {

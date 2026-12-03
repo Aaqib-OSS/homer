@@ -26,6 +26,7 @@ import kotlin.io.path.exists
 import kotlin.system.measureTimeMillis
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import ch.qos.logback.classic.Logger as LogbackLogger
@@ -350,13 +351,14 @@ class DatabaseServiceTest {
         }
 
     @Test
-    fun `maintenance re-runs optimize until close`(
+    fun `maintenance re-runs optimize until stopMaintenance or close`(
         @TempDir dir: Path,
     ) = runTest {
         val dbPath = dir.resolve("homer.db").toString()
         val svc = DatabaseService(dbPath, logger)
         svc.migrate()
-        svc.startMaintenance(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO), intervalMs = 20)
+        val job =
+            svc.startMaintenance(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO), intervalMs = 20)
         // Rows written after startup are analyzed by a later maintenance tick, not by anything else.
         DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
             c.createStatement().use {
@@ -380,6 +382,31 @@ class DatabaseServiceTest {
         val deadline = System.currentTimeMillis() + 5_000
         while (!analyzed() && System.currentTimeMillis() < deadline) Thread.sleep(20)
         assertTrue(analyzed(), "maintenance never gathered statistics")
+
+        svc.stopMaintenance()
+        assertTrue(job.isCancelled, "stopMaintenance must cancel the job it returned")
+        // Settle any tick already in flight, then drop the statistics: a stopped loop gathers none back.
+        Thread.sleep(100)
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
+            c.createStatement().use { it.execute("DELETE FROM sqlite_stat1") }
+        }
+        Thread.sleep(300)
+        assertFalse(analyzed(), "a stopped maintenance loop ran another optimize tick")
+        svc.close()
+    }
+
+    @Test
+    fun `stopMaintenance before start is a no-op and close after it is clean`(
+        @TempDir dir: Path,
+    ) {
+        val svc = DatabaseService(dir.resolve("homer.db").toString(), logger)
+        svc.migrate()
+
+        svc.stopMaintenance()
+        val job = svc.startMaintenance(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO), intervalMs = 20)
+        svc.stopMaintenance()
+
+        assertTrue(job.isCancelled, "stopMaintenance must cancel the running loop")
         svc.close()
     }
 
@@ -582,7 +609,7 @@ class DatabaseServiceTest {
     }
 
     @Test
-    fun `a database stamped by a newer release runs no upgrade step and keeps its stamp`(
+    fun `a database stamped by a newer release is refused, runs no upgrade step and keeps its stamp`(
         @TempDir dir: Path,
     ) = runTest {
         val path = dir.resolve("homer.db").toString()
@@ -590,12 +617,12 @@ class DatabaseServiceTest {
         val newer = DatabaseService.SCHEMA_VERSION + 1
         DriverManager.getConnection("jdbc:sqlite:$path").use { c -> c.createStatement().use { it.execute("PRAGMA user_version = $newer") } }
         val recorded = RecordingWriterConnection()
+        val svc = DatabaseService(path, logger, wrapWriterConnection = recorded.wrap)
 
-        DatabaseService(path, logger, wrapWriterConnection = recorded.wrap).also {
-            it.migrate()
-            it.close()
-        }
+        val failure = assertFailsWith<IllegalStateException> { svc.migrate() }
+        svc.close()
 
+        assertTrue("$newer" in failure.message.orEmpty(), failure.message)
         assertEquals(emptyList(), recorded.matching("CREATE INDEX") + recorded.matching("ALTER TABLE"), "ran: ${recorded.statements}")
         val stamp =
             DriverManager.getConnection("jdbc:sqlite:$path").use { c ->
