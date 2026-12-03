@@ -2,9 +2,9 @@
  * doc-companions (ADR-0082): a pull request changing a file a `doc-companions.json` rule names, but not its companions.
  * Usage (repository root): PR_LABELS='["label"]' node tools/quality/doc-companions.mjs [base sha] [out dir]; no base, no diff.
  */
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { committedFiles } from './git-diff.mjs';
 import { runMain, writeCheck } from './lib.mjs';
 
 const CHECK = 'doc-companions';
@@ -53,15 +53,9 @@ export function findings(rules, files, labels = []) {
   });
 }
 
-/** Repo-relative paths `base..head` adds, changes or deletes; renames are a deletion plus an addition. */
-export function changedPaths(base, head = 'HEAD', cwd = process.cwd()) {
-  const out = execFileSync('git', ['diff', '--name-only', '-z', '--no-renames', base, head, '--'], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return out.split('\0').filter(Boolean);
-}
-
 export function main([base, outDir = `reports/quality/${CHECK}`], env = process.env) {
   if (!base) return writeCheck(outDir, CHECK, `${TITLE} (no pull request)`, [], { skipped: 'no pull-request base' });
-  const files = changedPaths(base);
+  const files = committedFiles(base);
   const found = findings(parseRules(fs.readFileSync(RULES_FILE, 'utf8')), files, parseLabels(env.PR_LABELS));
   return writeCheck(outDir, CHECK, TITLE, found, { files: files.length });
 }

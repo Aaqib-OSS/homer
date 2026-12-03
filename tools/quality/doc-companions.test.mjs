@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import fc from 'fast-check';
-import { changedPaths, findings, main, parseLabels, parseRules, RULES_FILE } from './doc-companions.mjs';
+import { findings, main, parseLabels, parseRules, RULES_FILE } from './doc-companions.mjs';
 
 const rules = parseRules(fs.readFileSync(RULES_FILE, 'utf8'));
 const MAIN = 'app/app/src/main/kotlin/homer/app';
@@ -115,7 +115,6 @@ test('main reads the committed change against the base and writes the gate files
   git('add', '.');
   git('commit', '-qm', 'change');
   write('console/lib/uncommitted.ts');
-  assert.deepEqual(changedPaths(base, 'HEAD', root), ['console/lib/a.ts']);
 
   process.chdir(root);
   const report = main([base, 'out'], { PR_LABELS: '[]' });

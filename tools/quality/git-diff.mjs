@@ -39,10 +39,16 @@ export function worktreeChanges(base, paths, cwd = process.cwd()) {
   return changed;
 }
 
+const namesChanged = (revisions, cwd) => git(['diff', '--name-only', '-z', '--no-renames', ...revisions, '--'], cwd).split('\0').filter(Boolean);
+
 /** Repo-relative paths the working tree changes against `base`: edited, added, deleted and untracked. */
 export function changedFiles(base, cwd = process.cwd()) {
-  const tracked = git(['diff', '--name-only', '-z', '--no-renames', base, '--'], cwd).split('\0').filter(Boolean);
-  return [...new Set([...tracked, ...untrackedFiles(['.'], cwd)])].sort();
+  return [...new Set([...namesChanged([base], cwd), ...untrackedFiles(['.'], cwd)])].sort();
+}
+
+/** Repo-relative paths `base..head` edits, adds or deletes, a rename being a deletion plus an addition; no working tree. */
+export function committedFiles(base, head = 'HEAD', cwd = process.cwd()) {
+  return namesChanged([base, head], cwd).sort();
 }
 
 /**

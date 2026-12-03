@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { changedFiles, changedLines, gitDiff, worktreeChanges } from './git-diff.mjs';
+import { changedFiles, changedLines, committedFiles, gitDiff, worktreeChanges } from './git-diff.mjs';
 
 const section = (file, ...rest) => [`diff --git a/${file} b/${file}`, 'index 1..2 100644', `--- a/${file}`, `+++ b/${file}`, ...rest];
 
@@ -86,6 +86,37 @@ test('worktreeChanges adds uncommitted edits and every line of untracked files; 
     const changed = worktreeChanges(base, ['.'], path.join(root, 'console'));
     assert.deepEqual(changed, new Map([['console/lib/a.ts', new Set([2])], ['console/lib/new.ts', new Set([1, 2])]]));
     assert.deepEqual(changedFiles(base, root), ['console/lib/a.ts', 'console/lib/gone.ts', 'console/lib/new.ts']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('committedFiles lists what base..head edits, adds, deletes and renames, unquoted, and nothing of the working tree', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-diff-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' });
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  try {
+    git('init', '-q');
+    write('a.ts', 'a\n');
+    write('gone.ts', 'x\n');
+    write('old.ts', 'same content\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    const base = git('rev-parse', 'HEAD').trim();
+    write('a.ts', 'A\n');
+    write('café.ts', 'n\n');
+    fs.rmSync(path.join(root, 'gone.ts'));
+    git('mv', 'old.ts', 'new.ts');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'change');
+    write('uncommitted.ts', 'u\n');
+    write('a.ts', 'edited again\n');
+
+    assert.deepEqual(committedFiles(base, 'HEAD', root), ['a.ts', 'café.ts', 'gone.ts', 'new.ts', 'old.ts']);
+    assert.deepEqual(committedFiles(base, base, root), []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
