@@ -17,6 +17,8 @@ the Homer Console.
   wired in [`vitest.setup.ts`](vitest.setup.ts).
 - **fast-check** — property-based tests (see below).
 - **Stryker** — mutation testing over the Vitest suite (see Quality reports).
+- **Playwright** — a browser smoke of the production build against a real
+  backend (see Browser smoke).
 
 Config lives in [`vitest.config.ts`](vitest.config.ts). The `@/*`
 import alias works in tests via the config's own `resolve.alias`
@@ -107,6 +109,41 @@ characters) rather than relying on uniform random strings, and always
 counterexample and a seed; add the counterexample as an example-based case
 when you fix it.
 
+### Browser smoke
+
+`npm run test:smoke` drives the production build in headless Chromium against
+a running backend. It is not part of `npm test`: its files are
+`smoke/*.smoke.ts`, which Vitest does not collect. CI runs it as job
+`homer-console-smoke`. It covers:
+
+- bearer sign-in, on the form's default Token mode;
+- the process list and one process's detail page, for an `echo` run it starts
+  through the API first;
+- the `Content-Security-Policy` header, its nonce on the inline config script
+  and `connect-src` pinned to the backend, and no CSP violation on any page it
+  opens;
+- a runtime plugin route: [`example/console-plugin-vanilla`](../example/console-plugin-vanilla/README.md),
+  copied to `public/plugins/smoke-html.js` when the server starts, listing the
+  agents through the host's API client.
+
+The backend is the E2E stack's (`docker-compose.e2e.yml`), signed in to with
+its fixture token:
+
+```bash
+# from the repo root
+docker compose -f docker-compose.e2e.yml up -d --build --wait homer-backend
+cd console
+npx playwright install chromium   # once
+npm run build && npm run test:smoke
+docker compose -f ../docker-compose.e2e.yml down -v
+```
+
+`SMOKE_API_URL` (default `http://127.0.0.1:18080`) and `SMOKE_CONSOLE_PORT`
+(default `3100`) move either end. Outside CI a console already listening on
+that port is reused. A failed CI run uploads the Playwright report, traces and
+the backend logs as artifact `console-smoke`. Config:
+[`playwright.config.ts`](playwright.config.ts).
+
 ## Manual Testing Checklist
 
 ### Authentication Flow
@@ -150,10 +187,7 @@ when you fix it.
 #### Bearer Token Mode (CONSOLE_ALLOW_BEARER=true)
 
 - [ ] Start the app with `CONSOLE_AUTH_ENABLED=true` and `CONSOLE_ALLOW_BEARER=true`
-- [ ] Navigate to `/login` — the form opens on **Token** (no need to select it)
-- [ ] Enter a valid bearer token and click "Login"
-- [ ] Verify you are redirected to `/processes`
-- [ ] Verify the token is stored in localStorage
+- [ ] After a token login, verify the token is stored in localStorage
 - [ ] Log in with an invalid token
 - [ ] Verify error message: "Invalid token. Please try again."
 
@@ -248,11 +282,8 @@ when you fix it.
 
 ### Process Detail Screen
 
-#### Navigation
-- [ ] Navigate to `/processes`
-- [ ] Click on a process
-- [ ] Verify URL changes to `/processes/[id]`
-- [ ] Verify process ID and agent name are displayed in header
+#### Header
+- [ ] Verify the agent name is displayed in the header
 
 #### Status Information
 - [ ] Verify current status badge is displayed
@@ -260,14 +291,12 @@ when you fix it.
 - [ ] Verify "Kill Process" button is hidden for completed processes
 
 #### Status Timeline
-- [ ] Verify "Status Timeline" card is visible
 - [ ] Verify all status changes are listed
 - [ ] Verify timestamps are formatted correctly
 - [ ] Verify status badges match the status types
 - [ ] Verify entries are in chronological order
 
 #### Executions List
-- [ ] Verify "Executions" card is visible
 - [ ] Verify all command executions are listed
 - [ ] Verify each execution shows its command label
 - [ ] Verify exit codes are displayed
