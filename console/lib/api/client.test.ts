@@ -1097,6 +1097,46 @@ describe('HomerApiClient — artifact view cap', () => {
     }
   });
 
+  it('gives the body read a fresh timeout window measured from the headers', async () => {
+    let resolveRead: (chunk: { done: boolean; value?: Uint8Array }) => void = () => {};
+    let rejectRead: (error: unknown) => void = () => {};
+    fetchMock().mockImplementation(async (_url: string, init: RequestInit) => {
+      init.signal?.addEventListener('abort', () => {
+        rejectRead?.(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers(),
+        body: {
+          getReader: () => ({
+            read: () => new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
+              resolveRead = resolve;
+              rejectRead = reject;
+            }),
+            cancel: async () => {},
+          }),
+        },
+      };
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pending = homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+      // The headers land just inside the client timeout; the body read then gets
+      // the view timeout measured from the response, not from the request start.
+      await vi.advanceTimersByTimeAsync(appConfig.api.timeout - 1000);
+      resolveRead({ done: false, value: encoder.encode('hello') });
+      await vi.advanceTimersByTimeAsync(appConfig.api.timeout + 1000);
+      resolveRead({ done: true, value: undefined });
+
+      await expect(pending).resolves.toMatchObject({ content: 'hello', truncated: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('downloadArtifact still returns the whole blob past the view cap', async () => {
     const body = new Uint8Array(MAX_ARTIFACT_VIEW_BYTES + 1).fill(0x61);
     fetchMock().mockResolvedValue({

@@ -564,6 +564,8 @@ describe('useProcessLogStream', () => {
     const state = read();
     expect(state.content.length).toBeLessThanOrEqual(MAX_LOG_BUFFER_CHARS);
     expect(state.truncated).toBe(true);
+    // A flood of chunks never marks the stream ended on its own.
+    expect(state.ended).toBe(false);
     // The offset still counts every byte received, not only the retained tail.
     expect(state.offset).toBe(chunks * chunk.length);
     // The oldest lines were dropped and the tail starts on a whole line.
