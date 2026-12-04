@@ -59,6 +59,8 @@ describe('DashboardLayout', () => {
     appConfigMock.auth.enabled = true;
     pathname.mockReset().mockReturnValue('/processes');
     expiredHandlerArgs.status = undefined;
+    streams.useProcessStatusStream.mockReset().mockReturnValue({ state: 'open', reconnect: vi.fn() });
+    streams.useAgentReloadStream.mockReset();
   });
 
   it('renders the shell around the page once authenticated', () => {
@@ -77,6 +79,24 @@ describe('DashboardLayout', () => {
     expect(streams.useProcessStatusStream).toHaveBeenCalled();
     expect(streams.useAgentReloadStream).toHaveBeenCalled();
     expect(markInAppNavigation).toHaveBeenCalled();
+  });
+
+  it('shows the stream banner once live updates have stopped', () => {
+    streams.useProcessStatusStream.mockReturnValue({ state: 'dead', reconnect: vi.fn() });
+    renderLayout();
+    expect(screen.getByText(/Live updates have stopped/)).toBeInTheDocument();
+  });
+
+  it('hides the Reconnect button when the dead stream is not reconnectable (401)', () => {
+    streams.useProcessStatusStream.mockReturnValue({ state: 'dead', reconnectable: false, reconnect: vi.fn() });
+    renderLayout();
+    expect(screen.getByText(/Live updates have stopped/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
+  });
+
+  it('shows no stream banner while the stream is open', () => {
+    renderLayout();
+    expect(screen.queryByText(/Live updates have stopped/)).not.toBeInTheDocument();
   });
 
   it('shows a loading state and does not redirect while auth is loading', () => {

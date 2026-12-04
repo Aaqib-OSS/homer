@@ -2,15 +2,27 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { ProcessTable } from './process-table';
+import { HomerApiError } from '@/lib/api/client';
 import { formatTimestamp } from '@/lib/utils/format';
 import type { ProcessInfo, ProcessExecution } from '@/types/homer';
 
 const useRouterMock = vi.hoisted(() => vi.fn(() => ({ push: vi.fn() })));
+/** The state a run-action mutation reports: the alert reads `isError` / `error`, the buttons `isPending`. */
+type RunActionState = {
+  mutateAsync: ReturnType<typeof vi.fn>;
+  isPending: boolean;
+  isError?: boolean;
+  error?: unknown;
+};
+
 const useKillProcessMock = vi.hoisted(() =>
-  vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
+  vi.fn<() => RunActionState>(() => ({ mutateAsync: vi.fn(), isPending: false })),
 );
 const useRetryProcessMock = vi.hoisted(() =>
-  vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
+  vi.fn<() => RunActionState>(() => ({ mutateAsync: vi.fn(), isPending: false })),
+);
+const useResumeProcessMock = vi.hoisted(() =>
+  vi.fn<() => RunActionState>(() => ({ mutateAsync: vi.fn(), isPending: false })),
 );
 // The ticking clock behind the Duration column: mocked so a duration assertion
 // is exact and no interval runs during a test.
@@ -23,6 +35,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/api/queries', () => ({
   useKillProcess: useKillProcessMock,
   useRetryProcess: useRetryProcessMock,
+  useResumeProcess: useResumeProcessMock,
 }));
 
 vi.mock('@/lib/hooks/use-now', () => ({ useNow: useNowMock }));
@@ -33,6 +46,11 @@ import { fakeCapabilities } from '@/lib/auth/capabilities-test-utils';
 
 function mockCan(overrides: Partial<Capabilities> = {}) {
   vi.mocked(useCan).mockReturnValue(fakeCapabilities(true, overrides));
+}
+
+/** The console.error calls that are not React's own act warning, which a settling promise logs. */
+function notActWarnings(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.filter(([first]) => !String(first).includes('not wrapped in act'));
 }
 
 function makeExecution(overrides: Partial<ProcessExecution> = {}): ProcessExecution {
@@ -79,6 +97,7 @@ describe('ProcessTable', () => {
     useRouterMock.mockClear();
     useKillProcessMock.mockClear();
     useRetryProcessMock.mockClear();
+    useResumeProcessMock.mockClear();
     useNowMock.mockClear();
     useNowMock.mockReturnValue(0);
     mockCan();
@@ -238,6 +257,80 @@ describe('ProcessTable', () => {
       await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/processes/77'));
       expect(mutateAsync).toHaveBeenCalledWith(42);
       expect(push).not.toHaveBeenCalledWith('/processes/42');
+    });
+
+    it('kills the row whose Kill button was clicked, not another row', async () => {
+      const mutateAsync = vi.fn().mockResolvedValue(undefined);
+      useKillProcessMock.mockReturnValue({ mutateAsync, isPending: false });
+      mockCan({ canKillProcess: () => true });
+      render(
+        <ProcessTable
+          processes={[
+            makeProcess({ id: 42, status: 'WORKING' }),
+            makeProcess({ id: 43, status: 'WORKING' }),
+          ]}
+        />,
+      );
+
+      fireEvent.click(screen.getAllByLabelText('Kill process 43')[0]);
+      expect(screen.getByText(/kill process 43\?/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Kill Process' }));
+
+      await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(43));
+    });
+
+    it.each([
+      [403, 'The API rejected the request — sign in, or check the console/backend auth configuration.'],
+      [404, 'The API rejected the request — sign in, or check the console/backend auth configuration.'],
+      [409, 'The API request failed with HTTP 409 Conflict.'],
+    ])('shows the refusal for a %i kill as an action alert', async (status, message) => {
+      useKillProcessMock.mockReturnValue({
+        mutateAsync: vi.fn().mockRejectedValue(new HomerApiError('x', { status, statusText: 'Conflict' })),
+        isPending: false,
+        isError: true,
+        error: new HomerApiError('x', { status, statusText: 'Conflict' }),
+      });
+      mockCan({ canKillProcess: () => true });
+      render(<ProcessTable processes={[makeProcess({ status: 'WORKING' })]} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(`Kill failed: ${message}`);
+    });
+
+    it('catches a refused kill instead of leaving the rejection unhandled', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const mutateAsync = vi.fn().mockRejectedValue(new HomerApiError('x', { status: 403 }));
+      useKillProcessMock.mockReturnValue({ mutateAsync, isPending: false });
+      mockCan({ canKillProcess: () => true });
+      render(<ProcessTable processes={[makeProcess({ status: 'WORKING' })]} />);
+
+      fireEvent.click(screen.getAllByLabelText('Kill process 42')[0]);
+      fireEvent.click(screen.getByRole('button', { name: 'Kill Process' }));
+
+      await vi.waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(42));
+      // Closed, so a refusal the caller's alert reports is not left behind the modal.
+      await vi.waitFor(() => expect(screen.queryByText('Confirm Kill Process')).toBeNull());
+      expect(notActWarnings(error)).toEqual([]);
+      error.mockRestore();
+    });
+
+    it('shows a failed retry as an action alert instead of only logging it', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const rejection = new HomerApiError('stack at token-abc', { status: 500, statusText: 'Internal Server Error' });
+      useRetryProcessMock.mockReturnValue({
+        mutateAsync: vi.fn().mockRejectedValue(rejection),
+        isPending: false,
+        isError: true,
+        error: rejection,
+      });
+      mockCan({ canRetryProcess: () => true });
+      render(<ProcessTable processes={[makeProcess({ status: 'FAILED' })]} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Retry failed: The API request failed with HTTP 500 Internal Server Error.',
+      );
+      expect(screen.getByRole('alert').textContent).not.toContain('token-abc');
+      expect(notActWarnings(error)).toEqual([]);
+      error.mockRestore();
     });
   });
 

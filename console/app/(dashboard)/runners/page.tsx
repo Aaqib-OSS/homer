@@ -3,6 +3,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { ApiErrorAlert } from '@/components/layout/api-error-alert';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useHeartbeat, useRunnerQueue, useRunners } from '@/lib/api/queries';
 import { useCan } from '@/lib/auth/use-can';
@@ -22,12 +23,12 @@ function ClaimQueueBody({
   error,
   data,
 }: {
-  error: Error | null;
+  error: unknown;
   data: RunnerQueueStatusResponse | undefined;
 }) {
   return (
     <>
-      {error && <p className="text-sm text-destructive">Failed to load the claim queue: {error.message}</p>}
+      {!!error && <ApiErrorAlert title="Failed to load the claim queue" error={error} />}
       {data && data.pending === 0 && <p className="text-sm text-muted-foreground">No pending claims.</p>}
       {data && data.pending > 0 && (
         <Table>
@@ -173,11 +174,7 @@ export default function RunnersPage() {
       </div>
 
       {runners.isLoading && <div className="text-muted-foreground">Loading runners...</div>}
-      {runners.error && (
-        <div className="rounded-lg border border-destructive bg-destructive/10 p-4">
-          <p className="text-sm text-destructive">Failed to load runners: {runners.error.message}</p>
-        </div>
-      )}
+      {runners.error && <ApiErrorAlert title="Failed to load runners" error={runners.error} />}
 
       <ConfiguredRunnersCard runners={all} />
 

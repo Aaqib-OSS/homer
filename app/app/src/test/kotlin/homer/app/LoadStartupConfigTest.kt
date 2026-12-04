@@ -220,6 +220,23 @@ class LoadStartupConfigTest {
     }
 
     @Test
+    fun `a config with an unknown key refuses to start, naming the key`() {
+        val config =
+            file(
+                "config.json",
+                """{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d","unknownKey":1}""",
+            )
+
+        val (result, stdout, errors) =
+            capturingOutput { loadStartupConfig(arrayOf(config), hardenJvm = { fail("hardened a refused config") }) }
+
+        assertNull(result)
+        assertEquals(1, errors.size, errors.toString())
+        assertTrue("unknownKey" in errors.single(), errors.single())
+        assertTrue("unknownKey" in stdout, stdout)
+    }
+
+    @Test
     fun `a json config is parsed, stamped with the server id and its SYSENV references resolved`() {
         val config =
             file(

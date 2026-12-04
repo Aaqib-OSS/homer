@@ -1,11 +1,14 @@
 package homer.agentdebug
 
+import homer.app.infra.loadAppConfigFile
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class ConfigLoaderTest {
     private fun configFile(
@@ -87,6 +90,70 @@ class ConfigLoaderTest {
         val path = tempDir.resolve("app.yaml").apply { writeText("globalEnv: [unclosed") }
 
         assertFailsWith<Exception> { ConfigLoader.loadAppConfig(path.toString()) }
+    }
+
+    /** Asserts [path] is refused with the same exception class and message through both entry points. */
+    private fun assertRefusedIdentically(
+        path: String,
+        names: String? = null,
+    ) {
+        val direct = assertFailsWith<Exception> { loadAppConfigFile(path) }
+        val viaConfigLoader = assertFailsWith<Exception> { ConfigLoader.loadAppConfig(path) }
+
+        assertEquals(direct::class, viaConfigLoader::class)
+        assertEquals(direct.message, viaConfigLoader.message)
+        names?.let { assertTrue(it in assertNotNull(direct.message), direct.message.orEmpty()) }
+    }
+
+    @Test
+    fun `a config with an unknown key is refused identically by both entry points`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = tempDir.resolve("app.json")
+        path.writeText("""{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d","unknownKey":1}""")
+
+        assertRefusedIdentically(path.toString(), "unknownKey")
+    }
+
+    @Test
+    fun `a config over the 1 MiB cap is refused identically by both entry points`(
+        @TempDir tempDir: Path,
+    ) {
+        val head = "{\"agentsSearchPath\":\"a\",\"workspaceRootPath\":\"w\",\"databasePath\":\"d\",\"globalEnv\":{\"PAD\":\""
+        val tail = "\"}}"
+        val path = tempDir.resolve("big.json")
+        path.writeText(head + "x".repeat(1024 * 1024 + 1 - head.length - tail.length) + tail)
+
+        assertRefusedIdentically(path.toString(), "cap is ${1024 * 1024}")
+    }
+
+    @Test
+    fun `an unknown extension is refused identically by both entry points`(
+        @TempDir tempDir: Path,
+    ) {
+        val valid = """{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d"}"""
+
+        listOf("app.yml", "app.txt", "app").forEach { name ->
+            val path = tempDir.resolve(name)
+            path.writeText(valid)
+
+            assertRefusedIdentically(path.toString(), "extension '${name.substringAfterLast('.', "")}'")
+        }
+    }
+
+    @Test
+    fun `an --env override that breaks the decode names the variable and never its value`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = configFile(tempDir, "  TOKEN: \"@SYSENV:REPO_TOKEN\"")
+        val value = "leaked\"s3cr3t"
+
+        val error = assertFailsWith<Exception> { ConfigLoader.loadAppConfig(path, mapOf("REPO_TOKEN" to value)) }
+
+        // The whole cause chain, not just the top message: the decoder's text can ride a `Caused by` into stderr.
+        val chain = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }
+        assertTrue("REPO_TOKEN" in assertNotNull(error.message), error.message)
+        assertTrue(chain.none { value in it }, "the override value must not appear in any message")
     }
 
     @Test

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
+import { API_REJECTED } from '@/lib/api/errors';
 import { parseProcessId } from '@/lib/utils/process';
 import ProcessDetailPage from './page';
 import type { ProcessInfo } from '@/types/homer';
@@ -18,7 +19,12 @@ vi.mock('@/components/messages/run-message-panel', () => ({
   ),
 }));
 vi.mock('@/components/processes/process-actions', () => ({
-  ProcessActions: () => null,
+  // Keeps its Kill button so a test can drive the page's kill wiring end to end.
+  ProcessActions: ({ onKillClick, process }: { onKillClick: () => void; process: { id: number } }) => (
+    <button onClick={onKillClick} aria-label={`Kill process ${process.id}`}>
+      Kill Process
+    </button>
+  ),
 }));
 // Captures the picker's onSelect so a test can pick an artifact without the dialog.
 const pickerSelect = vi.hoisted(() => ({ current: null as ((path: string | null) => void) | null }));
@@ -47,25 +53,32 @@ vi.mock('@/components/processes/flow-section', () => ({
   },
 }));
 
+// The kill / retry / resume mutations the shared run-actions hook reads, so a test
+// can put any of them in a failed state.
+const mutations = vi.hoisted(() => ({
+  kill: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
+  retry: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
+  resume: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
+}));
+
 vi.mock('@/lib/api/queries', () => ({
   useProcess: useProcessMock,
   useProcesses: useProcessesMock,
-  useKillProcess: () => ({ mutateAsync: vi.fn() }),
-  useRetryProcess: () => ({
-    mutateAsync: vi.fn(),
-    isPending: false,
-    isError: false,
-    error: null,
-  }),
-  useResumeProcess: () => ({
-    mutateAsync: vi.fn(),
-    isPending: false,
-    isError: false,
-    error: null,
-  }),
+  useKillProcess: () => mutations.kill,
+  useRetryProcess: () => mutations.retry,
+  useResumeProcess: () => mutations.resume,
   useProcessLangGraph: () => ({ data: null }),
   useDownloadArtifact: () => ({ mutateAsync: downloadMock, isPending: false }),
 }));
+
+beforeEach(() => {
+  for (const mutation of Object.values(mutations)) {
+    mutation.mutateAsync.mockReset();
+    mutation.isPending = false;
+    mutation.isError = false;
+    mutation.error = null;
+  }
+});
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -387,6 +400,75 @@ describe('ProcessDetailPage execution ordering', () => {
     });
   });
 
+  describe('refused run actions', () => {
+    beforeEach(() => {
+      useProcessMock.mockReturnValue({ data: runningProcess });
+    });
+
+    // A run the caller may not kill and one it cannot see read alike (ADR-0038).
+    it.each([
+      ['Kill', 'kill'],
+      ['Retry', 'retry'],
+      ['Resume', 'resume'],
+    ] as const)('shows a refused %s as an alert naming the action', (action, key) => {
+      mutations[key].isError = true;
+      mutations[key].error = new HomerApiError('x', { status: 403, statusText: 'Forbidden' });
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(`${action} failed: ${API_REJECTED}`);
+    });
+
+    it('keeps the API error message, URL and token out of the alert', () => {
+      mutations.retry.isError = true;
+      mutations.retry.error = new HomerApiError('boom at /api/v1/retry/7?token=tok-secret', {
+        status: 500,
+        statusText: 'Internal Server Error',
+      });
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Retry failed: The API request failed with HTTP 500 Internal Server Error.');
+      expect(alert.textContent).not.toContain('tok-secret');
+    });
+  });
+
+  describe('kill flow from the Kill button', () => {
+    beforeEach(() => {
+      useProcessMock.mockReturnValue({ data: runningProcess });
+      useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });
+      flowUseProcessesMock.mockReturnValue({ data: undefined });
+    });
+
+    it('asks before killing and kills this run only on confirm', async () => {
+      mutations.kill.mutateAsync.mockResolvedValue(undefined);
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Kill process 7' }));
+      expect(screen.getByText(/kill process 7\?/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Kill Process' }));
+      await vi.waitFor(() => expect(mutations.kill.mutateAsync).toHaveBeenCalledWith(7));
+      // Closed on success, so a stale confirmation is not left open.
+      await vi.waitFor(() => expect(screen.queryByText('Confirm Kill Process')).toBeNull());
+    });
+
+    it('closes the dialog on a refused kill so the alert is readable', async () => {
+      const refusal = new HomerApiError('x', { status: 403, statusText: 'Forbidden' });
+      mutations.kill.mutateAsync.mockRejectedValue(refusal);
+      mutations.kill.isError = true;
+      mutations.kill.error = refusal;
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Kill process 7' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Kill Process' }));
+
+      await vi.waitFor(() => expect(mutations.kill.mutateAsync).toHaveBeenCalledWith(7));
+      await vi.waitFor(() => expect(screen.queryByText('Confirm Kill Process')).toBeNull());
+      expect(screen.getByRole('alert')).toHaveTextContent(`Kill failed: ${API_REJECTED}`);
+      log.mockRestore();
+    });
+  });
 });
 
 describe('ProcessDetailPage artifact download', () => {

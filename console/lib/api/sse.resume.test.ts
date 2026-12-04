@@ -33,13 +33,13 @@ describe('openStream reconnect', () => {
     );
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const close = openStream('/api/v1/stream/processes/1/logs?cmd=0&stream=out', { onEvent: () => {} });
+    const handle = openStream('/api/v1/stream/processes/1/logs?cmd=0&stream=out', { onEvent: () => {} });
     try {
       await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
       await vi.advanceTimersByTimeAsync(1000);
       await vi.waitFor(() => expect(sent).toHaveLength(2));
     } finally {
-      close();
+      handle.close();
     }
 
     expect(sent.slice(0, 2)).toEqual([undefined, '5']);

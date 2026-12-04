@@ -119,6 +119,17 @@ function notifyIfSessionExpired(status: number, endpoint: string): void {
   }
 }
 
+/** The one failed-response path: read the body, fire the expiry bus, throw the wrapped error. */
+async function failOnError(response: Response, endpoint: string): Promise<never> {
+  const body = await readErrorBody(response);
+  notifyIfSessionExpired(response.status, endpoint);
+  throw new HomerApiError(`API request failed: ${response.statusText}`, {
+    status: response.status,
+    statusText: response.statusText,
+    body,
+  });
+}
+
 class HomerApiClient {
   private timeout: number;
 
@@ -167,15 +178,7 @@ class HomerApiClient {
       options,
       defaultHeaders: { 'Content-Type': 'application/json' },
       read: async (response) => {
-        if (!response.ok) {
-          const body = await readErrorBody(response);
-          notifyIfSessionExpired(response.status, endpoint);
-          throw new HomerApiError(`API request failed: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-            body,
-          });
-        }
+        if (!response.ok) await failOnError(response, endpoint);
 
         if (response.status === 204) {
           return undefined as T;
@@ -194,18 +197,26 @@ class HomerApiClient {
       options,
       defaultHeaders: {},
       read: async (response) => {
-        if (!response.ok) {
-          if (response.status === 401 && appConfig.auth.enabled) {
-            notifyAuthExpired('http-401');
-          }
-          throw new HomerApiError(`API request failed: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-          });
-        }
+        if (!response.ok) await failOnError(response, endpoint);
 
         const blob = await response.blob();
         return { blob, headers: response.headers };
+      },
+    });
+  }
+
+  /** Like {@link requestBlob}, for a body read as text; the response's headers come with it. */
+  private async requestText(
+    endpoint: string,
+    options: RequestInit = {}
+  ): Promise<{ text: string; headers: Headers }> {
+    return this.send(endpoint, {
+      options,
+      defaultHeaders: {},
+      read: async (response) => {
+        if (!response.ok) await failOnError(response, endpoint);
+
+        return { text: await response.text(), headers: response.headers };
       },
     });
   }
@@ -534,28 +545,15 @@ class HomerApiClient {
       path: artifactPath,
     });
 
-    const url = `${this.baseUrl}/api/v1/artifacts?${params.toString()}`;
-    const headers: Record<string, string> = { [CSRF_HEADER]: '1', ...this.authorizationHeader() };
-
-    const response = await fetch(url, { headers, credentials: this.credentials() });
-
-    if (!response.ok) {
-      if (response.status === 401 && appConfig.auth.enabled) {
-        notifyAuthExpired('http-401');
-      }
-      throw new HomerApiError(`Failed to fetch artifact: ${response.statusText}`, {
-        status: response.status,
-        statusText: response.statusText,
-      });
-    }
-
-    const content = await response.text();
+    const { text, headers } = await this.requestText(
+      `/api/v1/artifacts?${params.toString()}`
+    );
 
     return {
-      content,
+      content: text,
       filename: extractFilename(artifactPath),
-      isComplete: response.headers.get('X-File-Complete') === 'true',
-      processStatus: response.headers.get('X-Process-Status') || 'UNKNOWN',
+      isComplete: headers.get('X-File-Complete') === 'true',
+      processStatus: headers.get('X-Process-Status') || 'UNKNOWN',
     };
   }
 }

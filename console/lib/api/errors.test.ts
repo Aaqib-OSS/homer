@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import fc from 'fast-check';
 import { HomerApiError, type TransportFailure } from '@/lib/api/client';
-import { describeApiError } from './errors';
+import { API_REJECTED, describeApiError } from './errors';
 
 vi.mock('@/lib/instances/store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/instances/store')>()),
@@ -9,9 +9,15 @@ vi.mock('@/lib/instances/store', async (importOriginal) => ({
 }));
 
 describe('describeApiError', () => {
+  it('words the 401/403 sentence once, so every alert reads it the same', () => {
+    expect(API_REJECTED).toBe(
+      'The API rejected the request — sign in, or check the console/backend auth configuration.',
+    );
+  });
+
   it.each([401, 403])('tells the operator to sign in or check auth on HTTP %i', (status) => {
     expect(describeApiError(new HomerApiError('x', { status, statusText: 'Unauthorized' }))).toBe(
-      'The API rejected the request — sign in, or check the console/backend auth configuration.',
+      API_REJECTED,
     );
   });
 
@@ -56,6 +62,10 @@ describe('describeApiError', () => {
   it('falls back to the message of an error that did not come from the API client', () => {
     expect(describeApiError(new Error('boom'))).toBe('boom');
     expect(describeApiError('nope')).toBe('Unknown error');
+  });
+
+  it('falls back to the generic sentence for an error carrying no message', () => {
+    expect(describeApiError(new Error(''))).toBe('Unknown error');
   });
 
   it('names the status of every failure that is not auth or not-found', () => {

@@ -8,6 +8,7 @@ import { appConfig } from '@/lib/config/app-config';
 import { Header } from '@/components/layout/header';
 import { MaintenanceBanner } from '@/components/layout/maintenance-banner';
 import { Sidebar } from '@/components/layout/sidebar';
+import { StreamBanner } from '@/components/layout/stream-banner';
 import { VersionBadge } from '@/components/layout/version-badge';
 import { useAgentReloadStream, useProcessStatusStream } from '@/lib/api/streams';
 import { useAuthExpiredHandler } from '@/lib/auth/use-auth-expired-handler';
@@ -35,7 +36,7 @@ export default function DashboardLayout({
     }
   }, [status, router, pathname, expiredHandled]);
 
-  useProcessStatusStream();
+  const { state: streamState, reconnectable, reconnect: reconnectStream } = useProcessStatusStream();
   useAgentReloadStream();
   useMarkInAppNavigation();
 
@@ -55,6 +56,7 @@ export default function DashboardLayout({
     <PluginsProvider>
       <div className="flex min-h-screen flex-col">
         <MaintenanceBanner />
+        <StreamBanner state={streamState} reconnectable={reconnectable} onReconnect={reconnectStream} />
         <Header />
         <div className="flex flex-1">
           <Sidebar />
