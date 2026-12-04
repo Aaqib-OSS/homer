@@ -2,6 +2,8 @@ package homer.app.runners.ssh
 
 import homer.app.EnvConstants
 import homer.app.exceptions.SshExecRefusedException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.WorkspaceConfig
 import homer.app.models.ExtraUploadSpec
 import homer.app.models.RunnerConfig
@@ -219,13 +221,12 @@ class SshRunnerTest {
             val stdOut = projectRoot.resolve("artifacts/env.out")
             val stdErr = projectRoot.resolve("artifacts/env.err")
             session.shell.cmd(
-                command = listOf("sh", "-c", "echo HOME=\$HOME PATH=\$PATH RUNNER=\$MY_RUNNER_VAR AGENT=\$MY_AGENT_VAR"),
-                stdOut = stdOut,
-                stdErr = stdErr,
-                stdIn = null,
-                env = ws.env,
-                timeout = kotlin.time.Duration.parse("30s"),
-                stdOutFilter = null,
+                ExecRequest(
+                    command = listOf("sh", "-c", "echo HOME=\$HOME PATH=\$PATH RUNNER=\$MY_RUNNER_VAR AGENT=\$MY_AGENT_VAR"),
+                    timeout = kotlin.time.Duration.parse("30s"),
+                    env = ws.env,
+                ),
+                ExecOutput(stdOut = stdOut, stdErr = stdErr, stdOutFilter = null),
             )
             // Assert only on what Homer sent: the remote login shell resolves HOME/PATH itself, and the composed env
             // carries no allowlisted host key.
@@ -271,7 +272,10 @@ class SshRunnerTest {
             try {
                 session.createWorkspace()
                 assertThrows<SshExecRefusedException> {
-                    session.shell.cmd(listOf("true"), serverRoot.resolve("o"), serverRoot.resolve("e"), null, ws.env, 30.seconds)
+                    session.shell.cmd(
+                        ExecRequest(command = listOf("true"), timeout = 30.seconds, env = ws.env),
+                        ExecOutput(stdOut = serverRoot.resolve("o"), stdErr = serverRoot.resolve("e")),
+                    )
                 }
                 val envDir = refusing.rootDir.resolve("remote/p1/.homer/env")
                 assertTrue(envDir.exists(), "the step uploaded its env file")

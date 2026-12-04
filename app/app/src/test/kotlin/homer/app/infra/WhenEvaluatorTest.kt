@@ -33,7 +33,7 @@ class WhenEvaluatorTest {
             val evaluator = WhenEvaluator(shell, artifacts)
             val r = evaluator.evaluate(null, emptyMap(), 0)
             assertEquals(WhenEvaluator.Result.Run, r)
-            coVerify(exactly = 0) { shell.cmd(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { shell.cmd(any(), any()) }
         }
 
     @Test
@@ -44,10 +44,10 @@ class WhenEvaluatorTest {
             val exitCodes = listOf(0, 1, 0)
             var calls = 0
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                val out = arg<Path>(1)
-                val err = arg<Path>(2)
+                val out = secondArg<ExecOutput>().stdOut
+                val err = secondArg<ExecOutput>().stdErr
                 result(exitCodes[calls++], out, err)
             }
 
@@ -61,7 +61,7 @@ class WhenEvaluatorTest {
 
             assertTrue(r is WhenEvaluator.Result.Skip)
             assertEquals(2, calls)
-            coVerify(exactly = 2) { shell.cmd(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 2) { shell.cmd(match { it.interruptGrace == null }, match { it.stdOutFilter == null }) }
         }
 
     @Test
@@ -71,9 +71,9 @@ class WhenEvaluatorTest {
             val exitCodes = listOf(0, 1)
             var calls = 0
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                result(exitCodes[calls++], arg(1), arg(2))
+                result(exitCodes[calls++], secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
             val r = WhenEvaluator(shell, artifacts).evaluate(When(When.Operator.ALL, listOf("e1", "e2")), emptyMap(), 0)
@@ -87,11 +87,11 @@ class WhenEvaluatorTest {
             val shell = mockk<ShellExecutor>()
             val stderr = "a".repeat(50) + "b".repeat(200)
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                val err = arg<Path>(2)
+                val err = secondArg<ExecOutput>().stdErr
                 err.writeText(stderr)
-                result(2, arg(1), err)
+                result(2, secondArg<ExecOutput>().stdOut, err)
             }
 
             val r = WhenEvaluator(shell, artifacts).evaluate(When(When.Operator.ALL, listOf("e1")), emptyMap(), 0)
@@ -107,10 +107,10 @@ class WhenEvaluatorTest {
             val exitCodes = listOf(1, 0, 1)
             var calls = 0
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                val out = arg<Path>(1)
-                val err = arg<Path>(2)
+                val out = secondArg<ExecOutput>().stdOut
+                val err = secondArg<ExecOutput>().stdErr
                 result(exitCodes[calls++], out, err)
             }
 
@@ -131,9 +131,9 @@ class WhenEvaluatorTest {
         runTest {
             val shell = mockk<ShellExecutor>()
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                result(0, arg(1), arg(2))
+                result(0, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
             val evaluator = WhenEvaluator(shell, artifacts)
@@ -151,9 +151,9 @@ class WhenEvaluatorTest {
         runTest {
             val shell = mockk<ShellExecutor>()
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                result(1, arg(1), arg(2))
+                result(1, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
             val evaluator = WhenEvaluator(shell, artifacts)
@@ -171,11 +171,11 @@ class WhenEvaluatorTest {
         runTest {
             val shell = mockk<ShellExecutor>()
             coEvery {
-                shell.cmd(any(), any(), any(), any(), any(), any())
+                shell.cmd(any(), any())
             } answers {
-                val err = arg<Path>(2)
+                val err = secondArg<ExecOutput>().stdErr
                 err.writeText("bash: e1: syntax error")
-                result(2, arg(1), err)
+                result(2, secondArg<ExecOutput>().stdOut, err)
             }
 
             val evaluator = WhenEvaluator(shell, artifacts)
@@ -196,7 +196,7 @@ class WhenEvaluatorTest {
     fun `shell timeout returns EvalError when the coroutine is still active`() =
         runTest {
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any()) } throws
+            coEvery { shell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 5s.")
 
             val evaluator = WhenEvaluator(shell, artifacts)
@@ -220,7 +220,7 @@ class WhenEvaluatorTest {
     fun `shell timeout short-circuits later expressions`() =
         runTest {
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any()) } throws
+            coEvery { shell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 5s.")
 
             val evaluator = WhenEvaluator(shell, artifacts)
@@ -232,7 +232,7 @@ class WhenEvaluatorTest {
                 )
 
             assertTrue(r is WhenEvaluator.Result.EvalError)
-            coVerify(exactly = 1) { shell.cmd(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { shell.cmd(any(), any()) }
         }
 
     @Test
@@ -241,7 +241,7 @@ class WhenEvaluatorTest {
             val shell = mockk<ShellExecutor>()
             lateinit var job: Job
             var caught: Throwable? = null
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { shell.cmd(any(), any()) } coAnswers {
                 // The run is being killed: the caller's coroutine is no longer active.
                 job.cancel()
                 throw CancellationException("Command cancelled while waiting for completion")
@@ -268,38 +268,37 @@ class WhenEvaluatorTest {
     fun `env is passed through unchanged`() =
         runTest {
             val shell = mockk<ShellExecutor>()
-            val capturedEnv = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                shell.cmd(any(), any(), any(), any(), env = capture(capturedEnv), timeout = any())
+                shell.cmd(capture(request), any())
             } answers {
-                result(0, arg(1), arg(2))
+                result(0, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
             val env = mapOf("FOO" to "bar", "BAZ" to "qux")
             val evaluator = WhenEvaluator(shell, artifacts)
             evaluator.evaluate(When(When.Operator.ALL, listOf("e")), env, 0)
 
-            assertEquals(env, capturedEnv.captured)
+            assertEquals(env, request.captured.env)
         }
 
     @Test
     fun `artifacts paths follow when_idx_i naming`() =
         runTest {
             val shell = mockk<ShellExecutor>()
-            val capturedOut = mutableListOf<Path>()
-            val capturedErr = mutableListOf<Path>()
+            val outputs = mutableListOf<ExecOutput>()
             coEvery {
-                shell.cmd(any(), capture(capturedOut), capture(capturedErr), any(), any(), any())
+                shell.cmd(any(), capture(outputs))
             } answers {
-                result(0, arg(1), arg(2))
+                result(0, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
             val evaluator = WhenEvaluator(shell, artifacts)
             evaluator.evaluate(When(When.Operator.ALL, listOf("a", "b")), emptyMap(), 3)
 
-            assertEquals(artifacts.resolve("when_3_0.out"), capturedOut[0])
-            assertEquals(artifacts.resolve("when_3_0.err"), capturedErr[0])
-            assertEquals(artifacts.resolve("when_3_1.out"), capturedOut[1])
-            assertEquals(artifacts.resolve("when_3_1.err"), capturedErr[1])
+            assertEquals(artifacts.resolve("when_3_0.out"), outputs[0].stdOut)
+            assertEquals(artifacts.resolve("when_3_0.err"), outputs[0].stdErr)
+            assertEquals(artifacts.resolve("when_3_1.out"), outputs[1].stdOut)
+            assertEquals(artifacts.resolve("when_3_1.err"), outputs[1].stdErr)
         }
 }

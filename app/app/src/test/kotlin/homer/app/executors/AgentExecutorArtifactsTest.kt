@@ -4,6 +4,7 @@ import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.MalformedLlmOutputException
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.ExecutionInfo
@@ -181,8 +182,12 @@ class AgentExecutorArtifactsTest : AgentExecutorTestBase() {
                 )
             val artifactsPath = mockWorkspace.config.artifacts
 
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 2, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 2,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent)

@@ -4,6 +4,8 @@ import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.exceptions.PodFailedDuringExecutionException
 import homer.app.fixtures.waitUnfinished
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.OutputLineFilter
 import homer.app.models.PodTermination
 import io.kubernetes.client.openapi.ApiException
@@ -61,11 +63,8 @@ class KubernetesShellExecutorTest {
         val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         val result =
             executor.cmd(
-                command = listOf("echo", "hello"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                env = mapOf("FOO" to "bar"),
-                timeout = 10.seconds,
+                ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds, env = mapOf("FOO" to "bar")),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
 
         assertEquals(0, result.exitCode)
@@ -85,7 +84,7 @@ class KubernetesShellExecutorTest {
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
-        executor.cmd(listOf("echo"), out, err, timeout = 10.seconds)
+        executor.cmd(ExecRequest(command = listOf("echo"), timeout = 10.seconds), ExecOutput(stdOut = out, stdErr = err))
 
         assertEquals("hi\n", out.readText())
         assertEquals("warn\n", err.readText())
@@ -102,7 +101,14 @@ class KubernetesShellExecutorTest {
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
-        executor.cmd(listOf("claude"), out, err, timeout = 10.seconds, stdOutFilter = OutputLineFilter { !it.contains("drop") })
+        executor.cmd(
+            ExecRequest(command = listOf("claude"), timeout = 10.seconds),
+            ExecOutput(
+                stdOut = out,
+                stdErr = err,
+                stdOutFilter = OutputLineFilter { !it.contains("drop") },
+            ),
+        )
 
         assertEquals("keep 1\nkeep 2\n", out.readText())
         assertEquals("drop err\n", err.readText())
@@ -139,10 +145,8 @@ class KubernetesShellExecutorTest {
         var thrown: Throwable? = null
         try {
             executor.cmd(
-                command = listOf("sleep", "1000"),
-                stdOut = tmp.resolve("out"),
-                stdErr = err,
-                timeout = 1.seconds,
+                ExecRequest(command = listOf("sleep", "1000"), timeout = 1.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = err),
             )
         } catch (e: Throwable) {
             thrown = e
@@ -188,10 +192,8 @@ class KubernetesShellExecutorTest {
 
         assertThrows<PodFailedDuringExecutionException> {
             executor.cmd(
-                command = listOf("true"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                timeout = 10.seconds,
+                ExecRequest(command = listOf("true"), timeout = 10.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
         }
         verify { api.readNamespacedPodStatus(any(), any()) }
@@ -231,12 +233,8 @@ class KubernetesShellExecutorTest {
 
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
-                command = listOf("does-not-matter"),
-                stdOut = stdOut,
-                stdErr = stdErr,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 5.seconds,
+                ExecRequest(command = listOf("does-not-matter"), timeout = 5.seconds),
+                ExecOutput(stdOut = stdOut, stdErr = stdErr),
             )
         }
 
@@ -308,7 +306,7 @@ class KubernetesShellExecutorTest {
             )
 
         assertFailsWith<OutputCapExceededException> {
-            executor.cmd(command = listOf("x"), stdOut = stdOut, stdErr = stdErr, timeout = 5.seconds)
+            executor.cmd(ExecRequest(command = listOf("x"), timeout = 5.seconds), ExecOutput(stdOut = stdOut, stdErr = stdErr))
         }
 
         val stderrContent = stdErr.readText()
@@ -378,7 +376,7 @@ class KubernetesShellExecutorTest {
 
         val started = System.nanoTime()
         assertFailsWith<OutputCapExceededException> {
-            executor.cmd(command = listOf("x"), stdOut = stdOut, stdErr = stdErr, timeout = 5.seconds)
+            executor.cmd(ExecRequest(command = listOf("x"), timeout = 5.seconds), ExecOutput(stdOut = stdOut, stdErr = stdErr))
         }
         val tookMs = (System.nanoTime() - started) / 1_000_000
 
@@ -411,7 +409,11 @@ class KubernetesShellExecutorTest {
             )
 
         val started = System.nanoTime()
-        val result = executor.cmd(command = listOf("x"), stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err"), timeout = 5.seconds)
+        val result =
+            executor.cmd(
+                ExecRequest(command = listOf("x"), timeout = 5.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
         val tookMs = (System.nanoTime() - started) / 1_000_000
 
         assertEquals(0, result.exitCode)
@@ -439,7 +441,7 @@ class KubernetesShellExecutorTest {
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
-        val result = executor.cmd(command = listOf("x"), stdOut = out, stdErr = err, timeout = 5.seconds)
+        val result = executor.cmd(ExecRequest(command = listOf("x"), timeout = 5.seconds), ExecOutput(stdOut = out, stdErr = err))
 
         assertEquals(0, result.exitCode)
         assertTrue(out.readText().endsWith("last stdout line\n"), "lost the stdout tail: '${out.readText()}'")
@@ -465,7 +467,7 @@ class KubernetesShellExecutorTest {
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
-        val result = executor.cmd(command = listOf("x"), stdOut = out, stdErr = err, timeout = 5.seconds)
+        val result = executor.cmd(ExecRequest(command = listOf("x"), timeout = 5.seconds), ExecOutput(stdOut = out, stdErr = err))
 
         assertEquals(0, result.exitCode)
         assertEquals("early stdout\n", out.readText())
@@ -508,11 +510,8 @@ class KubernetesShellExecutorTest {
         val started = System.nanoTime()
         val result =
             executor.cmd(
-                command = listOf("x"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                stdIn = "x".repeat(1_000_000),
-                timeout = 5.seconds,
+                ExecRequest(command = listOf("x"), timeout = 5.seconds, stdIn = "x".repeat(1_000_000)),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
         val tookMs = (System.nanoTime() - started) / 1_000_000
 
@@ -551,10 +550,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertFailsWith<CommandExecutionException> {
                 executor.cmd(
-                    command = listOf("x"),
-                    stdOut = tmp.resolve("out"),
-                    stdErr = tmp.resolve("missing-dir/err"),
-                    timeout = 3.seconds,
+                    ExecRequest(command = listOf("x"), timeout = 3.seconds),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("missing-dir/err")),
                 )
             }
 
@@ -581,11 +578,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertFailsWith<CommandExecutionException> {
                 executor.cmd(
-                    command = listOf("x"),
-                    stdOut = tmp.resolve("missing-dir/out"),
-                    stdErr = tmp.resolve("err"),
-                    env = mapOf("SECRET" to "s3cr3t"),
-                    timeout = 5.seconds,
+                    ExecRequest(command = listOf("x"), timeout = 5.seconds, env = mapOf("SECRET" to "s3cr3t")),
+                    ExecOutput(stdOut = tmp.resolve("missing-dir/out"), stdErr = tmp.resolve("err")),
                 )
             }
 
@@ -688,10 +682,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertThrows<PodFailedDuringExecutionException> {
                 executor.cmd(
-                    command = listOf("true"),
-                    stdOut = tmp.resolve("out"),
-                    stdErr = tmp.resolve("err"),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
             }
         assertEquals(EXEC_CHANNEL_LOST, thrown.reason)
@@ -854,11 +846,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertFailsWith<PodFailedDuringExecutionException> {
                 executor.cmd(
-                    command = listOf("true"),
-                    stdOut = tmp.resolve("out"),
-                    stdErr = tmp.resolve("err"),
-                    env = mapOf("TOKEN" to secret, "SHORT" to "abc"),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("TOKEN" to secret, "SHORT" to "abc")),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
             }
 
@@ -898,11 +887,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertFailsWith<PodFailedDuringExecutionException> {
                 executor.cmd(
-                    command = listOf("true"),
-                    stdOut = tmp.resolve("out"),
-                    stdErr = tmp.resolve("err"),
-                    env = mapOf("TOKEN" to secret, "SHORT" to "abc"),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("TOKEN" to secret, "SHORT" to "abc")),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
             }
 
@@ -940,11 +926,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertFailsWith<PodFailedDuringExecutionException> {
                 executor.cmd(
-                    command = listOf("true"),
-                    stdOut = tmp.resolve("out"),
-                    stdErr = tmp.resolve("err"),
-                    env = mapOf("PIN" to short),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("PIN" to short)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
             }
 
@@ -980,11 +963,8 @@ class KubernetesShellExecutorTest {
         val thrown =
             assertFailsWith<PodFailedDuringExecutionException> {
                 executor.cmd(
-                    command = listOf("true"),
-                    stdOut = tmp.resolve("out"),
-                    stdErr = tmp.resolve("err"),
-                    env = mapOf("TOKEN" to secret),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("TOKEN" to secret)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
             }
 
@@ -1046,7 +1026,10 @@ class KubernetesShellExecutorTest {
             }
 
         val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
-        executor.cmd(listOf("sh", "-s", "-"), tmp.resolve("out"), tmp.resolve("err"), stdIn = "echo hi", timeout = 10.seconds)
+        executor.cmd(
+            ExecRequest(command = listOf("sh", "-s", "-"), timeout = 10.seconds, stdIn = "echo hi"),
+            ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+        )
 
         assertTrue(stdinRequested)
         assertEquals("echo hi", stdin.toString(Charsets.UTF_8))
@@ -1072,7 +1055,10 @@ class KubernetesShellExecutorTest {
             )
 
         assertFailsWith<OutputCapExceededException> {
-            executor.cmd(listOf("yes"), tmp.resolve("out"), stdErr, timeout = 10.seconds)
+            executor.cmd(
+                ExecRequest(command = listOf("yes"), timeout = 10.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = stdErr),
+            )
         }
         assertTrue(stdErr.readText().contains("[HOMER] Output cap exceeded ($cap bytes)"))
     }
@@ -1104,7 +1090,10 @@ class KubernetesShellExecutorTest {
     private suspend fun run(
         executor: KubernetesShellExecutor,
         tmp: Path,
-    ) = executor.cmd(listOf("sleep"), tmp.resolve("out"), tmp.resolve("err"), timeout = 10.seconds)
+    ) = executor.cmd(
+        ExecRequest(command = listOf("sleep"), timeout = 10.seconds),
+        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+    )
 
     @Test
     fun `a command killed by the pod deadline fails with the termination`(
@@ -1458,12 +1447,13 @@ class KubernetesShellExecutorTest {
 
         val result =
             executor.cmd(
-                command = listOf("echo", "hi"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
-                timeout = 10.seconds,
-                interruptGrace = 5.seconds,
+                ExecRequest(
+                    command = listOf("echo", "hi"),
+                    timeout = 10.seconds,
+                    env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
+                    interruptGrace = 5.seconds,
+                ),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
 
         assertEquals(0, result.exitCode)
@@ -1489,11 +1479,8 @@ class KubernetesShellExecutorTest {
         val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
-            command = listOf("echo"),
-            stdOut = tmp.resolve("out"),
-            stdErr = tmp.resolve("err"),
-            timeout = 10.seconds,
-            interruptGrace = 5.seconds,
+            ExecRequest(command = listOf("echo"), timeout = 10.seconds, interruptGrace = 5.seconds),
+            ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
         )
 
         assertTrue(".homer/homer-exec-1.pgid" in started.single { "echo" in it }, "expected a .homer pgid path: $started")
@@ -1512,11 +1499,16 @@ class KubernetesShellExecutorTest {
         val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
-            command = listOf("echo", "hi"),
-            stdOut = tmp.resolve("out"),
-            stdErr = tmp.resolve("err"),
-            env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir", "FOO" to "bar"),
-            timeout = 10.seconds,
+            ExecRequest(
+                command = listOf("echo", "hi"),
+                timeout = 10.seconds,
+                env =
+                    mapOf(
+                        "HMR_WORK_DIR" to "/homer/workspace/workdir",
+                        "FOO" to "bar",
+                    ),
+            ),
+            ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
         )
 
         val (upload, command) = started
@@ -1540,12 +1532,13 @@ class KubernetesShellExecutorTest {
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
-                command = listOf("sleep", "1000"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
-                timeout = 1.seconds,
-                interruptGrace = 1.seconds,
+                ExecRequest(
+                    command = listOf("sleep", "1000"),
+                    timeout = 1.seconds,
+                    env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
+                    interruptGrace = 1.seconds,
+                ),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
         }
 
@@ -1606,12 +1599,13 @@ class KubernetesShellExecutorTest {
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
-                command = listOf("sleep", "1000"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
-                timeout = 1.seconds,
-                interruptGrace = 1.seconds,
+                ExecRequest(
+                    command = listOf("sleep", "1000"),
+                    timeout = 1.seconds,
+                    env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
+                    interruptGrace = 1.seconds,
+                ),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
         }
 
@@ -1636,12 +1630,13 @@ class KubernetesShellExecutorTest {
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
-                command = listOf("sleep", "1000"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
-                timeout = 1.seconds,
-                interruptGrace = 1.seconds,
+                ExecRequest(
+                    command = listOf("sleep", "1000"),
+                    timeout = 1.seconds,
+                    env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
+                    interruptGrace = 1.seconds,
+                ),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
         }
 
@@ -1685,12 +1680,13 @@ class KubernetesShellExecutorTest {
         val startedAt = System.nanoTime()
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
-                command = listOf("sleep", "1000"),
-                stdOut = tmp.resolve("out"),
-                stdErr = tmp.resolve("err"),
-                env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
-                timeout = 1.seconds,
-                interruptGrace = 1.seconds,
+                ExecRequest(
+                    command = listOf("sleep", "1000"),
+                    timeout = 1.seconds,
+                    env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
+                    interruptGrace = 1.seconds,
+                ),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
         }
         val tookMs = (System.nanoTime() - startedAt) / 1_000_000
@@ -1713,12 +1709,13 @@ class KubernetesShellExecutorTest {
         val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
-            command = listOf("sleep", "1"),
-            stdOut = tmp.resolve("out"),
-            stdErr = tmp.resolve("err"),
-            env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
-            timeout = 10.seconds,
-            interruptGrace = 1.seconds,
+            ExecRequest(
+                command = listOf("sleep", "1"),
+                timeout = 10.seconds,
+                env = mapOf("HMR_WORK_DIR" to "/homer/workspace/workdir"),
+                interruptGrace = 1.seconds,
+            ),
+            ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
         )
 
         val argv = started.single { "sleep" in it }
