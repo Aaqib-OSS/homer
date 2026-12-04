@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
+import fc from 'fast-check';
 import { QueryClient } from '@tanstack/react-query';
 
 // Capture the handlers passed to openStream so the test can drive
@@ -16,6 +17,7 @@ import {
   useAgentReloadStream,
   useProcessLogStream,
   useProcessStatusStream,
+  cappedTail,
   MAX_LOG_BUFFER_CHARS,
   MAX_LOG_CHUNK_CHARS,
   type LogStreamState,
@@ -327,6 +329,50 @@ function Harness({
   onState(s);
   return null;
 }
+
+describe('cappedTail', () => {
+  // Mostly plain units plus every class the cut can land on: a newline, a lone
+  // high or low surrogate and a full pair.
+  const unit = fc.oneof(
+    { weight: 8, arbitrary: fc.constantFrom('a', 'Z', '0', ' ', 'é') },
+    { weight: 1, arbitrary: fc.constantFrom('\n', '\ud800', '\udfff', '😀') },
+  );
+  const text = fc.array(unit, { maxLength: 40 }).map((units) => units.join(''));
+
+  it('keeps a suffix at or under the cap on a whole character for every string and cap', () => {
+    fc.assert(
+      fc.property(text, fc.integer({ min: 0, max: 50 }), (s, cap) => {
+        const tail = cappedTail(s, cap);
+        expect(s.endsWith(tail)).toBe(true);
+        if (s.length <= cap) {
+          expect(tail).toBe(s);
+        } else {
+          expect(tail.length).toBeLessThanOrEqual(cap);
+        }
+        if (tail.length > 0 && tail.length < s.length) {
+          // The cut never lands between the halves of a surrogate pair.
+          const prev = s.charCodeAt(s.length - tail.length - 1);
+          const first = s.charCodeAt(s.length - tail.length);
+          expect(first >= 0xdc00 && first <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff).toBe(false);
+        }
+      }),
+    );
+  });
+
+  it('returns the content unchanged at exactly the cap', () => {
+    expect(cappedTail('y'.repeat(10), 10)).toBe('y'.repeat(10));
+  });
+
+  it('keeps something when the only newline past the cut is the final character', () => {
+    expect(cappedTail(`${'a'.repeat(10)}\n`, 10)).toBe(`${'a'.repeat(9)}\n`);
+    expect(cappedTail('aaa\nbbb\n', 4)).toBe('bbb\n');
+  });
+
+  it('cuts mid-line at the hard cap when no newline follows the cut', () => {
+    expect(cappedTail(`first\n${'x'.repeat(20)}`, 10)).toBe('x'.repeat(10));
+    expect(cappedTail('first\nsecond', 6)).toBe('second');
+  });
+});
 
 describe('useProcessLogStream', () => {
   // Animation frames run only when a test calls nextFrame, so a test decides which

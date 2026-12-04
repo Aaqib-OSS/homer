@@ -540,4 +540,47 @@ describe('ArtifactOutputTabs — truncation', () => {
     expect(screen.getByText('late:')).toBeInTheDocument();
     expect(screen.queryByText('early:')).not.toBeInTheDocument();
   });
+
+  it('re-parses the tree when the artifact content changes on a rerender', async () => {
+    const user = userEvent.setup();
+    artifact('{"early":1}\n', false);
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ArtifactOutputTabs
+          processId={1}
+          stdoutPath="cmd_0.out"
+          stderrPath="cmd_0.err"
+          executionIndex={0}
+          defaultTab="stdout"
+          commandStart={null}
+          onDownload={vi.fn()}
+          downloadPending={false}
+          kind="claude"
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByText('early:')).toBeInTheDocument();
+
+    // A live-streamed artifact grows between renders; the tree must follow it.
+    artifact('{"late":2}\n', false);
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ArtifactOutputTabs
+          processId={1}
+          stdoutPath="cmd_0.out"
+          stderrPath="cmd_0.err"
+          executionIndex={0}
+          defaultTab="stdout"
+          commandStart={null}
+          onDownload={vi.fn()}
+          downloadPending={false}
+          kind="claude"
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('late:')).toBeInTheDocument();
+    expect(screen.queryByText('early:')).not.toBeInTheDocument();
+  });
 });

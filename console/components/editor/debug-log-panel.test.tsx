@@ -7,7 +7,8 @@ const logStream = vi.hoisted(() => ({
   calls: [] as unknown[],
 }));
 
-vi.mock('@/lib/api/streams', () => ({
+vi.mock('@/lib/api/streams', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/streams')>()),
   useProcessLogStream: (options: { stream: string }) => {
     logStream.calls.push(options);
     return logStream.byStream[options.stream];

@@ -34,6 +34,21 @@ const PROCESS_EVENTS: ReadonlySet<string> = new Set(['process.status', 'process.
 const QUESTION_EVENTS: ReadonlySet<string> = new Set(['question.asked', 'question.answered', 'question.expired']);
 const MESSAGE_EVENTS: ReadonlySet<string> = new Set(['message.queued', 'message.delivered', 'message.undelivered']);
 
+/** Runs `flush` on the next animation frame after any number of `schedule` calls. */
+function createFrameScheduler(flush: () => void): { schedule: () => void; dispose: () => void } {
+  let rafId: number | null = null;
+  let cancelled = false;
+  return {
+    schedule() {
+      if (rafId === null) rafId = requestAnimationFrame(() => { rafId = null; if (!cancelled) flush(); });
+    },
+    dispose() {
+      cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    },
+  };
+}
+
 export function useProcessStatusStream() {
   const queryClient = useQueryClient();
   // Re-subscribe when the active instance changes so the stream reconnects to
@@ -44,12 +59,8 @@ export function useProcessStatusStream() {
     // Coalesced per animation frame, flushed after the burst so the last event's
     // state is always refetched.
     const pendingIds = new Set<number>();
-    let rafId: number | null = null;
-    let cancelled = false;
 
     const flush = () => {
-      rafId = null;
-      if (cancelled) return;
       const ids = new Set(pendingIds);
       pendingIds.clear();
       queryClient.invalidateQueries({ queryKey: queryKeys.allProcesses() });
@@ -64,13 +75,14 @@ export function useProcessStatusStream() {
       }
       invalidateFlowSummariesFor(queryClient, ids);
     };
+    const frame = createFrameScheduler(flush);
 
     const close = openStream('/api/v1/stream/processes', {
       onEvent(name, data) {
         if (PROCESS_EVENTS.has(name)) {
           const processId = (data as Partial<ProcessStatusFrame | ProcessCmdFrame>)?.processId;
           if (typeof processId === 'number') pendingIds.add(processId);
-          if (rafId === null) rafId = requestAnimationFrame(flush);
+          frame.schedule();
         } else if (MESSAGE_EVENTS.has(name)) {
           const processId = (data as Partial<RunMessageFrame>)?.processId;
           if (typeof processId === 'number') {
@@ -89,8 +101,7 @@ export function useProcessStatusStream() {
       },
     });
     return () => {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      frame.dispose();
       close();
     };
   }, [queryClient, activeInstanceId]);
@@ -137,13 +148,14 @@ function byteLength(s: string): number {
 
 /**
  * The longest tail of `content` at or under `cap` characters: from just past the
- * first newline beyond the cap, else a hard cut that keeps a surrogate pair whole.
+ * first newline beyond the cap (unless that newline ends the content, which would
+ * keep nothing), else a hard cut that keeps a surrogate pair whole.
  */
 export function cappedTail(content: string, cap: number): string {
   if (content.length <= cap) return content;
   const cut = content.length - cap;
   const newline = content.indexOf('\n', cut);
-  if (newline !== -1) return content.slice(newline + 1);
+  if (newline !== -1 && newline + 1 < content.length) return content.slice(newline + 1);
   const code = content.charCodeAt(cut);
   return content.slice(code >= 0xdc00 && code <= 0xdfff ? cut + 1 : cut);
 }
@@ -163,17 +175,22 @@ function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
   let offset = 0;
   let ended = false;
   let truncated = false;
-  let rafId: number | null = null;
-  let cancelled = false;
+  const pending: string[] = [];
 
   const flush = () => {
-    rafId = null;
-    if (cancelled) return;
+    if (pending.length > 0) {
+      // Coalesce the frame's chunks once: re-tailing per event would copy the whole capped tail each time.
+      content += pending.join('');
+      pending.length = 0;
+      const tail = cappedTail(content, MAX_LOG_BUFFER_CHARS);
+      if (tail !== content) {
+        content = tail;
+        truncated = true;
+      }
+    }
     publish({ content, offset, ended, truncated });
   };
-  const scheduleFlush = () => {
-    if (rafId === null) rafId = requestAnimationFrame(flush);
-  };
+  const frame = createFrameScheduler(flush);
 
   return {
     push(chunk) {
@@ -182,21 +199,15 @@ function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
       offset += byteLength(chunk);
       const kept = cappedTail(chunk, MAX_LOG_CHUNK_CHARS);
       if (kept !== chunk) truncated = true;
-      content += kept;
-      const tail = cappedTail(content, MAX_LOG_BUFFER_CHARS);
-      if (tail !== content) {
-        content = tail;
-        truncated = true;
-      }
-      scheduleFlush();
+      pending.push(kept);
+      frame.schedule();
     },
     end() {
       ended = true;
-      scheduleFlush();
+      frame.schedule();
     },
     dispose() {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      frame.dispose();
     },
   };
 }
@@ -269,6 +280,9 @@ export const MAX_LOG_BUFFER_CHARS = 4 * 1024 * 1024;
 // CWE-400: the JSON tree parses whatever the raw view shows, so it parses at most
 // this tail rather than the whole buffer. See ADR-0047, ADR-0070.
 export const MAX_TREE_VIEW_CHARS = 1 * 1024 * 1024;
+
+/** Shown when a view holds only a capped tail of the log or artifact. */
+export const TRUNCATED_NOTE = 'truncated — download for the full output';
 
 const NOTE_SUFFIX = " characters, too large to show here; the command's raw output artifact has it in full]";
 
@@ -619,17 +633,11 @@ function createLlmEventBuffer(publish: (state: LlmEventStreamState) => void): Ll
   let totalChars = 0;
   let truncated = false;
   let ended = false;
-  let rafId: number | null = null;
-  let cancelled = false;
 
   const flush = () => {
-    rafId = null;
-    if (cancelled) return;
     publish({ events: buffer.slice(), ended, truncated });
   };
-  const scheduleFlush = () => {
-    if (rafId === null) rafId = requestAnimationFrame(flush);
-  };
+  const frame = createFrameScheduler(flush);
 
   return {
     // CWE-400: the malformed-event note and a clipped event share this buffer, so
@@ -643,7 +651,7 @@ function createLlmEventBuffer(publish: (state: LlmEventStreamState) => void): Ll
         totalChars -= sizes.shift() ?? 0;
         truncated = true;
       }
-      scheduleFlush();
+      frame.schedule();
     },
     reset() {
       buffer.length = 0;
@@ -653,11 +661,10 @@ function createLlmEventBuffer(publish: (state: LlmEventStreamState) => void): Ll
     },
     end() {
       ended = true;
-      scheduleFlush();
+      frame.schedule();
     },
     dispose() {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      frame.dispose();
     },
   };
 }

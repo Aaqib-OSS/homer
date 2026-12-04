@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { X, ExternalLink } from 'lucide-react';
-import { useProcessLogStream } from '@/lib/api/streams';
+import { TRUNCATED_NOTE, useProcessLogStream } from '@/lib/api/streams';
 
 interface DebugLogPanelProps {
   processId: number;
@@ -48,7 +48,7 @@ function StreamPane({
       </div>
       {truncated && (
         <div className="px-2 py-1 text-xs text-muted-foreground border-b border-border">
-          truncated — download for the full output
+          {TRUNCATED_NOTE}
         </div>
       )}
       <div

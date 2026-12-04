@@ -1077,4 +1077,48 @@ describe('HomerApiClient — artifact view cap', () => {
 
     expect(blob.size).toBe(MAX_ARTIFACT_VIEW_BYTES + 1);
   });
+
+  it('returns empty, untruncated content for a response without a body', async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(),
+      body: null,
+    });
+
+    await expect(homerApi.fetchArtifactContent(7, 'out.txt')).resolves.toMatchObject({
+      content: '',
+      truncated: false,
+    });
+  });
+
+  it('tags a rejected fetch as unreachable, before any response', async () => {
+    fetchMock().mockRejectedValue(new Error('network down'));
+
+    const error = await homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+
+    expect(error).toBeInstanceOf(HomerApiError);
+    expect(error.failure).toBe('unreachable');
+  });
+
+  it('tags a body read that throws after the response as an invalid response', async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(),
+      body: {
+        getReader: () => ({
+          read: async () => { throw new Error('stream failed'); },
+          cancel: async () => {},
+        }),
+      },
+    });
+
+    const error = await homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+
+    expect(error).toBeInstanceOf(HomerApiError);
+    expect(error.failure).toBe('invalid-response');
+  });
 });

@@ -60,6 +60,8 @@ lib/
   api/queries.ts                    # React Query hooks + queryKeys registry
   api/sse.ts                        # openStream(path, handlers) SSE primitive
   api/streams.ts                    # useProcessStatusStream / useAgentReloadStream / useProcessLogStream / useLlmEventStream
+  api/bounded-body.ts               # readCappedBody: capped, UTF-8-safe response-body read
+  api/process-filters.ts            # processFilterParams: process-list query filters
   auth/auth-context.tsx             # login/logout/switchInstance; probes the active instance
   config/app-config.ts              # runtime config resolver (see below)
   themes/loader.ts                  # CONSOLE_THEMES entry validation (ADR-0069)

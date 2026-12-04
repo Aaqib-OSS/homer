@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Download, RefreshCw } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useArtifactContent } from '@/lib/api/queries';
-import { useProcessLogStream, useLlmEventStream, cappedTail, MAX_TREE_VIEW_CHARS, type LlmEventStreamState } from '@/lib/api/streams';
+import { useProcessLogStream, useLlmEventStream, cappedTail, MAX_TREE_VIEW_CHARS, TRUNCATED_NOTE, type LlmEventStreamState } from '@/lib/api/streams';
 import { extractFilename, toArtifactApiPath } from '@/lib/utils/download';
 import { JsonView, allExpanded } from 'react-json-view-lite';
 import { LlmConversationView } from './llm-conversation-view';
@@ -92,9 +92,9 @@ function parseRawJsonLines(content: string): unknown[] {
 }
 
 function TreeMode({ content }: { content: string }) {
-  // CWE-400: the tree parses only a capped tail, and a parse that yields no value
-  // (a truncated or non-NDJSON artifact) falls back to the raw text, never throws.
-  const tail = cappedTail(content, MAX_TREE_VIEW_CHARS);
+  // CWE-400: the tree parses only a capped tail (memoized on `content`, so a streaming
+  // rerender re-cuts it once), and a no-value parse falls back to raw text, never throws.
+  const tail = useMemo(() => cappedTail(content, MAX_TREE_VIEW_CHARS), [content]);
   const data = useMemo(() => parseRawJsonLines(tail), [tail]);
   if (data.length === 0) return <RawMode content={tail} />;
   return <JsonView data={data} shouldExpandNode={allExpanded} style={jsonStyles} />;
@@ -107,9 +107,6 @@ function RawMode({ content }: { content: string }) {
     </pre>
   );
 }
-
-/** Shown when the view holds only a capped tail of the artifact or log. */
-const TRUNCATED_NOTE = 'truncated — download for the full output';
 
 type ArtifactQuery = ReturnType<typeof useArtifactContent>;
 
