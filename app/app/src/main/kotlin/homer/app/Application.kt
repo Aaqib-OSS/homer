@@ -1,13 +1,13 @@
 package homer.app
 
-import com.charleskorn.kaml.Yaml
 import homer.app.auth.CsrfProtection
 import homer.app.config.applyLogLevelOverrides
-import homer.app.config.resolveLlmPrice
 import homer.app.di.bootModules
+import homer.app.exceptions.ConfigurationException
 import homer.app.executors.ProcessExecutor
 import homer.app.infra.PasswordVerifier
 import homer.app.infra.SysEnvResolver
+import homer.app.infra.loadAppConfigFile
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.flattenAuthSchemes
@@ -48,14 +48,12 @@ import io.ktor.server.request.path
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.koin.ktor.ext.get
 import org.koin.ktor.ext.inject
 import org.koin.ktor.plugin.Koin
 import org.slf4j.LoggerFactory
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -87,8 +85,8 @@ fun main(args: Array<String>) {
 }
 
 /**
- * Applies `HOMER_LOG_LEVELS`, then reads and parses the config file named by `args[0]`, runs
- * [hardenJvm], then `@SYSENV`-resolves it. Returns `null` after logging and printing why startup
+ * Applies `HOMER_LOG_LEVELS`, then reads, parses and `@SYSENV`-resolves the config file named by
+ * `args[0]`, hardening the JVM in between. Returns `null` after logging and printing why startup
  * cannot continue.
  */
 internal fun loadStartupConfig(
@@ -100,13 +98,19 @@ internal fun loadStartupConfig(
     // A logger built before the override keeps its initial level, so apply it before any
     // DI-created logger exists.
     applyLogLevelOverrides(env, LoggerFactory.getILoggerFactory())
-    val config = readStartupConfig(args) ?: return null
-    hardenJvm()
+    val config = readStartupConfig(args, sysEnvResolver, hardenJvm) ?: return null
     return resolveStartupConfig(config, sysEnvResolver)
 }
 
-/** Loads the config file named by `args[0]`, capped at the bootstrap size; `null` = refused. */
-private fun readStartupConfig(args: Array<String>): AppConfig? {
+/**
+ * Loads the config file named by `args[0]` through the shared loader, hardening the JVM and stamping
+ * the server id after the decode, before any `@SYSENV` reference is read. `null` = refused.
+ */
+private fun readStartupConfig(
+    args: Array<String>,
+    sysEnvResolver: SysEnvResolver,
+    hardenJvm: () -> Unit,
+): AppConfig? {
     if (args.isEmpty()) {
         logger.error("Missing required argument: config-path")
         println("Usage: <config-path>")
@@ -117,52 +121,36 @@ private fun readStartupConfig(args: Array<String>): AppConfig? {
     val configPath = args[0]
     logger.info("Loading configuration from: {}", configPath)
 
-    // Load configuration to get port and workspace
-    val configFile = File(configPath)
-    if (!configFile.exists()) {
-        logger.error("Configuration file not found: {}", configPath)
-        println("Error: Configuration file not found: $configPath")
-        return null
-    }
-
-    // The configured cap lives inside this file, so the bootstrap read uses a fixed 1 MiB (CWE-400).
-    val bootstrapConfigSizeCap: Long = 1L * 1024 * 1024
-    val configSizeBytes = configFile.length()
-    if (configSizeBytes > bootstrapConfigSizeCap) {
-        logger.error(
-            "Configuration file {} is {} bytes; cap is {} bytes. Refusing to load.",
-            configPath,
-            configSizeBytes,
-            bootstrapConfigSizeCap,
-        )
-        println("Error: Configuration file is $configSizeBytes bytes; cap is $bootstrapConfigSizeCap bytes.")
-        return null
-    }
-
     return try {
-        if (configFile.extension == "json") {
-            Json.decodeFromString<AppConfig>(configFile.readText())
-        } else if (configFile.extension == "yaml") {
-            Yaml.default.decodeFromString(AppConfig.serializer(), configFile.readText())
-        } else {
-            logger.error("Unsupported configuration file extension '{}'; use .yaml or .json", configFile.extension)
-            println("Error: Unsupported configuration file extension '${configFile.extension}'; use .yaml or .json")
-            return null
-        }
+        loadAppConfigFile(
+            configPath,
+            sysEnvResolver = sysEnvResolver,
+            beforeResolve = { config ->
+                hardenJvm()
+                config.copy(globalEnv = config.globalEnv + mapOf(EnvConstants.SERVER_ID to serverId))
+            },
+        )
+    } catch (e: ConfigurationException) {
+        logger.error("{}", e.message)
+        println("Error: ${e.message}")
+        null
+    } catch (e: IllegalStateException) {
+        logger.error("Configuration error: {}", e.message)
+        println("Error: ${e.message}")
+        null
     } catch (e: Exception) {
         logger.error("Failed to parse configuration file: {}", e.message, e)
         println("Error: Failed to parse configuration file: ${e.message}")
-        return null
-    }.run { copy(globalEnv = globalEnv + mapOf(EnvConstants.SERVER_ID to serverId)) }
+        null
+    }
 }
 
-/** Resolves every `@SYSENV:` reference in [config]; `null` = a reference could not be resolved. */
+/** Resolves the server-only `@SYSENV:` references in [config]; `null` = a reference could not be resolved. */
 private fun resolveStartupConfig(
     config: AppConfig,
     sysEnvResolver: SysEnvResolver,
 ): AppConfig? =
     try {
-        val resolvedGlobalEnv = sysEnvResolver.resolveMapValues(config.globalEnv)
         // null (apiAuth omitted) passes through; configureServer fails startup on it.
         val resolvedApiAuth = config.server.apiAuth?.let { resolveAuth(it, sysEnvResolver) }
         val resolvedLangfuse =
@@ -171,11 +159,6 @@ private fun resolveStartupConfig(
                 secretKey = sysEnvResolver.resolve(config.langfuse.secretKey),
             )
         config.copy(
-            globalEnv = resolvedGlobalEnv,
-            // Both from the RAW globalEnv (resolveMapValues erases placeholders): host-sourced values are secret
-            // so telemetry masks them (ADR-0047 rule 7), and agents may name them (ADR-0037).
-            sysEnvBackedGlobalEnvNames = sysEnvResolver.secretNamesFor(config.globalEnv),
-            globalEnvSysEnvNames = SysEnvResolver.referencedNames(config.globalEnv),
             // Same resolution + secrecy contract as globalEnv, per runner: a
             // runner-env value pulled from the host env is a credential too.
             runners = resolveRunnerEnvs(config.runners, sysEnvResolver),
@@ -187,7 +170,6 @@ private fun resolveStartupConfig(
                 ),
             langfuse = resolvedLangfuse,
             databasePath = sysEnvResolver.resolve(config.databasePath),
-            llmPrice = resolveLlmPrice(config.llmPrice, sysEnvResolver::resolve),
         )
     } catch (e: IllegalStateException) {
         logger.error("Configuration error: {}", e.message)

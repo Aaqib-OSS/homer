@@ -79,6 +79,18 @@ class MainTest {
     }
 
     @Test
+    fun `list with a config holding an unknown key fails naming the key`(
+        @TempDir tempDir: Path,
+    ) {
+        val config = configFile(tempDir)
+        config.toFile().appendText("\nunknownKey: 1\n")
+
+        val error = assertFailsWith<Exception> { cli().parse(listOf("--config", config.toString(), "list")) }
+
+        assertContains(error.message.orEmpty(), "unknownKey")
+    }
+
+    @Test
     fun `the help has one usage line per registered subcommand and no other`() {
         val cli = agentdebugCli()
 
