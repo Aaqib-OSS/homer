@@ -6,6 +6,7 @@ import homer.app.SpanAttributes
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.RunSpec
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.ReservedEnvNames
 import homer.app.infra.TelemetryService
@@ -171,12 +172,14 @@ internal suspend fun handleAgentDebug(
         val result =
             processExecutor.execute(
                 processFactory.create(
-                    debugAgent,
-                    resolvedQueryParams,
-                    context,
-                    commandIndices = listOf(req.commandIndex),
-                    owner = call.principalName(),
-                    cooldownKey = cooldownKey,
+                    RunSpec(
+                        debugAgent,
+                        resolvedQueryParams,
+                        context,
+                        commandIndices = listOf(req.commandIndex),
+                        owner = call.principalName(),
+                        cooldownKey = cooldownKey,
+                    ),
                 ),
                 context,
             )
@@ -246,16 +249,18 @@ internal suspend fun handleRetry(
         val result =
             processExecutor.execute(
                 processFactory.create(
-                    // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
-                    agent.withoutFailureBackoff(),
-                    retryParams,
-                    context,
-                    owner = call.principalName(),
-                    extraSecretInputKeys = retrySecretEnvNames,
-                    // A replay is still part of the flow that caused the source run.
-                    parentProcessId = sourceProcess.parentProcessId,
-                    rootProcessId = retryRootProcessId,
-                    cooldownKey = retryCooldownKey,
+                    RunSpec(
+                        // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
+                        agent.withoutFailureBackoff(),
+                        retryParams,
+                        context,
+                        owner = call.principalName(),
+                        extraSecretInputKeys = retrySecretEnvNames,
+                        // A replay is still part of the flow that caused the source run.
+                        parentProcessId = sourceProcess.parentProcessId,
+                        rootProcessId = retryRootProcessId,
+                        cooldownKey = retryCooldownKey,
+                    ),
                 ),
                 context,
             )
@@ -317,15 +322,17 @@ internal suspend fun handleResume(
         val result =
             processExecutor.execute(
                 processFactory.create(
-                    // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
-                    agent.withoutFailureBackoff(),
-                    resumeParams,
-                    context,
-                    owner = call.principalName(),
-                    extraSecretInputKeys = resumeSecretEnvNames,
-                    parentProcessId = sourceProcess.parentProcessId,
-                    rootProcessId = resumeRootProcessId,
-                    cooldownKey = resumeCooldownKey,
+                    RunSpec(
+                        // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
+                        agent.withoutFailureBackoff(),
+                        resumeParams,
+                        context,
+                        owner = call.principalName(),
+                        extraSecretInputKeys = resumeSecretEnvNames,
+                        parentProcessId = sourceProcess.parentProcessId,
+                        rootProcessId = resumeRootProcessId,
+                        cooldownKey = resumeCooldownKey,
+                    ),
                 ),
                 context,
             )

@@ -3,6 +3,8 @@ package homer.app.infra
 import homer.app.EnvConstants
 import homer.app.exceptions.UnresolvedLockKeyPlaceholderException
 import homer.app.exceptions.WorkspaceException
+import homer.app.models.Agent
+import homer.app.models.LockStrategy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -23,15 +25,19 @@ class WorkspaceConfigFactoryTest {
             textCompiler = textCompiler,
         )
 
+    private fun workspaceAgent(
+        env: Map<String, String> = emptyMap(),
+        lockKey: String = "lock",
+        workspace: WorkspaceAgentConfig = WorkspaceAgentConfig(),
+    ) = Agent(name = "workspace-test", commands = emptyList(), env = env, lockStrategy = LockStrategy(key = lockKey), workspace = workspace)
+
     @Test
     fun `queryParams override agentEnv which overrides globalEnv`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 42,
-                agentEnv = mapOf("KEY" to "agent-val"),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 42),
+                agent = workspaceAgent(env = mapOf("KEY" to "agent-val")),
                 queryParams = mapOf("KEY" to "query-val"),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("query-val", config.env["KEY"])
     }
@@ -40,11 +46,9 @@ class WorkspaceConfigFactoryTest {
     fun `HMR_PROCESS_ID injected from processId`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 99,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 99),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("99", config.env[EnvConstants.PROCESS_ID])
     }
@@ -53,23 +57,22 @@ class WorkspaceConfigFactoryTest {
     fun `HMR_PARENT_PROCESS_ID injected only when the run has a parent`() {
         val root =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertFalse(EnvConstants.PARENT_PROCESS_ID in root.env)
 
         val child =
             factory.createWorkspaceConfig(
-                processId = 2,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage =
+                    RunLineage(
+                        processId = 2,
+                        parentProcessId = 1,
+                    ),
+                agent = workspaceAgent(),
                 // A caller-supplied value never wins: HMR_* is injected above query params.
                 queryParams = mapOf(EnvConstants.PARENT_PROCESS_ID to "999"),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                parentProcessId = 1,
             )
         assertEquals("1", child.env[EnvConstants.PARENT_PROCESS_ID])
     }
@@ -86,21 +89,17 @@ class WorkspaceConfigFactoryTest {
             )
         val fromHost =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertFalse(EnvConstants.PARENT_PROCESS_ID in fromHost.env, "host env must not pose as a parent at the root")
 
         val fromAgentEnv =
             factory.createWorkspaceConfig(
-                processId = 2,
-                agentEnv = mapOf(EnvConstants.PARENT_PROCESS_ID to "777"),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 2),
+                agent = workspaceAgent(env = mapOf(EnvConstants.PARENT_PROCESS_ID to "777")),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertFalse(EnvConstants.PARENT_PROCESS_ID in fromAgentEnv.env, "agent env must not pose as a parent at the root")
     }
@@ -109,36 +108,36 @@ class WorkspaceConfigFactoryTest {
     fun `HMR_ROOT_PROCESS_ID injected only when the run is a descendant, and never spoofable at the root`() {
         val root =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = mapOf(EnvConstants.ROOT_PROCESS_ID to "777"),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(env = mapOf(EnvConstants.ROOT_PROCESS_ID to "777")),
                 // A caller-supplied value never wins: HMR_* is injected above query params.
                 queryParams = mapOf(EnvConstants.ROOT_PROCESS_ID to "888"),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertFalse(EnvConstants.ROOT_PROCESS_ID in root.env, "absent — not empty — at the root")
 
         val descendant =
             factory.createWorkspaceConfig(
-                processId = 2,
-                agentEnv = mapOf(EnvConstants.ROOT_PROCESS_ID to "777"),
-                lockKeyTemplate = "lock",
+                lineage =
+                    RunLineage(
+                        processId = 2,
+                        parentProcessId = 1,
+                        rootProcessId = 1,
+                    ),
+                agent = workspaceAgent(env = mapOf(EnvConstants.ROOT_PROCESS_ID to "777")),
                 queryParams = mapOf(EnvConstants.ROOT_PROCESS_ID to "888"),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                parentProcessId = 1,
-                rootProcessId = 1,
             )
         assertEquals("1", descendant.env[EnvConstants.ROOT_PROCESS_ID])
 
         // A run whose row predates the column still gets nothing rather than a guess.
         val unknownRoot =
             factory.createWorkspaceConfig(
-                processId = 3,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage =
+                    RunLineage(
+                        processId = 3,
+                        parentProcessId = 2,
+                    ),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                parentProcessId = 2,
             )
         assertFalse(EnvConstants.ROOT_PROCESS_ID in unknownRoot.env)
     }
@@ -155,11 +154,9 @@ class WorkspaceConfigFactoryTest {
             )
         val fromHost =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertFalse(EnvConstants.ROOT_PROCESS_ID in fromHost.env, "host env must not pose as a flow root")
     }
@@ -168,11 +165,9 @@ class WorkspaceConfigFactoryTest {
     fun `serverRoot expands globalEnv variables`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "ws")),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = "ws"),
             )
         assertTrue(config.serverRoot.toString().endsWith("server-1"), "serverRoot=${config.serverRoot}")
     }
@@ -181,11 +176,9 @@ class WorkspaceConfigFactoryTest {
     fun `artifacts and workdir derived from projectRoot`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "ws")),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = "ws"),
             )
         assertEquals(config.projectRoot.resolve("artifacts"), config.artifacts)
         assertEquals(config.projectRoot.resolve("workdir"), config.workdir)
@@ -197,11 +190,9 @@ class WorkspaceConfigFactoryTest {
         // resolve-time containment check (assertContained), with a template distinct from the param-only one below.
         assertFailsWith<WorkspaceException> {
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "{{dir}}/work")),
                 queryParams = mapOf("dir" to "../../../../var/tmp/escape"),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = "{{dir}}/work"),
             )
         }
     }
@@ -210,11 +201,9 @@ class WorkspaceConfigFactoryTest {
     fun `escape injected via query param is rejected`() {
         assertFailsWith<WorkspaceException> {
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "{{dir}}")),
                 queryParams = mapOf("dir" to "../../etc"),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = "{{dir}}"),
             )
         }
     }
@@ -225,11 +214,13 @@ class WorkspaceConfigFactoryTest {
         val ex =
             assertFailsWith<WorkspaceException> {
                 factory.createWorkspaceConfig(
-                    processId = 1,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "k",
+                    lineage = RunLineage(processId = 1),
+                    agent =
+                        workspaceAgent(
+                            lockKey = "k",
+                            workspace = WorkspaceAgentConfig(path = "{{dir}}"),
+                        ),
                     queryParams = mapOf("dir" to "sub/.."),
-                    workspaceAgentConfig = WorkspaceAgentConfig(path = "{{dir}}"),
                 )
             }
         assertTrue(ex.message!!.contains("workspace"))
@@ -250,11 +241,13 @@ class WorkspaceConfigFactoryTest {
         val ex =
             assertFailsWith<WorkspaceException> {
                 rootFactory.createWorkspaceConfig(
-                    processId = 1,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "k",
+                    lineage = RunLineage(processId = 1),
+                    agent =
+                        workspaceAgent(
+                            lockKey = "k",
+                            workspace = WorkspaceAgentConfig(path = ""),
+                        ),
                     queryParams = emptyMap(),
-                    workspaceAgentConfig = WorkspaceAgentConfig(path = ""),
                 )
             }
         assertTrue(ex.message!!.contains("workspace"))
@@ -264,11 +257,13 @@ class WorkspaceConfigFactoryTest {
     fun `an empty workspace path is rejected as collapsing to the root`() {
         assertFailsWith<WorkspaceException> {
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "k",
+                lineage = RunLineage(processId = 1),
+                agent =
+                    workspaceAgent(
+                        lockKey = "k",
+                        workspace = WorkspaceAgentConfig(path = ""),
+                    ),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = ""),
             )
         }
     }
@@ -277,11 +272,9 @@ class WorkspaceConfigFactoryTest {
     fun `legitimate nested path stays under the server root`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "sub/dir")),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = "sub/dir"),
             )
         assertTrue(
             config.projectRoot.startsWith(config.serverRoot),
@@ -293,11 +286,9 @@ class WorkspaceConfigFactoryTest {
     fun `lock key template expanded with merged env`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 7,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock-{{HMR_PROCESS_ID}}",
+                lineage = RunLineage(processId = 7),
+                agent = workspaceAgent(lockKey = "lock-{{HMR_PROCESS_ID}}"),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("lock-7", config.lockKey)
     }
@@ -311,11 +302,9 @@ class WorkspaceConfigFactoryTest {
         val ex =
             assertFailsWith<UnresolvedLockKeyPlaceholderException> {
                 factory.createWorkspaceConfig(
-                    processId = 7,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "ticket-{{TICKET_ID}}",
+                    lineage = RunLineage(processId = 7),
+                    agent = workspaceAgent(lockKey = "ticket-{{TICKET_ID}}"),
                     queryParams = emptyMap(),
-                    workspaceAgentConfig = WorkspaceAgentConfig(),
                 )
             }
 
@@ -327,11 +316,13 @@ class WorkspaceConfigFactoryTest {
     fun `a lock key whose placeholders all resolve renders as before`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 7,
-                agentEnv = mapOf("ENVIRONMENT" to "prod"),
-                lockKeyTemplate = "deploy-{{ENVIRONMENT}}-{{HMR_PROCESS_ID}}",
+                lineage = RunLineage(processId = 7),
+                agent =
+                    workspaceAgent(
+                        env = mapOf("ENVIRONMENT" to "prod"),
+                        lockKey = "deploy-{{ENVIRONMENT}}-{{HMR_PROCESS_ID}}",
+                    ),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("deploy-prod-7", config.lockKey)
     }
@@ -342,11 +333,9 @@ class WorkspaceConfigFactoryTest {
         // neither expanded nor treated as an unresolved name (it is the resolved one).
         val config =
             factory.createWorkspaceConfig(
-                processId = 7,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "ticket-{{SUBJECT}}",
+                lineage = RunLineage(processId = 7),
+                agent = workspaceAgent(lockKey = "ticket-{{SUBJECT}}"),
                 queryParams = mapOf("SUBJECT" to "{{TICKET_ID}}"),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("ticket-{{TICKET_ID}}", config.lockKey)
     }
@@ -358,11 +347,9 @@ class WorkspaceConfigFactoryTest {
         val ex =
             assertFailsWith<UnresolvedLockKeyPlaceholderException> {
                 factory.createWorkspaceConfig(
-                    processId = 7,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "{{SECRET_TOKEN}}-{{TICKET_ID}}",
+                    lineage = RunLineage(processId = 7),
+                    agent = workspaceAgent(lockKey = "{{SECRET_TOKEN}}-{{TICKET_ID}}"),
                     queryParams = mapOf("SECRET_TOKEN" to "s3cr3t-value"),
-                    workspaceAgentConfig = WorkspaceAgentConfig(),
                 )
             }
 
@@ -397,11 +384,9 @@ class WorkspaceConfigFactoryTest {
         val ex =
             assertFailsWith<UnresolvedLockKeyPlaceholderException> {
                 factory.createWorkspaceConfig(
-                    processId = 7,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "{{HMR_AGENT_NAME}}-lock",
+                    lineage = RunLineage(processId = 7),
+                    agent = workspaceAgent(lockKey = "{{HMR_AGENT_NAME}}-lock"),
                     queryParams = emptyMap(),
-                    workspaceAgentConfig = WorkspaceAgentConfig(),
                 )
             }
 
@@ -417,11 +402,9 @@ class WorkspaceConfigFactoryTest {
     fun `HMR_ARTIFACTS_DIR and HMR_WORK_DIR injected into result env`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals(config.artifacts.toString(), config.env[EnvConstants.ARTIFACTS_DIR])
         assertEquals(config.workdir.toString(), config.env[EnvConstants.WORK_DIR])
@@ -446,11 +429,9 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("/usr/bin", config.env["PATH"])
         assertEquals("/Users/op", config.env["HOME"])
@@ -470,11 +451,9 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("/custom/bin", config.env["PATH"])
     }
@@ -491,11 +470,9 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("/usr/bin", config.env["PATH"])
         assertTrue("NOT_SET_ANYWHERE" !in config.env)
@@ -522,12 +499,10 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                includeParentEnv = false,
+                runner = RunnerEnvLayer(includeParentEnv = false),
             )
         assertTrue("PATH" !in config.env)
         assertTrue("HOME" !in config.env)
@@ -547,13 +522,14 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = mapOf("LANG" to "from-agent"),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(env = mapOf("LANG" to "from-agent")),
                 queryParams = mapOf("TZ" to "from-query"),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                runnerEnv = mapOf("CI" to "true"),
-                includeParentEnv = false,
+                runner =
+                    RunnerEnvLayer(
+                        env = mapOf("CI" to "true"),
+                        includeParentEnv = false,
+                    ),
             )
         assertEquals("/from-global", config.env["HOME"], "explicitly-set globalEnv must survive")
         assertEquals("true", config.env["CI"], "runner env must survive")
@@ -575,12 +551,13 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                // HOME re-set by the agent: it must drop out of the host layer set.
-                agentEnv = mapOf("HOME" to "/home/agent"),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent =
+                    workspaceAgent(
+                        // HOME re-set by the agent: it must drop out of the host layer set.
+                        env = mapOf("HOME" to "/home/agent"),
+                    ),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertTrue("PATH" !in config.parentEnvLayerNames, "a globalEnv-overridden key is the operator's value, not the host's")
         assertTrue("HOME" !in config.parentEnvLayerNames, "an agent-overridden key must not count as host-layer")
@@ -601,12 +578,10 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                includeParentEnv = false,
+                runner = RunnerEnvLayer(includeParentEnv = false),
             )
         assertTrue(config.parentEnvLayerNames.isEmpty(), "a remote run's env carries no host layer to track")
     }
@@ -615,12 +590,10 @@ class WorkspaceConfigFactoryTest {
     fun `runnerEnv overrides globalEnv and is overridden by agentEnv`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = mapOf("RUNNER_KEY" to "from-agent"),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(env = mapOf("RUNNER_KEY" to "from-agent")),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                runnerEnv = mapOf("RUNNER_KEY" to "from-runner", "GLOBAL_VAR" to "from-runner"),
+                runner = RunnerEnvLayer(env = mapOf("RUNNER_KEY" to "from-runner", "GLOBAL_VAR" to "from-runner")),
             )
         assertEquals("from-agent", config.env["RUNNER_KEY"])
         assertEquals("from-runner", config.env["GLOBAL_VAR"], "runnerEnv overrides globalEnv")
@@ -638,11 +611,9 @@ class WorkspaceConfigFactoryTest {
             )
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
         assertEquals("/usr/bin", config.env["PATH"])
         assertEquals("/home/homer", config.env["HOME"])
@@ -660,27 +631,49 @@ class WorkspaceConfigFactoryTest {
 
         val macosRun =
             redactingFactory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                runnerEnv = mapOf("REPO_TOKEN" to "tok-secret"),
-                runnerAlias = "macos",
+                runner =
+                    RunnerEnvLayer(
+                        env = mapOf("REPO_TOKEN" to "tok-secret"),
+                        alias = "macos",
+                    ),
             )
         assertTrue("REPO_TOKEN" in macosRun.secretEnvNames)
 
         val otherRun =
             redactingFactory.createWorkspaceConfig(
-                processId = 2,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 2),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
-                runnerEnv = mapOf("REPO_TOKEN" to "tok-secret"),
-                runnerAlias = "other-runner",
+                runner =
+                    RunnerEnvLayer(
+                        env = mapOf("REPO_TOKEN" to "tok-secret"),
+                        alias = "other-runner",
+                    ),
             )
         assertFalse("REPO_TOKEN" in otherRun.secretEnvNames)
+    }
+
+    @Test
+    fun `a blank runner alias is refused when runner env names are @SYSENV-backed`() {
+        val redactingFactory =
+            WorkspaceConfigFactory(
+                workspaceRoot = "/tmp/homer",
+                globalEnv = emptyMap(),
+                textCompiler = textCompiler,
+                sysEnvBackedRunnerEnvNames = mapOf("macos" to setOf("REPO_TOKEN")),
+            )
+
+        assertFailsWith<IllegalArgumentException> {
+            redactingFactory.createWorkspaceConfig(
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
+                queryParams = emptyMap(),
+                runner = RunnerEnvLayer(),
+            )
+        }
     }
 
     // ---- Telemetry redaction seeding ----
@@ -697,11 +690,9 @@ class WorkspaceConfigFactoryTest {
 
         val config =
             redactingFactory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
 
         assertTrue("REPO_TOKEN" in config.secretEnvNames)
@@ -723,11 +714,9 @@ class WorkspaceConfigFactoryTest {
 
         val config =
             redactingFactory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
                 secretEnvNames = setOf("DECLARED_SECRET"),
             )
 
@@ -739,11 +728,9 @@ class WorkspaceConfigFactoryTest {
     fun `callback token is always marked secret even though it is appended after config creation`() {
         val config =
             factory.createWorkspaceConfig(
-                processId = 1,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 1),
+                agent = workspaceAgent(),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(),
             )
 
         assertTrue(EnvConstants.CALLBACK_TOKEN in config.secretEnvNames)
@@ -772,11 +759,9 @@ class WorkspaceConfigFactoryTest {
         val ex =
             assertFailsWith<WorkspaceException> {
                 factory.createWorkspaceConfig(
-                    processId = 7,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "lock",
+                    lineage = RunLineage(processId = 7),
+                    agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "{{HMR_PROCESS_ID}}")),
                     queryParams = emptyMap(),
-                    workspaceAgentConfig = WorkspaceAgentConfig(path = "{{HMR_PROCESS_ID}}"),
                 )
             }
         assertTrue(ex.message!!.contains("symlink"), "message=${ex.message}")
@@ -794,11 +779,9 @@ class WorkspaceConfigFactoryTest {
             )
         val cfg =
             factory.createWorkspaceConfig(
-                processId = 7,
-                agentEnv = emptyMap(),
-                lockKeyTemplate = "lock",
+                lineage = RunLineage(processId = 7),
+                agent = workspaceAgent(workspace = WorkspaceAgentConfig(path = "{{HMR_PROCESS_ID}}")),
                 queryParams = emptyMap(),
-                workspaceAgentConfig = WorkspaceAgentConfig(path = "{{HMR_PROCESS_ID}}"),
             )
         assertTrue(cfg.projectRoot.endsWith("7"), "projectRoot=${cfg.projectRoot}")
     }
