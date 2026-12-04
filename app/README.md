@@ -656,8 +656,8 @@ actions (`run`/`read`/`control`/`edit`/`debug`) it may reach:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "secret-admin-token", "role": "admin" },
-        "ci":    { "token": "ci-token", "grants": [{ "agents": ["deploy-*"], "actions": ["run"] }] }
+        "admin": { "token": "secret-admin-token-0123456789abcdef0123456789", "role": "admin" },
+        "ci":    { "token": "ci-token-0123456789abcdef0123456789", "grants": [{ "agents": ["deploy-*"], "actions": ["run"] }] }
       }
     }
   }

@@ -58,6 +58,32 @@ class StartupValidationWiringTest {
         runners = runners,
     )
 
+    /** A combined bearer + HMAC config whose keys are timestamp-bound, so only the strength check can warn. */
+    private fun operatorSecretsConfig(
+        bearerToken: String,
+        hmacSecret: String,
+    ) = config(
+        apiAuth =
+            AuthConfig.Combined(
+                schemes =
+                    listOf(
+                        AuthConfig.Bearer(tokens = mapOf("ops" to TokenConfig(token = bearerToken, role = "admin"))),
+                        AuthConfig.Hmac(
+                            keys =
+                                mapOf(
+                                    "hook" to
+                                        HmacKeyConfig(
+                                            secret = hmacSecret,
+                                            role = "admin",
+                                            payloadTemplate = "{{timestamp}}.{{method}}.{{path}}.{{body}}",
+                                            timestampHeader = "X-Homer-Timestamp",
+                                        ),
+                                ),
+                        ),
+                    ),
+            ),
+    )
+
     /** Boots [cfg] through the real startup path and returns the refusal the boot threw. */
     private inline fun <reified T : Throwable> assertBootRefused(cfg: AppConfig): T =
         assertThrows<T> {
@@ -217,6 +243,55 @@ class StartupValidationWiringTest {
                 warnings.any { it.contains("has no timestampHeader") },
                 "the non-fatal replay-window warning must still be emitted; got $warnings",
             )
+        } finally {
+            appLogger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `a short bearer token and HMAC secret warn at startup but still boot`() {
+        val bearerValue = "short-bearer"
+        val hmacValue = "short-hmac"
+        val appLogger = LoggerFactory.getLogger("homer.app.Application") as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        appLogger.addAppender(appender)
+        try {
+            testApplication {
+                application { configureServer(operatorSecretsConfig(bearerValue, hmacValue)) }
+                startApplication()
+            }
+
+            val warnings =
+                appender.list
+                    .filter { it.level == Level.WARN }
+                    .map { it.formattedMessage }
+            assertTrue(warnings.any { it.contains("ops") && it.contains("32") }, "got $warnings")
+            assertTrue(warnings.any { it.contains("hook") && it.contains("32") }, "got $warnings")
+            assertTrue(
+                warnings.none { it.contains(bearerValue) || it.contains(hmacValue) },
+                "a secret value must never be logged; got $warnings",
+            )
+        } finally {
+            appLogger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `32-character bearer token and HMAC secret boot without a strength warning`() {
+        val appLogger = LoggerFactory.getLogger("homer.app.Application") as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        appLogger.addAppender(appender)
+        try {
+            testApplication {
+                application { configureServer(operatorSecretsConfig("a".repeat(32), "b".repeat(32))) }
+                startApplication()
+            }
+
+            val warnings =
+                appender.list
+                    .filter { it.level == Level.WARN }
+                    .map { it.formattedMessage }
+            assertTrue(warnings.none { it.contains("ops") || it.contains("hook") }, "got $warnings")
         } finally {
             appLogger.detachAppender(appender)
         }

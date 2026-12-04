@@ -97,8 +97,7 @@ internal fun loadStartupConfig(
     env: Map<String, String> = System.getenv(),
     hardenJvm: () -> Unit,
 ): AppConfig? {
-    // A logger built before the override keeps its initial level, so apply it before any
-    // DI-created logger exists.
+    // A logger built before the override keeps its initial level, so apply it before any DI-created logger exists.
     applyLogLevelOverrides(env, LoggerFactory.getILoggerFactory())
     val config = readStartupConfig(args) ?: return null
     hardenJvm()
@@ -289,8 +288,9 @@ private fun validateStartupConfig(config: AppConfig) {
     validateHmacSignatureScope(config)
     // Abort boot on a too-short session signing secret (checked post-resolution).
     validateSessionSecretStrength(config)
-    // Non-fatal: warn on HMAC keys with no replay window.
+    // Non-fatal: warn on HMAC keys with no replay window, and on operator secrets the next minor release refuses.
     warnOnHmacReplayWindow(config)
+    warnOnShortOperatorSecrets(config)
     // Abort boot unless a set langfuse.serverUrl is https:// or loopback http:// (CWE-319).
     validateLangfuseServerUrl(config)
     // Abort boot on an extraUploads entry whose local path is missing (ADR-0042).

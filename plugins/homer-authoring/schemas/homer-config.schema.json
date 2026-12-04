@@ -595,7 +595,7 @@
         "secret": {
           "type": "string",
           "minLength": 1,
-          "description": "Shared secret. Supports @SYSENV:VAR_NAME."
+          "description": "Shared secret. Supports @SYSENV:VAR_NAME. At least 32 characters after @SYSENV resolution; shorter is deprecated, warned at startup and refused from the next minor release."
         },
         "role": {
           "type": "string",
@@ -678,7 +678,7 @@
             "token": {
               "type": "string",
               "minLength": 1,
-              "description": "Bearer token; must not be blank. Supports @SYSENV:VAR_NAME."
+              "description": "Bearer token; must not be blank. Supports @SYSENV:VAR_NAME. At least 32 characters after @SYSENV resolution; shorter is deprecated, warned at startup and refused from the next minor release."
             },
             "role": {
               "type": "string",

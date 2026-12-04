@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Deprecated: bearer tokens and HMAC secrets shorter than 32 characters** — Startup now warns about each one, and the next minor release will refuse it.
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer

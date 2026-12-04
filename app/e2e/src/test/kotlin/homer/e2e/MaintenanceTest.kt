@@ -62,7 +62,7 @@ class MaintenanceTest : E2eTestBase() {
     @Test
     fun `a non-admin gets the same 404 an unknown resource answers`() =
         runBlocking {
-            val scoped = "Bearer echo-scoped-token"
+            val scoped = "Bearer echo-scoped-token-0123456789abcdef0123456789"
             val denied = E2e.client.get("/api/v1/maintenance") { header(HttpHeaders.Authorization, scoped) }
             val unknown = E2e.client.get("/api/v1/does-not-exist") { header(HttpHeaders.Authorization, scoped) }
 
