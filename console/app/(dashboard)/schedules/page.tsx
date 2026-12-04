@@ -6,6 +6,7 @@ import { Play } from 'lucide-react';
 import { useAgents, useFireAgentCron } from '@/lib/api/queries';
 import { useCan } from '@/lib/auth/use-can';
 import { Badge } from '@/components/ui/badge';
+import { ApiErrorAlert } from '@/components/layout/api-error-alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -37,7 +38,7 @@ function scheduledAgents(agents: AgentInfo[] | undefined): AgentInfo[] {
     });
 }
 
-function SchedulesLoadState({ isLoading, error }: { isLoading: boolean; error: Error | null }) {
+function SchedulesLoadState({ isLoading, error }: { isLoading: boolean; error: unknown }) {
   return (
     <>
       {isLoading && (
@@ -46,13 +47,7 @@ function SchedulesLoadState({ isLoading, error }: { isLoading: boolean; error: E
         </div>
       )}
 
-      {error && (
-        <div className="rounded-lg border border-destructive bg-destructive/10 p-4">
-          <p className="text-sm text-destructive">
-            Failed to load schedules: {error.message}
-          </p>
-        </div>
-      )}
+      {!!error && <ApiErrorAlert title="Failed to load schedules" error={error} />}
     </>
   );
 }
@@ -172,7 +167,7 @@ function RunNowDialog({
 }: {
   agent: AgentInfo | null;
   isPending: boolean;
-  error: Error | null;
+  error: unknown;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -193,11 +188,7 @@ function RunNowDialog({
             parallel-run or queued-runs refusal starts a run that ends FAILED.
           </DialogDescription>
         </DialogHeader>
-        {error && (
-          <p className="text-sm text-destructive">
-            Failed to start the run: {error.message}
-          </p>
-        )}
+        {!!error && <ApiErrorAlert title="Failed to start the run" error={error} />}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

@@ -19,17 +19,10 @@ export interface AppConfig {
     tokenKey: string;
   };
   polling: {
-    processListInterval: number;
-    processDetailActiveInterval: number;
-    processDetailInactiveInterval: number;
     agentsCacheTime: number;
   };
   pagination: {
     defaultLimit: number;
-    maxLimit: number;
-  };
-  ui: {
-    defaultTheme: string;
   };
   plugins: {
     /** Raw `CONSOLE_PLUGINS` entries, each code run in the console's origin and so as trusted as the console (ADR-0059). */
