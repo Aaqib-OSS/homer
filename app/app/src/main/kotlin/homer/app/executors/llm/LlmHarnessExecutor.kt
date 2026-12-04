@@ -182,7 +182,7 @@ class LlmHarnessExecutor<C>(
         val dropFilter = harness.stdOutFilter(command)
         // Opens the attempt's window on Homer's clock, never a runner's: the resolver prices the attempt
         // from the requests inside it (ADR-0061).
-        val attempt = Attempt(command, step.prompt, context, span, step.redactor, attemptOut, System.currentTimeMillis())
+        val attempt = Attempt(step, command, attemptOut, System.currentTimeMillis())
         val result =
             try {
                 runShell(attempt, tier.argv, tier.processEnv, attemptErr, dropFilter)
@@ -200,16 +200,19 @@ class LlmHarnessExecutor<C>(
         return Attempted(output.exitZeroOutcome(command, accounted, attemptOut, attemptIndex, span), settlement)
     }
 
-    /** One attempt's fixed inputs, shared by the steps of [runAttempt]; [startedAtMs] opens its wall-clock window. */
+    /**
+     * One attempt of [step] with its tier's [command], shared by the steps of [runAttempt]; [startedAtMs] opens its
+     * wall-clock window.
+     */
     private inner class Attempt(
+        val step: LlmStep<C>,
         val command: C,
-        val compiledPrompt: String,
-        val context: ExecutionContext,
-        val span: Span,
-        val redactor: SecretRedactor,
         val out: Path,
         val startedAtMs: Long,
-    )
+    ) {
+        val context get() = step.context
+        val span get() = step.span
+    }
 
     /**
      * Keeps the console live tail (LogTailService) following this attempt's actual
@@ -238,7 +241,7 @@ class LlmHarnessExecutor<C>(
                 ExecRequest(
                     command = argv,
                     timeout = attempt.context.timeoutFor(attempt.command),
-                    stdIn = attempt.compiledPrompt,
+                    stdIn = attempt.step.prompt,
                     env = attempt.context.workspace.config.env + processEnv,
                     interruptGrace = attempt.context.interruptGrace,
                 ),
@@ -289,7 +292,7 @@ class LlmHarnessExecutor<C>(
                     attempt.context.facts.interruptedAccounting = accounted
                     attempt.context.facts.cliSessionId = accounted.sessionId
                 }
-                val trace = LlmStepTrace(attempt.compiledPrompt, attempt.span, attempt.redactor, LlmStepInfo(attempt.command))
+                val trace = attempt.step.trace(attempt.command)
                 telemetryHandOff.emitAbortTelemetry(attempt.out, accounted, trace)
             }
         }.onFailure {
