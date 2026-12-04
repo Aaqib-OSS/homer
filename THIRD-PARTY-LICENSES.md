@@ -834,7 +834,7 @@ the lock alone, so they carry no attributions.
 
 #### MPL-2.0 OR Apache License, Version 2.0
 
-- **dompurify** 3.4.17 — https://github.com/cure53/DOMPurify
+- **dompurify** 3.5.1 — https://github.com/cure53/DOMPurify
 
 #### The 3-Clause BSD License
 
