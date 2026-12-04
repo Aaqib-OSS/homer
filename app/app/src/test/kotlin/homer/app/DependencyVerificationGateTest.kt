@@ -201,12 +201,55 @@ class DependencyVerificationGateTest {
         for (settings in listOf("app/settings.gradle.kts", "app/buildSrc/settings.gradle.kts")) {
             val plugins = read(settings).substringAfter("pluginManagement {").substringBefore("\n}")
             val central = plugins.indexOf("mavenCentral()")
-            val portal = plugins.indexOf("gradlePluginPortal()")
+            val portal = plugins.lastIndexOf("gradlePluginPortal()")
             assertTrue(
                 central in 0 until portal,
                 "$settings no longer lists mavenCentral() before gradlePluginPortal() under pluginManagement: the " +
                     "Portal redirects Central-hosted plugin dependencies, and a 429 behind it disables the Portal " +
                     "for the rest of the build (ADR-0115, amendment 2026-12-03).",
+            )
+        }
+    }
+
+    @Test
+    fun `plugins Maven Central does not carry are routed to the Plugin Portal alone`() {
+        val buildSrc = "app/buildSrc/settings.gradle.kts"
+        val portalOnly =
+            listOf(
+                Triple(
+                    buildSrc,
+                    "pluginManagement {",
+                    listOf(
+                        "org.gradle.kotlin.kotlin-dsl.gradle.plugin",
+                        "gradle-kotlin-dsl-plugins",
+                        "org.jlleitschuh.gradle.ktlint.gradle.plugin",
+                        "ktlint-gradle",
+                    ),
+                ),
+                Triple(buildSrc, "dependencyResolutionManagement {", listOf("ktlint-gradle")),
+                Triple(
+                    "app/settings.gradle.kts",
+                    "pluginManagement {",
+                    listOf(
+                        "com.github.jk1.dependency-license-report.gradle.plugin",
+                        "gradle-license-report",
+                        "info.solidsoft.pitest.gradle.plugin",
+                        "gradle-pitest-plugin",
+                        "org.gradle.toolchains.foojay-resolver-convention.gradle.plugin",
+                        "foojay-resolver",
+                        "org.owasp.dependencycheck.gradle.plugin",
+                        "dependency-check-gradle",
+                    ),
+                ),
+            )
+        for ((settings, block, modules) in portalOnly) {
+            val repositories = read(settings).substringAfter(block).substringBefore("\n}")
+            val exclusive = repositories.substringAfter("exclusiveContent {", "").substringBefore("mavenCentral()")
+            assertTrue(
+                exclusive.contains("forRepository { gradlePluginPortal() }") && modules.all { "\"$it\")" in exclusive },
+                "$settings no longer routes ${modules.joinToString()} to the Plugin Portal alone under `$block`: " +
+                    "Central lists first, and an error from Central other than 404 (a 429, a 5xx) fails a module " +
+                    "it does not carry before the Portal is asked (ADR-0115, amendment 2026-12-04).",
             )
         }
     }
