@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { openStream } from './sse';
+import { openStream, type StreamHandle, type StreamState } from './sse';
 import { queryKeys } from './queries';
 import { useActiveInstanceId } from '@/lib/instances/use-instances';
 import type {
@@ -49,11 +49,25 @@ function createFrameScheduler(flush: () => void): { schedule: () => void; dispos
   };
 }
 
-export function useProcessStatusStream() {
+export interface ProcessStatusStream {
+  state: StreamState;
+  /** False once the stream died of a 401: Reconnect is a permanent no-op there. */
+  reconnectable?: boolean;
+  reconnect: () => void;
+}
+
+interface ProcessStatusState {
+  state: StreamState;
+  reconnectable: boolean;
+}
+
+export function useProcessStatusStream(): ProcessStatusStream {
   const queryClient = useQueryClient();
   // Re-subscribe when the active instance changes so the stream reconnects to
   // the new backend rather than tailing the old one.
   const activeInstanceId = useActiveInstanceId();
+  const [status, setStatus] = useState<ProcessStatusState>({ state: 'open', reconnectable: true });
+  const handleRef = useRef<StreamHandle | null>(null);
 
   useEffect(() => {
     // Coalesced per animation frame, flushed after the burst so the last event's
@@ -77,7 +91,8 @@ export function useProcessStatusStream() {
     };
     const frame = createFrameScheduler(flush);
 
-    const close = openStream('/api/v1/stream/processes', {
+    const handle = openStream('/api/v1/stream/processes', {
+      onStateChange: (state, opts) => setStatus({ state, reconnectable: opts.reconnectable }),
       onEvent(name, data) {
         if (PROCESS_EVENTS.has(name)) {
           const processId = (data as Partial<ProcessStatusFrame | ProcessCmdFrame>)?.processId;
@@ -100,11 +115,17 @@ export function useProcessStatusStream() {
         }
       },
     });
+    handleRef.current = handle;
     return () => {
+      handleRef.current = null;
       frame.dispose();
-      close();
+      handle.close();
     };
   }, [queryClient, activeInstanceId]);
+
+  const reconnect = useCallback(() => handleRef.current?.reconnect(), []);
+
+  return { state: status.state, reconnectable: status.reconnectable, reconnect };
 }
 
 export function useAgentReloadStream() {
@@ -112,7 +133,7 @@ export function useAgentReloadStream() {
   const activeInstanceId = useActiveInstanceId();
 
   useEffect(() => {
-    const close = openStream('/api/v1/stream/agents', {
+    const handle = openStream('/api/v1/stream/agents', {
       onEvent(name) {
         // The frame is the reload-completed signal: an empty diff is a real completed
         // reload, so invalidate regardless of the diff.
@@ -124,7 +145,7 @@ export function useAgentReloadStream() {
         }
       },
     });
-    return close;
+    return () => handle.close();
   }, [queryClient, activeInstanceId]);
 }
 
@@ -244,7 +265,7 @@ export function useProcessLogStream({
 
     const buffer = createLogBuffer(setState);
     const path = `/api/v1/stream/processes/${processId}/logs?cmd=${cmd}&stream=${stream}`;
-    const close = openStream(path, {
+    const handle = openStream(path, {
       onEvent(name, data) {
         if (name === 'log.chunk') {
           // A reconnect resumes after the last chunk: its frame id is the end offset, which
@@ -257,7 +278,7 @@ export function useProcessLogStream({
     });
     return () => {
       buffer.dispose();
-      close();
+      handle.close();
     };
   }, [processId, cmd, stream, enabled]);
 
@@ -694,7 +715,7 @@ export function useLlmEventStream(processId: number, cmd: number, enabled: boole
     const buffer = createLlmEventBuffer(setState);
 
     const path = `/api/v1/stream/processes/${processId}/llm-events?cmd=${cmd}`;
-    const close = openStream(path, {
+    const handle = openStream(path, {
       onEvent(name, data, id) {
         if (name === 'llm.event') {
           const resetBuffer = advanceCursor(cursor, id);
@@ -709,7 +730,7 @@ export function useLlmEventStream(processId: number, cmd: number, enabled: boole
     });
     return () => {
       buffer.dispose();
-      close();
+      handle.close();
     };
   }, [processId, cmd, enabled]);
 
