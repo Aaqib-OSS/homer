@@ -4,6 +4,7 @@ import com.charleskorn.kaml.Yaml
 import homer.app.config.resolveLlmPrice
 import homer.app.exceptions.ConfigurationException
 import homer.app.models.AppConfig
+import homer.app.models.SYSENV_NAME
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -14,7 +15,8 @@ internal const val BOOTSTRAP_CONFIG_SIZE_CAP: Long = 1L * 1024 * 1024
 private const val JSON_EXTENSION = "json"
 private const val YAML_EXTENSION = "yaml"
 
-private val SYSENV_PLACEHOLDER = Regex("@SYSENV:([A-Za-z_][A-Za-z0-9_]*)")
+/** Built from the kernel's [SYSENV_NAME], so the rewrite and `SysEnvResolver` can never disagree on the grammar. */
+private val SYSENV_PLACEHOLDER = Regex("@SYSENV:($SYSENV_NAME)")
 
 /**
  * Loads [path] under the shared rules: the 1 MiB cap, `.yaml`/`.json` only, strict decode, then
@@ -51,7 +53,11 @@ fun loadAppConfigFile(
     )
 }
 
-/** Reads at most the cap plus one byte, so a file that grows after the stat cannot be read whole (CWE-400). */
+/**
+ * Reads at most the cap plus one byte, so a file that grows after the stat cannot be read whole (CWE-400).
+ * Deliberately not [homer.app.infra.FileOperations.readTextBounded]: the config path is operator-owned, so a
+ * symlinked `config.yaml` must keep loading, and missing vs. oversized needs two distinct errors, not a null.
+ */
 private fun readCapped(file: File): String {
     val declared = file.length()
     if (declared > BOOTSTRAP_CONFIG_SIZE_CAP) throw oversize(file.path, declared)
@@ -65,7 +71,10 @@ private fun oversize(
     size: Long,
 ): ConfigurationException = ConfigurationException("Configuration file $path is $size bytes; cap is $BOOTSTRAP_CONFIG_SIZE_CAP bytes")
 
-/** The decoder's message can echo a substituted override value, so only the override names travel. */
+/**
+ * The decoder's message and cause can echo a substituted override value, so only the override names
+ * travel and the cause is dropped (CWE-209, CWE-532).
+ */
 private fun decodeWithOverrides(
     raw: String,
     extension: String,
@@ -73,10 +82,9 @@ private fun decodeWithOverrides(
 ): AppConfig =
     try {
         decode(rewrite(raw, sysEnvOverrides), extension)
-    } catch (e: SerializationException) {
+    } catch (_: SerializationException) {
         throw ConfigurationException(
             "Failed to parse configuration file after applying overrides (${sysEnvOverrides.keys.sorted().joinToString(", ")})",
-            e,
         )
     }
 

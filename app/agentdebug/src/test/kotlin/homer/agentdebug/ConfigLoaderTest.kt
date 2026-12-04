@@ -149,10 +149,11 @@ class ConfigLoaderTest {
         val value = "leaked\"s3cr3t"
 
         val error = assertFailsWith<Exception> { ConfigLoader.loadAppConfig(path, mapOf("REPO_TOKEN" to value)) }
-        val message = assertNotNull(error.message)
 
-        assertTrue("REPO_TOKEN" in message, message)
-        assertTrue(value !in message, message)
+        // The whole cause chain, not just the top message: the decoder's text can ride a `Caused by` into stderr.
+        val chain = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }
+        assertTrue("REPO_TOKEN" in assertNotNull(error.message), error.message)
+        assertTrue(chain.none { value in it }, "the override value must not appear in any message")
     }
 
     @Test

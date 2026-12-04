@@ -22,6 +22,9 @@ class AppConfigLoaderTest {
         content: String,
     ): String = File(dir, name).apply { writeText(content) }.absolutePath
 
+    /** Every message along the cause chain: a substituted override value can leak through a cause's text too. */
+    private fun Throwable.messagesInChain(): Sequence<String> = generateSequence(this) { it.cause }.mapNotNull { it.message }
+
     /** A JSON config padded to [size] bytes with a `globalEnv` value; returns its path and the pad length. */
     private fun paddedConfig(
         name: String,
@@ -144,10 +147,74 @@ class AppConfigLoaderTest {
         val value = "leaked\"s3cr3t"
 
         val error = assertFailsWith<ConfigurationException> { loadAppConfigFile(path, sysEnvOverrides = mapOf("REPO_TOKEN" to value)) }
-        val message = assertNotNull(error.message)
 
-        assertTrue("REPO_TOKEN" in message, message)
-        assertTrue(value !in message, message)
+        assertTrue("REPO_TOKEN" in assertNotNull(error.message), error.message)
+        assertTrue(error.messagesInChain().none { value in it }, "the override value must not appear in any message")
+    }
+
+    @Test
+    fun `llmPrice sessionSpend headers resolve their @SYSENV placeholders through the loader`() {
+        val path =
+            file(
+                "llm-price.json",
+                """{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d",""" +
+                    """"llmPrice":{"sessionSpend":{"url":"https://h/{sessionId}",""" +
+                    """"headers":{"Authorization":"Bearer @SYSENV:HOST_TOKEN"},"costPath":"$.spend"}}}""",
+            )
+
+        val config = loadAppConfigFile(path, sysEnvResolver = hostEnv)
+        val headers = config.llmPrice?.sessionSpend?.headers
+
+        assertEquals("Bearer host-secret", headers?.getValue("Authorization"))
+    }
+
+    @Test
+    fun `a placeholder no --env override supplies survives the rewrite and resolves from the host env`() {
+        val path =
+            file(
+                "partial.json",
+                """{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d",""" +
+                    """"globalEnv":{"TOKEN":"@SYSENV:HOST_TOKEN"}}""",
+            )
+
+        val config = loadAppConfigFile(path, sysEnvOverrides = mapOf("OTHER_NAME" to "other-value"), sysEnvResolver = hostEnv)
+
+        assertEquals("host-secret", config.globalEnv["TOKEN"])
+        assertEquals(setOf("TOKEN", "HOST_TOKEN"), config.sysEnvBackedGlobalEnvNames)
+    }
+
+    @Test
+    fun `an --env override for a name the config never references leaves the load unchanged`() {
+        val path =
+            file(
+                "unrelated.json",
+                """{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d",""" +
+                    """"globalEnv":{"TOKEN":"@SYSENV:HOST_TOKEN"}}""",
+            )
+
+        val config = loadAppConfigFile(path, sysEnvOverrides = mapOf("UNRELATED" to "unrelated-value"), sysEnvResolver = hostEnv)
+
+        assertEquals("host-secret", config.globalEnv["TOKEN"])
+        assertEquals(setOf("TOKEN", "HOST_TOKEN"), config.sysEnvBackedGlobalEnvNames)
+        assertEquals(setOf("HOST_TOKEN"), config.globalEnvSysEnvNames)
+    }
+
+    @Test
+    fun `a placeholder kept by the rewrite and unset in the host env fails the load`() {
+        val path =
+            file(
+                "unset.json",
+                """{"agentsSearchPath":"a","workspaceRootPath":"w","databasePath":"d",""" +
+                    """"globalEnv":{"TOKEN":"@SYSENV:MISSING"}}""",
+            )
+        val unsetHost = SysEnvResolver { null }
+
+        val error =
+            assertFailsWith<IllegalStateException> {
+                loadAppConfigFile(path, sysEnvOverrides = mapOf("OTHER_NAME" to "v"), sysEnvResolver = unsetHost)
+            }
+
+        assertTrue("MISSING" in assertNotNull(error.message), error.message)
     }
 
     @Test
