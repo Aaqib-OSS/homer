@@ -18,7 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 class CommandExecutorFactory(
     langfuseClient: LangfuseClient,
     llmTelemetryService: LlmStepTelemetry,
-    fileOperations: FileOperations,
+    internal val fileOperations: FileOperations,
     stepRecords: StepRecords,
     costRecorder: CostRecorder,
     /** Where LLM session lookups settle after their step returned; must outlive the runs (ADR-0089). */
@@ -40,6 +40,7 @@ class CommandExecutorFactory(
             stepRecords,
             costRecorder,
             settlementScope,
+            fileOperations,
             llmCostResolver = llmCostResolver,
         )
     private val codexExecutor =
@@ -50,6 +51,7 @@ class CommandExecutorFactory(
             stepRecords,
             costRecorder,
             settlementScope,
+            fileOperations,
             llmCostResolver = llmCostResolver,
         )
     private val opencodeExecutor =
@@ -60,6 +62,7 @@ class CommandExecutorFactory(
             stepRecords,
             costRecorder,
             settlementScope,
+            fileOperations,
             llmCostResolver = llmCostResolver,
         )
 

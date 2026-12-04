@@ -17,6 +17,7 @@ import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.LangfuseClient
 import homer.app.infra.LlmCostResolver
+import homer.app.infra.LocalFileOperations
 import homer.app.models.ClaudeCmdOptions
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -151,6 +152,7 @@ class LlmHarnessExecutorTest {
         processManager,
         costMeter,
         settlementScope,
+        LocalFileOperations(),
         llmCostResolver = resolver,
         random = random,
     )

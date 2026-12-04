@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-21
 deciders: Lukáš Vlk
-amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03
+amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03, 2026-12-04
 ---
 # ADR-0047: Security is a design input, and these are the boundaries it defends
 
@@ -560,6 +560,20 @@ What the two must not do is drift on the mechanism itself: both clear the worker
 at start and on completion, so a match or evaluation that outlives its cancel cannot fail the next
 submission on that thread as a phantom timeout (AR-18). That parity is what review checks, not the
 pool plumbing.
+
+## Amendment (2026-12-04): an over-cap `.err` reads as no summary, not a windowed one
+
+The reads the 2026-11-21 amendment put behind `LocalFileOperations.readTextBounded` stop at their
+cap and refuse a file past it — `readTextBounded` returns null for a file larger than the cap, the
+same refusal a linked or non-regular file gets — rather than returning the cap's worth as a window.
+`WhenEvaluator.readErrSummary` maps that null to an empty summary, as a missing `.err`: for a
+command's `.err` over the site's cap (64 KiB there) the eval-error message carries no stderr summary
+and the file's tail is lost; the last-200-characters tail is kept only when the whole file fit under
+the cap, where it is the file's own tail. The alternative is a second bounded-read mode that seeks
+back before it opens, a new descriptor-checked path through `LocalFileOperations` for a diagnostic
+string. That is not worth a second mechanism: the summary is a diagnostic, the eval-error names the
+failing expression, and the log holds the stream. The cap is a fixed constant, not configuration,
+for the reason the 2026-11-26 amendment gives.
 
 ## Pros and Cons of the Options
 

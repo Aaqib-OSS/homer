@@ -138,7 +138,7 @@ class ResultToEnvMapperPropertyTest {
         Files.writeString(stdOutFile, capture.stdOut)
         Files.writeString(stdErrFile, capture.stdErr)
         val result = TestFixtures.mockCommandResult(exitCode = capture.exitCode, stdOut = stdOutFile, stdErr = stdErrFile)
-        return ResultToEnvMapper(result)
+        return ResultToEnvMapper(result, LocalFileOperations())
     }
 
     /** An agent whose one command captures its result into [envName], the shape production validates at load. */

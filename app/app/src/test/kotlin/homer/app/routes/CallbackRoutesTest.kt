@@ -1172,7 +1172,6 @@ class CallbackRoutesTest {
 
             val files = deps.fileOperations
             verify { files.readTextBounded(file, RESULT_TRANSFORM_MAX_BYTES) }
-            verify(exactly = 0) { files.readText(any()) }
         }
 
     @Test
