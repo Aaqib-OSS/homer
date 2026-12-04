@@ -474,6 +474,8 @@ export interface ArtifactContent {
   isComplete: boolean;
   processStatus: string;
   filename: string;
+  /** True when the view cap cut the body; `downloadArtifact` still returns it whole. */
+  truncated: boolean;
 }
 
 // Runner Summary (health endpoint)

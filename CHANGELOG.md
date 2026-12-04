@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Console
+
+- **Fixed: very large logs and artifacts now show a truncated tail** — The live log view and the artifact view keep only a bounded tail and say so, while the download still returns the full file (CWE-400). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer

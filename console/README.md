@@ -4,7 +4,7 @@ A modern, self-hosted web application for monitoring and managing Homer processe
 
 ## Features
 
-- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot).
+- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot). A chatty or hostile run cannot grow the tab without bound: the log tail and the artifact view keep only a capped tail (the most recent output) and show a **truncated — download for the full output** note once older content has been dropped; the download button still returns the whole file.
 - **Process Management**: View detailed process information, retry finished/failed/killed processes, and kill running processes
 - **Agents Overview**: Browse available agents with parameter details; create, edit, and debug-run agents from the console
 - **Themes**: Light, Dark, System, Terminal, and Windows 95 — dark by default, switchable from the header; operator themes via `CONSOLE_THEMES` join the same dropdown, and `CONSOLE_THEME_MODES` can replace the built-ins with one approved light/dark pair
@@ -274,6 +274,11 @@ it; hover for the full sentence, which the run's own page shows in full.
       content; a **Live** badge shows while the process is still running,
       and the tabs pick up the completed snapshot automatically once the
       process reaches a terminal status
+    - Very large logs and artifacts are capped: the view keeps the most
+      recent output and shows a **truncated — download for the full output**
+      note once older content (or the artifact body past the cap) has been
+      dropped. The download button always returns the whole file, and the
+      JSON tree parses only the capped tail
   - Error messages (if any)
 - Click on an execution to expand and see full details. LangGraph runs show
   a per-node workflow status overlay (drawn natively from the graph's

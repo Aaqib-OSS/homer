@@ -119,10 +119,15 @@ export function useAgentReloadStream() {
 
 export interface LogStreamState {
   content: string;
-  /** Byte offset of the end of `content` in the source log file. */
+  /** Byte offset of the end of the log file in the source, whether or not `content` holds it all. */
   offset: number;
   ended: boolean;
+  /** True once the buffer has dropped content past MAX_LOG_BUFFER_CHARS. */
+  truncated: boolean;
 }
+
+/** The empty state a log stream starts from and returns to on every (re)subscribe. */
+const EMPTY_LOG_STREAM: LogStreamState = { content: '', offset: 0, ended: false, truncated: false };
 
 const utf8 = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
@@ -130,6 +135,76 @@ function byteLength(s: string): number {
   return utf8 ? utf8.encode(s).length : s.length;
 }
 
+/**
+ * The longest tail of `content` at or under `cap` characters: from just past the
+ * first newline beyond the cap, else a hard cut that keeps a surrogate pair whole.
+ */
+export function cappedTail(content: string, cap: number): string {
+  if (content.length <= cap) return content;
+  const cut = content.length - cap;
+  const newline = content.indexOf('\n', cut);
+  if (newline !== -1) return content.slice(newline + 1);
+  const code = content.charCodeAt(cut);
+  return content.slice(code >= 0xdc00 && code <= 0xdfff ? cut + 1 : cut);
+}
+
+interface LogBuffer {
+  /** Appends a chunk, evicting the oldest content past the caps. */
+  push(chunk: string): void;
+  /** Marks the stream ended. */
+  end(): void;
+  /** Stops publishing and cancels a pending flush. */
+  dispose(): void;
+}
+
+/** Mutable log buffer published through `publish` at most once per animation frame. */
+function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
+  let content = '';
+  let offset = 0;
+  let ended = false;
+  let truncated = false;
+  let rafId: number | null = null;
+  let cancelled = false;
+
+  const flush = () => {
+    rafId = null;
+    if (cancelled) return;
+    publish({ content, offset, ended, truncated });
+  };
+  const scheduleFlush = () => {
+    if (rafId === null) rafId = requestAnimationFrame(flush);
+  };
+
+  return {
+    push(chunk) {
+      // CWE-400: one chunk can be arbitrarily large, so only its tail reaches the
+      // buffer; `offset` still counts every byte, keeping the resume contract (ADR-0070).
+      offset += byteLength(chunk);
+      const kept = cappedTail(chunk, MAX_LOG_CHUNK_CHARS);
+      if (kept !== chunk) truncated = true;
+      content += kept;
+      const tail = cappedTail(content, MAX_LOG_BUFFER_CHARS);
+      if (tail !== content) {
+        content = tail;
+        truncated = true;
+      }
+      scheduleFlush();
+    },
+    end() {
+      ended = true;
+      scheduleFlush();
+    },
+    dispose() {
+      cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    },
+  };
+}
+
+/**
+ * Tails `GET /stream/processes/:id/logs` for one command. The buffer keeps only a
+ * capped tail; state publishes at most once per animation frame (CWE-400, ADR-0070).
+ */
 export function useProcessLogStream({
   processId,
   cmd,
@@ -141,31 +216,30 @@ export function useProcessLogStream({
   stream: 'out' | 'err';
   enabled: boolean;
 }): LogStreamState {
-  const [state, setState] = useState<LogStreamState>({ content: '', offset: 0, ended: false });
+  const [state, setState] = useState<LogStreamState>(EMPTY_LOG_STREAM);
 
   useEffect(() => {
     if (!enabled) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset buffer on stream (re)subscribe
-    setState({ content: '', offset: 0, ended: false });
+    setState(EMPTY_LOG_STREAM);
 
+    const buffer = createLogBuffer(setState);
     const path = `/api/v1/stream/processes/${processId}/logs?cmd=${cmd}&stream=${stream}`;
     const close = openStream(path, {
       onEvent(name, data) {
         if (name === 'log.chunk') {
           // A reconnect resumes after the last chunk: its frame id is the end offset, which
           // openStream resends as `Last-Event-ID`, so every chunk continues the buffer.
-          const content = (data as Partial<LogChunkFrame>).content ?? '';
-          setState((s) => ({
-            content: s.content + content,
-            offset: s.offset + byteLength(content),
-            ended: s.ended,
-          }));
+          buffer.push((data as Partial<LogChunkFrame>).content ?? '');
         } else if (name === 'log.end') {
-          setState((s) => ({ ...s, ended: true }));
+          buffer.end();
         }
       },
     });
-    return close;
+    return () => {
+      buffer.dispose();
+      close();
+    };
   }, [processId, cmd, stream, enabled]);
 
   return state;
@@ -186,6 +260,15 @@ export const MAX_LLM_EVENTS = 5000;
 // not bound memory; bound each event and the buffer total. See ADR-0070.
 export const MAX_LLM_EVENT_CHARS = 64 * 1024;
 export const MAX_LLM_BUFFER_CHARS = 16 * 1024 * 1024;
+
+// CWE-400: the raw log is attacker-controlled too, so it gets the same pair of
+// caps — one chunk, and the whole tail kept in the tab. See ADR-0047, ADR-0070.
+export const MAX_LOG_CHUNK_CHARS = 256 * 1024;
+export const MAX_LOG_BUFFER_CHARS = 4 * 1024 * 1024;
+
+// CWE-400: the JSON tree parses whatever the raw view shows, so it parses at most
+// this tail rather than the whole buffer. See ADR-0047, ADR-0070.
+export const MAX_TREE_VIEW_CHARS = 1 * 1024 * 1024;
 
 const NOTE_SUFFIX = " characters, too large to show here; the command's raw output artifact has it in full]";
 

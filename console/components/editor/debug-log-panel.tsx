@@ -23,7 +23,7 @@ function StreamPane({
   commandIndex: number;
   stream: 'out' | 'err';
 }) {
-  const { content, ended } = useProcessLogStream({
+  const { content, ended, truncated } = useProcessLogStream({
     processId,
     cmd: commandIndex,
     stream,
@@ -46,6 +46,11 @@ function StreamPane({
           <span className="text-xs text-muted-foreground">ended</span>
         )}
       </div>
+      {truncated && (
+        <div className="px-2 py-1 text-xs text-muted-foreground border-b border-border">
+          truncated — download for the full output
+        </div>
+      )}
       <div
         ref={ref}
         className="flex-1 overflow-y-auto bg-black/40 p-2 font-mono text-xs whitespace-pre-wrap"

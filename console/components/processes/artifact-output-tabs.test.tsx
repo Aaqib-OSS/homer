@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { axe } from 'vitest-axe';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ArtifactOutputTabs } from './artifact-output-tabs';
+import { MAX_TREE_VIEW_CHARS } from '@/lib/api/streams';
 import type { LlmEvent } from '@/types/homer';
 
 // Drive useArtifactContent / useProcessLogStream / useLlmEventStream from the test.
@@ -17,14 +18,15 @@ vi.mock('@/lib/api/queries', async (orig) => ({
 
 const { logStreamMock, llmEventStreamMock } = vi.hoisted(() => ({
   // Typed with a rest param so the `...a` spread in the mock below targets a rest parameter.
-  logStreamMock: vi.fn<(...a: unknown[]) => { content: string; offset: number; ended: boolean }>(() => ({
+  logStreamMock: vi.fn<(...a: unknown[]) => { content: string; offset: number; ended: boolean; truncated?: boolean }>(() => ({
     content: '',
     offset: 0,
     ended: false,
   })),
   llmEventStreamMock: vi.fn<(...a: unknown[]) => { events: LlmEvent[]; ended: boolean }>(() => ({ events: [], ended: false })),
 }));
-vi.mock('@/lib/api/streams', () => ({
+vi.mock('@/lib/api/streams', async (orig) => ({
+  ...(await orig<typeof import('@/lib/api/streams')>()),
   useProcessLogStream: (...a: unknown[]) => logStreamMock(...a),
   useLlmEventStream: (...a: unknown[]) => llmEventStreamMock(...a),
 }));
@@ -472,5 +474,70 @@ describe('ArtifactOutputTabs — content states and view modes', () => {
     expect(screen.queryByText('hi there')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Conversation' }));
     expect(screen.getByText('hi there')).toBeInTheDocument();
+  });
+});
+
+describe('ArtifactOutputTabs — truncation', () => {
+  const NOTE = 'truncated — download for the full output';
+
+  beforeEach(() => {
+    artifactContentMock.mockReset();
+    logStreamMock.mockReset();
+    logStreamMock.mockReturnValue({ content: '', offset: 0, ended: false });
+    llmEventStreamMock.mockReset();
+    llmEventStreamMock.mockReturnValue({ events: [], ended: false });
+  });
+
+  function artifact(text: string, truncated: boolean, isComplete = true) {
+    artifactContentMock.mockReturnValue({
+      data: { content: text, filename: 'cmd_0.out', isComplete, truncated },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    });
+  }
+
+  it('notes a capped artifact and shows no note under the cap', async () => {
+    artifact('tail of a very large file', true);
+    const { unmount } = renderTabs();
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    unmount();
+
+    artifact('small file', false);
+    renderTabs();
+    expect(await screen.findByText('small file')).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('notes a capped log tail while streaming, and none when the tail is whole', async () => {
+    artifact('', false, false);
+    logStreamMock.mockReturnValue({ content: 'live tail', offset: 9, ended: false, truncated: true });
+    const { unmount } = renderTabs();
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    unmount();
+
+    logStreamMock.mockReturnValue({ content: 'live tail', offset: 9, ended: false, truncated: false });
+    renderTabs();
+    expect(await screen.findByText('live tail')).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('renders a JSON artifact that parses to nothing as raw text instead of throwing', async () => {
+    const user = userEvent.setup();
+    // A single line cut mid-value: no complete JSON value, so the tree falls back.
+    artifact('{"answer": 42', true);
+    renderTabs({ kind: 'claude' });
+    await user.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByText('{"answer": 42')).toBeInTheDocument();
+  });
+
+  it('parses only the tree cap tail, dropping the content before it', async () => {
+    const user = userEvent.setup();
+    artifact(`{"early":1}\n${'x'.repeat(MAX_TREE_VIEW_CHARS)}\n{"late":2}\n`, false);
+    renderTabs({ kind: 'claude' });
+    await user.click(screen.getByRole('button', { name: 'JSON' }));
+    // The tree labels a key as `key:`, so the assertion is on the label the tail kept.
+    expect(screen.getByText('late:')).toBeInTheDocument();
+    expect(screen.queryByText('early:')).not.toBeInTheDocument();
   });
 });
