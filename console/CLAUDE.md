@@ -60,8 +60,8 @@ lib/
   api/queries.ts                    # React Query hooks + queryKeys registry
   api/sse.ts                        # openStream(path, handlers) SSE primitive
   api/streams.ts                    # useProcessStatusStream / useAgentReloadStream / useProcessLogStream / useLlmEventStream
-  api/bounded-body.ts               # readCappedBody: capped, UTF-8-safe response-body read
-  api/process-filters.ts            # processFilterParams: process-list query filters
+  api/bounded-body.ts               # readCappedBody: capped, UTF-8-safe body read
+  api/process-filters.ts            # processFilterParams: process-list filters
   auth/auth-context.tsx             # login/logout/switchInstance; probes the active instance
   config/app-config.ts              # runtime config resolver (see below)
   themes/loader.ts                  # CONSOLE_THEMES entry validation (ADR-0069)
@@ -109,25 +109,24 @@ lib/api/sse.ts  (invalidates cache)   components read via hooks
 - **One API client** — `homerApi` (singleton from `lib/api/client.ts`).
   Every backend call goes through it. Centralizes: base URL, auth-header
   injection, timeout, error wrapping in `HomerApiError`. Base URL, auth
-  mode, and bearer token are **not** frozen at construction — they are read
-  from the active instance (`lib/instances/store`) per request, so switching
-  the active instance retargets every call.
+  mode, and bearer token are **not** frozen at construction — they come
+  from the active instance (`lib/instances/store`) per request, so
+  switching it retargets every call.
 - **One React Query registry** — `queryKeys` in `lib/api/queries.ts`.
   When invalidating caches from SSE handlers or mutations, reach for
   these keys; don't hard-code strings.
 - **SSE invalidates, doesn't replace queries** — the streams never
-  write cache values directly. They call `queryClient.invalidateQueries`
-  which triggers React Query's normal refetch path. This keeps one
-  source of truth (the REST endpoint) and means a dropped SSE event
-  self-heals on the query's next refetch — its poll where it has one,
-  otherwise the next mount (`refetchOnWindowFocus` is off in
+  write cache values directly; they call `queryClient.invalidateQueries`,
+  keeping one source of truth (the REST endpoint), so a dropped SSE
+  event self-heals on the query's next refetch — its poll where it has
+  one, otherwise the next mount (`refetchOnWindowFocus` is off in
   `app/providers.tsx`).
 - **A per-row query stays outside the blanket SSE invalidation** —
   `useProcessStatusStream` refetches every `['processes']` query on every
-  process event (a burst within one animation frame is coalesced into one
+  process event (a burst within one frame is coalesced into one
   invalidation per key, flushed after the burst so the last event's state
-  is always refetched; a hidden tab gets no frames, so it applies them
-  when it becomes visible), so a query rendered once per list row multiplies the
+  is always refetched; a hidden tab gets no frames and applies them when
+  visible), so a query rendered once per list row multiplies the
   page's API load by the row count on each event. The list page's flow
   summaries (`useFlowSummary`, key `['flow-summary', rootId]`) are the
   case: twenty of them under `['processes']` saturated the backend. The
@@ -155,9 +154,8 @@ lib/api/sse.ts  (invalidates cache)   components read via hooks
   list query once the page holds rows and every one is terminal
   (`FINISHED`/`FAILED`/`KILLED`/`UNKNOWN`); an empty page keeps polling, so
   a run created while SSE was down still reaches the view. Each flow
-  summary (`useFlowSummary`) also polls every 30 s and, unlike the list's,
-  never stops (see above). Of
-  `config/default.json:polling`, only `agentsCacheTime` is read.
+  summary (`useFlowSummary`) also polls every 30 s and never stops (see
+  above). Of `config/default.json:polling`, only `agentsCacheTime` is read.
 - **Live conversation view reads the canonical `/llm-events` stream** —
   for a `!<claude>`, `!<codex>` or `!<opencode>` step, `ArtifactOutputTabs` (rendered
   inline by execution items and the live-command box) gates on the
@@ -191,9 +189,9 @@ different backends at runtime (dev laptop vs Docker vs prod). Path:
    browser bundle only sees `NEXT_PUBLIC_*` vars, so the global is the
    only way a runtime value reaches the client.
 
-**Implication:** any new runtime-tunable knob follows the same pattern.
-Don't add new `process.env.CONSOLE_*` reads in random client
-components — extend `app-config.ts` instead.
+**Implication:** any new runtime-tunable knob follows the same pattern:
+don't add `process.env.CONSOLE_*` reads in client components — extend
+`app-config.ts` instead.
 
 Both operator-supplied lists ride this path: `pluginEntries` and `themeEntries`,
 resolved to `appConfig.plugins.entries` and `appConfig.themes.entries`, both as
@@ -538,8 +536,7 @@ The same vars drive the Docker runtime. The canonical table of every
   (e.g. `useAgents`, `useArtifactContent`); `providers.tsx` sets only
   `refetchOnWindowFocus: false` and `retry: 1` as defaults.
 - `reloadAgents` mutation still calls `POST /api/v1/agents/reload`;
-  confirm the backend route still exists before exposing new UI
-  relying on it.
+  confirm the backend route still exists before exposing new UI on it.
 - `Dockerfile` copies `public/` explicitly — `output: 'standalone'` does
   **not** include it. Without that COPY every `CONSOLE_PLUGINS` path 404s in
   the image while working fine locally.

@@ -489,6 +489,30 @@ describe('useProcessLogStream', () => {
     expect(state.content.endsWith(`L${String(chunks * 4096 - 1).padStart(6, '0')}\n`)).toBe(true);
   });
 
+  it('caps the buffer even when no animation frame runs, as in a hidden tab', () => {
+    const { emit, read, renders } = mountAndCapture();
+    const before = renders();
+    const chunk = lines(0, 4096);
+    const chunks = Math.ceil(MAX_LOG_BUFFER_CHARS / chunk.length) + 5;
+
+    for (let i = 0; i < chunks; i += 1) emit('log.chunk', { content: lines(i * 4096, 4096) });
+
+    // No nextFrame() here: a hidden tab gets none, so the cap cannot wait for one.
+    const state = read();
+    expect(state.content.length).toBeLessThanOrEqual(MAX_LOG_BUFFER_CHARS);
+    expect(state.truncated).toBe(true);
+    // The published state lags only by the pending chunks; the frame's flush
+    // catches the offset up to every byte received.
+    expect(state.offset).toBeLessThanOrEqual(chunks * chunk.length);
+    // And the flood published past the frame scheduler instead of holding every chunk.
+    expect(renders()).toBeGreaterThan(before);
+
+    nextFrame();
+
+    expect(read().offset).toBe(chunks * chunk.length);
+    expect(read().content.length).toBeLessThanOrEqual(MAX_LOG_BUFFER_CHARS);
+  });
+
   it('cuts a single chunk larger than the chunk cap to its tail and still counts its bytes', () => {
     const { emit, read } = mountAndCapture();
     const huge = 'x'.repeat(MAX_LOG_CHUNK_CHARS + 10);

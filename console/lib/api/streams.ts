@@ -176,18 +176,18 @@ function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
   let ended = false;
   let truncated = false;
   const pending: string[] = [];
+  let pendingChars = 0;
 
+  // Coalesce the frame's chunks once: re-tailing per event would copy the whole capped tail each time.
+  const foldPending = () => {
+    content += pending.join('');
+    pending.length = 0;
+    pendingChars = 0;
+    truncated ||= content.length > MAX_LOG_BUFFER_CHARS;
+    content = cappedTail(content, MAX_LOG_BUFFER_CHARS);
+  };
   const flush = () => {
-    if (pending.length > 0) {
-      // Coalesce the frame's chunks once: re-tailing per event would copy the whole capped tail each time.
-      content += pending.join('');
-      pending.length = 0;
-      const tail = cappedTail(content, MAX_LOG_BUFFER_CHARS);
-      if (tail !== content) {
-        content = tail;
-        truncated = true;
-      }
-    }
+    if (pending.length > 0) foldPending();
     publish({ content, offset, ended, truncated });
   };
   const frame = createFrameScheduler(flush);
@@ -200,6 +200,9 @@ function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
       const kept = cappedTail(chunk, MAX_LOG_CHUNK_CHARS);
       if (kept !== chunk) truncated = true;
       pending.push(kept);
+      // A hidden tab gets no animation frames, so the cap cannot wait for one:
+      // fold and publish as soon as the pending chunks would overflow the buffer.
+      if ((pendingChars += kept.length) > MAX_LOG_BUFFER_CHARS) flush();
       frame.schedule();
     },
     end() {
