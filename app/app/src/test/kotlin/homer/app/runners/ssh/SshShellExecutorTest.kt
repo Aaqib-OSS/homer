@@ -6,6 +6,8 @@ import homer.app.exceptions.SshExecRefusedException
 import homer.app.exceptions.SshUnknownExitSignalException
 import homer.app.fixtures.pollUntil
 import homer.app.fixtures.waitUnfinished
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.OutputLineFilter
 import homer.app.models.CommandResult
 import io.mockk.every
@@ -103,12 +105,8 @@ class SshShellExecutorTest {
         val err = local.resolve("e.txt")
         val result =
             executor().cmd(
-                command = listOf("echo", "hello world"),
-                stdOut = out,
-                stdErr = err,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 10.seconds,
+                ExecRequest(command = listOf("echo", "hello world"), timeout = 10.seconds),
+                ExecOutput(stdOut = out, stdErr = err),
             )
         assertEquals(0, result.exitCode)
         assertEquals("hello world", out.readText().trim())
@@ -122,13 +120,11 @@ class SshShellExecutorTest {
         val err = local.resolve("e.txt")
         val result =
             executor().cmd(
-                command = listOf("printf", "keep 1\\ndrop me\\nkeep 2\\n"),
-                stdOut = out,
-                stdErr = err,
-                stdIn = null,
-                env = emptyMap(),
-                timeout = 10.seconds,
-                stdOutFilter = OutputLineFilter { !it.contains("drop") },
+                ExecRequest(
+                    command = listOf("printf", "keep 1\\ndrop me\\nkeep 2\\n"),
+                    timeout = 10.seconds,
+                ),
+                ExecOutput(stdOut = out, stdErr = err, stdOutFilter = OutputLineFilter { !it.contains("drop") }),
             )
         assertEquals(0, result.exitCode)
         assertEquals("keep 1\nkeep 2\n", out.readText())
@@ -139,7 +135,10 @@ class SshShellExecutorTest {
         @TempDir local: Path,
     ) = runTest {
         val out = local.resolve("o.txt")
-        executor().cmd(listOf("cat"), out, local.resolve("e.txt"), stdIn = "piped-input", env = emptyMap(), timeout = 10.seconds)
+        executor().cmd(
+            ExecRequest(command = listOf("cat"), timeout = 10.seconds, stdIn = "piped-input"),
+            ExecOutput(stdOut = out, stdErr = local.resolve("e.txt")),
+        )
         assertEquals("piped-input", out.readText().trim())
     }
 
@@ -148,7 +147,10 @@ class SshShellExecutorTest {
         @TempDir local: Path,
     ) = runTest {
         val result =
-            executor().cmd(listOf("sh", "-c", "exit 7"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 10.seconds)
+            executor().cmd(
+                ExecRequest(command = listOf("sh", "-c", "exit 7"), timeout = 10.seconds),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+            )
         assertEquals(7, result.exitCode)
     }
 
@@ -158,7 +160,14 @@ class SshShellExecutorTest {
     ) = runTest {
         val out = local.resolve("o.txt")
         val env = linkedMapOf("FOO" to "bar", "TRICKY" to TRICKY_VALUE)
-        executor().cmd(listOf("sh", "-c", "printf '%s|%s' \"\$FOO\" \"\$TRICKY\""), out, local.resolve("e"), null, env, 10.seconds)
+        executor().cmd(
+            ExecRequest(
+                command = listOf("sh", "-c", "printf '%s|%s' \"\$FOO\" \"\$TRICKY\""),
+                timeout = 10.seconds,
+                env = env,
+            ),
+            ExecOutput(stdOut = out, stdErr = local.resolve("e")),
+        )
         assertEquals("bar|$TRICKY_VALUE", out.readText())
     }
 
@@ -167,7 +176,10 @@ class SshShellExecutorTest {
         @TempDir local: Path,
     ) = runTest {
         val out = local.resolve("o.txt")
-        executor().cmd(listOf("sh", "-c", "printf %s \"\$STEP_VALUE\""), out, local.resolve("e"), null, SECRET_ENV, 10.seconds)
+        executor().cmd(
+            ExecRequest(command = listOf("sh", "-c", "printf %s \"\$STEP_VALUE\""), timeout = 10.seconds, env = SECRET_ENV),
+            ExecOutput(stdOut = out, stdErr = local.resolve("e")),
+        )
         assertEquals(SECRET_VALUE, out.readText(), "the value still reaches the command")
         assertExecRequestsQuoteNoEnvValue()
     }
@@ -178,7 +190,10 @@ class SshShellExecutorTest {
     ) = runTest {
         assumeTrue(setsidAvailable())
         val out = local.resolve("o.txt")
-        reapingExecutor().cmd(listOf("sh", "-c", "printf %s \"\$STEP_VALUE\""), out, local.resolve("e"), null, SECRET_ENV, 10.seconds)
+        reapingExecutor().cmd(
+            ExecRequest(command = listOf("sh", "-c", "printf %s \"\$STEP_VALUE\""), timeout = 10.seconds, env = SECRET_ENV),
+            ExecOutput(stdOut = out, stdErr = local.resolve("e")),
+        )
         assertEquals(SECRET_VALUE, out.readText())
         assertExecRequestsQuoteNoEnvValue()
     }
@@ -189,7 +204,11 @@ class SshShellExecutorTest {
     ) = runTest {
         val out = local.resolve("o.txt")
         val listing = "ls -A '$envDir' | wc -l | tr -d ' '"
-        val result = executor().cmd(listOf("sh", "-c", listing), out, local.resolve("e"), null, SECRET_ENV, 10.seconds)
+        val result =
+            executor().cmd(
+                ExecRequest(command = listOf("sh", "-c", listing), timeout = 10.seconds, env = SECRET_ENV),
+                ExecOutput(stdOut = out, stdErr = local.resolve("e")),
+            )
         assertEquals(0, result.exitCode)
         assertEquals("0", out.readText().trim(), "the command saw an env file still in place")
         assertTrue(Files.isDirectory(envDir), "the env file was written to the env dir")
@@ -200,7 +219,10 @@ class SshShellExecutorTest {
         @TempDir local: Path,
     ) = runTest {
         assertThrows<IllegalArgumentException> {
-            executor().cmd(listOf("true"), local.resolve("o"), local.resolve("e"), null, mapOf("BAD-NAME" to SECRET_VALUE), 10.seconds)
+            executor().cmd(
+                ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("BAD-NAME" to SECRET_VALUE)),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+            )
         }
         assertTrue(server.execRequests.isEmpty(), "no exec request may be sent: ${server.execRequests.size}")
         assertFalse(envDir.exists(), "no env file may be written")
@@ -210,7 +232,10 @@ class SshShellExecutorTest {
     fun `an empty env sends no env file`(
         @TempDir local: Path,
     ) = runTest {
-        executor().cmd(listOf("true"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 10.seconds)
+        executor().cmd(
+            ExecRequest(command = listOf("true"), timeout = 10.seconds),
+            ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+        )
         assertFalse(server.execRequests.single().contains(".homer/env"), server.execRequests.single())
         assertFalse(envDir.exists(), "no env dir without an env")
     }
@@ -233,7 +258,10 @@ class SshShellExecutorTest {
         @TempDir local: Path,
     ) = runTest {
         assertThrows<CancellationException> {
-            neverRunningExecutor().cmd(listOf("true"), local.resolve("o"), local.resolve("e"), null, SECRET_ENV, 50.milliseconds)
+            neverRunningExecutor().cmd(
+                ExecRequest(command = listOf("true"), timeout = 50.milliseconds, env = SECRET_ENV),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+            )
         }
         assertTrue(envDir.exists(), "the step uploaded its env file")
         assertEquals(emptyList(), envFilesLeft())
@@ -245,7 +273,10 @@ class SshShellExecutorTest {
     ) = runBlocking {
         val job =
             launch(Dispatchers.IO) {
-                neverRunningExecutor().cmd(listOf("true"), local.resolve("o"), local.resolve("e"), null, SECRET_ENV, 30.seconds)
+                neverRunningExecutor().cmd(
+                    ExecRequest(command = listOf("true"), timeout = 30.seconds, env = SECRET_ENV),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                )
             }
         withTimeout(10_000) { while (envFilesLeft().isEmpty()) delay(20) }
         withTimeout(10_000) { job.cancelAndJoin() }
@@ -256,7 +287,11 @@ class SshShellExecutorTest {
     fun `a step that exits non-zero leaves no env file behind`(
         @TempDir local: Path,
     ) = runTest {
-        val result = executor().cmd(listOf("sh", "-c", "exit 7"), local.resolve("o"), local.resolve("e"), null, SECRET_ENV, 10.seconds)
+        val result =
+            executor().cmd(
+                ExecRequest(command = listOf("sh", "-c", "exit 7"), timeout = 10.seconds, env = SECRET_ENV),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+            )
         assertEquals(7, result.exitCode)
         assertEquals(emptyList(), envFilesLeft())
     }
@@ -275,7 +310,10 @@ class SshShellExecutorTest {
 
         val (result, events) =
             captureAllEvents {
-                executor.cmd(listOf("sh", "-c", "exit 7"), local.resolve("o"), local.resolve("e"), null, SECRET_ENV, 10.seconds)
+                executor.cmd(
+                    ExecRequest(command = listOf("sh", "-c", "exit 7"), timeout = 10.seconds, env = SECRET_ENV),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                )
             }
 
         assertEquals(7, result.exitCode, "a failed removal must not replace the step's outcome")
@@ -305,12 +343,11 @@ class SshShellExecutorTest {
         val err = local.resolve("e")
         assertThrows<OutputCapExceededException> {
             cappedExecutor(maxOutputBytes = 1_000).cmd(
-                listOf("sh", "-c", "while true; do echo 0123456789; done"),
-                local.resolve("o"),
-                err,
-                null,
-                emptyMap(),
-                20.seconds,
+                ExecRequest(
+                    command = listOf("sh", "-c", "while true; do echo 0123456789; done"),
+                    timeout = 20.seconds,
+                ),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = err),
             )
         }
         assertContains(err.readText(), "Output cap exceeded (1000 bytes)")
@@ -323,12 +360,8 @@ class SshShellExecutorTest {
         val err = local.resolve("e")
         assertThrows<OutputCapExceededException> {
             cappedExecutor(maxOutputBytes = 100).cmd(
-                listOf("head", "-c", "100000", "/dev/zero"),
-                local.resolve("o"),
-                err,
-                null,
-                emptyMap(),
-                20.seconds,
+                ExecRequest(command = listOf("head", "-c", "100000", "/dev/zero"), timeout = 20.seconds),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = err),
             )
         }
         assertContains(err.readText(), "Output cap exceeded (100 bytes)")
@@ -340,7 +373,10 @@ class SshShellExecutorTest {
     ) = runBlocking {
         val job =
             launch(Dispatchers.IO) {
-                executor().cmd(listOf("sleep", "30"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 30.seconds)
+                executor().cmd(
+                    ExecRequest(command = listOf("sleep", "30"), timeout = 30.seconds),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                )
             }
         delay(1_000)
         withTimeout(10_000) { job.cancelAndJoin() }
@@ -353,7 +389,10 @@ class SshShellExecutorTest {
     ) = runTest {
         val exception =
             assertThrows<CancellationException> {
-                executor().cmd(listOf("sleep", "30"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 1.seconds)
+                executor().cmd(
+                    ExecRequest(command = listOf("sleep", "30"), timeout = 1.seconds),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                )
             }
         assertContains(exception.message.orEmpty(), "Timeout")
     }
@@ -364,18 +403,18 @@ class SshShellExecutorTest {
     ) = runTest {
         assumeTrue(setsidAvailable())
         val out = local.resolve("o.txt")
-        val ok = reapingExecutor().cmd(listOf("echo", "hello world"), out, local.resolve("e"), null, emptyMap(), 10.seconds)
+        val ok =
+            reapingExecutor().cmd(
+                ExecRequest(command = listOf("echo", "hello world"), timeout = 10.seconds),
+                ExecOutput(stdOut = out, stdErr = local.resolve("e")),
+            )
         assertEquals(0, ok.exitCode)
         assertEquals("hello world", out.readText().trim())
 
         val bad =
             reapingExecutor().cmd(
-                listOf("sh", "-c", "exit 7"),
-                local.resolve("o2"),
-                local.resolve("e2"),
-                null,
-                emptyMap(),
-                10.seconds,
+                ExecRequest(command = listOf("sh", "-c", "exit 7"), timeout = 10.seconds),
+                ExecOutput(stdOut = local.resolve("o2"), stdErr = local.resolve("e2")),
             )
         assertEquals(7, bad.exitCode)
     }
@@ -399,12 +438,11 @@ class SshShellExecutorTest {
                             }
                         executorOn(session, reapProcessGroup = true)
                             .cmd(
-                                listOf("sh", "-c", "echo \$\$ > child.pid; exec sleep 30"),
-                                local.resolve("o"),
-                                local.resolve("e"),
-                                null,
-                                emptyMap(),
-                                20.seconds,
+                                ExecRequest(
+                                    command = listOf("sh", "-c", "echo \$\$ > child.pid; exec sleep 30"),
+                                    timeout = 20.seconds,
+                                ),
+                                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
                             ).also { killer.join() }
                     }
                 }
@@ -425,7 +463,10 @@ class SshShellExecutorTest {
         val script = "{ sleep 3; : > $marker; } & echo bg; sleep 30"
         runBlocking {
             assertThrows<CancellationException> {
-                reapingExecutor().cmd(listOf("sh", "-c", script), local.resolve("o"), local.resolve("e"), null, emptyMap(), 1.seconds)
+                reapingExecutor().cmd(
+                    ExecRequest(command = listOf("sh", "-c", script), timeout = 1.seconds),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                )
             }
         }
         Thread.sleep(4_000) // past the child's 3s timer
@@ -463,13 +504,12 @@ class SshShellExecutorTest {
         val (session, commands) = stalledSession()
         assertThrows<CancellationException> {
             mockedReapingExecutor(session).cmd(
-                listOf("sleep", "30"),
-                local.resolve("o"),
-                local.resolve("e"),
-                null,
-                emptyMap(),
-                50.milliseconds,
-                interruptGrace = 2.seconds,
+                ExecRequest(
+                    command = listOf("sleep", "30"),
+                    timeout = 50.milliseconds,
+                    interruptGrace = 2.seconds,
+                ),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
             )
         }
         val reaper = commands.last()
@@ -485,12 +525,8 @@ class SshShellExecutorTest {
         val (session, commands) = stalledSession()
         assertThrows<CancellationException> {
             mockedReapingExecutor(session).cmd(
-                listOf("sleep", "30"),
-                local.resolve("o"),
-                local.resolve("e"),
-                null,
-                emptyMap(),
-                50.milliseconds,
+                ExecRequest(command = listOf("sleep", "30"), timeout = 50.milliseconds),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
             )
         }
         val reaper = commands.last()
@@ -510,13 +546,12 @@ class SshShellExecutorTest {
         runBlocking {
             assertThrows<CancellationException> {
                 reapingExecutor().cmd(
-                    listOf("sh", "-c", script),
-                    local.resolve("o"),
-                    local.resolve("e"),
-                    null,
-                    emptyMap(),
-                    1.seconds,
-                    interruptGrace = 2.seconds,
+                    ExecRequest(
+                        command = listOf("sh", "-c", script),
+                        timeout = 1.seconds,
+                        interruptGrace = 2.seconds,
+                    ),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
                 )
             }
         }
@@ -532,7 +567,10 @@ class SshShellExecutorTest {
         val script = "trap 'echo int > $marker; exit 0' INT; sleep 30"
         runBlocking {
             assertThrows<CancellationException> {
-                reapingExecutor().cmd(listOf("sh", "-c", script), local.resolve("o"), local.resolve("e"), null, emptyMap(), 1.seconds)
+                reapingExecutor().cmd(
+                    ExecRequest(command = listOf("sh", "-c", script), timeout = 1.seconds),
+                    ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                )
             }
         }
         assertFalse(marker.exists(), "without a grace the group is SIGKILLed and the trap never runs")
@@ -551,12 +589,13 @@ class SshShellExecutorTest {
                     assertThrows<SshExecRefusedException> {
                         executorOn(refusing.newClientSession(client))
                             .cmd(
-                                listOf("echo", "hello"),
-                                local.resolve("o"),
-                                local.resolve("e"),
-                                null,
-                                mapOf("SECRET_MARK" to envValue),
-                                10.seconds,
+                                ExecRequest(
+                                    command = listOf("echo", "hello"),
+                                    timeout = 10.seconds,
+                                    env =
+                                        mapOf("SECRET_MARK" to envValue),
+                                ),
+                                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
                             )
                     }
                 }
@@ -589,7 +628,10 @@ class SshShellExecutorTest {
         val exception =
             assertThrows<SshExecRefusedException> {
                 executorOn(session)
-                    .cmd(listOf("echo", "hello"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 10.seconds)
+                    .cmd(
+                        ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds),
+                        ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                    )
             }
         assertContains(exception.message.orEmpty(), "refused the exec request")
         assertFalse(exception.message.orEmpty().contains(serverText), "the server's own text must not be quoted")
@@ -636,7 +678,10 @@ class SshShellExecutorTest {
         val exception =
             assertThrows<SshConnectionLostException> {
                 executorOn(session)
-                    .cmd(listOf("echo", "hello"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 10.seconds)
+                    .cmd(
+                        ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds),
+                        ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                    )
             }
         assertContains(exception.message.orEmpty(), "SSH channel open failed")
         return exception
@@ -661,7 +706,10 @@ class SshShellExecutorTest {
         val exception =
             assertThrows<SshConnectionLostException> {
                 executorOn(session)
-                    .cmd(listOf("echo", "hello"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 10.seconds)
+                    .cmd(
+                        ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds),
+                        ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+                    )
             }
         assertContains(exception.message.orEmpty(), "SSH channel closed without an exit status")
     }
@@ -757,7 +805,10 @@ class SshShellExecutorTest {
         every { session.isOpen } returns sessionLive
         every { session.isClosing } returns closing
         return executorOn(session)
-            .cmd(listOf("echo", "hello"), local.resolve("o"), local.resolve("e"), null, emptyMap(), 10.seconds)
+            .cmd(
+                ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds),
+                ExecOutput(stdOut = local.resolve("o"), stdErr = local.resolve("e")),
+            )
     }
 
     @Test

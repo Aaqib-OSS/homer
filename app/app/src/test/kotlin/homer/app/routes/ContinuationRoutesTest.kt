@@ -17,6 +17,7 @@ import homer.app.models.CreateRunResponse
 import homer.app.models.DispatchConfig
 import homer.app.models.NewRunRecord
 import homer.app.models.ProcessStatus
+import homer.app.models.RecordPageRequest
 import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
@@ -197,7 +198,7 @@ class ContinuationRoutesTest {
             val created = apiJson.decodeFromString<CreateRunResponse>(resp.bodyAsText())
             assertEquals(42, created.processId)
             assertNull(created.continuationId)
-            assertEquals(emptyList(), runBlocking { h.continuations.page(null, null, null, null, 0, 100).items })
+            assertEquals(emptyList(), runBlocking { h.continuations.page(null, null, RecordPageRequest(null, null, 0, 100)).items })
         }
 
     @Test
@@ -506,7 +507,7 @@ class ContinuationRoutesTest {
 
             assertEquals(HttpStatusCode.TooManyRequests, resp.status)
             assertEquals(ProcessStatus.KILLED, runBlocking { h.processManager.getProcessStatus(sub1) })
-            assertEquals(emptyList(), runBlocking { h.continuations.page(null, null, null, null, 0, 100).items })
+            assertEquals(emptyList(), runBlocking { h.continuations.page(null, null, RecordPageRequest(null, null, 0, 100)).items })
         }
 
     @Test

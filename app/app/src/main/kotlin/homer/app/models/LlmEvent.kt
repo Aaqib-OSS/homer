@@ -7,11 +7,21 @@ import kotlinx.serialization.json.JsonElement
 
 /**
  * The harness-neutral event model every consumer of LLM harness output reads (accounting, telemetry, live
- * stream, console). A harness adapter translates its CLI's JSONL dialect into these six kinds; nothing
- * downstream sees the dialect. See ADR-0070.
+ * stream, console). A harness adapter translates its CLI's JSONL dialect into the six translated kinds;
+ * [Prompt] is injected by Homer, never by a translator. Nothing downstream sees the dialect. See ADR-0070.
  */
 @Serializable
 sealed class LlmEvent {
+    /**
+     * The command's starting prompt, which the CLIs receive on stdin and never echo. Homer injects it
+     * as the attempt's first stream event; a translator must never produce it. See ADR-0070.
+     */
+    @Serializable
+    @SerialName("prompt")
+    data class Prompt(
+        val text: String,
+    ) : LlmEvent()
+
     @Serializable
     @SerialName("session_start")
     data class SessionStart(

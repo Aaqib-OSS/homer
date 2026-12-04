@@ -5,6 +5,8 @@ import homer.app.SpanAttributes
 import homer.app.config.ExecutionConfig
 import homer.app.infra.PurgeSchedule
 import homer.app.infra.QuestionsWorkspaceSetup
+import homer.app.infra.RunLineage
+import homer.app.infra.RunnerEnvLayer
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
 import homer.app.infra.Workspace
@@ -16,6 +18,7 @@ import homer.app.models.Agent
 import homer.app.models.ProcessStatus
 import homer.app.models.TagValidation
 import homer.app.runners.ActiveSessionsRegistry
+import homer.app.runners.Runner
 import homer.app.runners.RunnerRegistry
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.context.Context
@@ -51,6 +54,8 @@ data class RunSpec(
     val queryParams: Map<String, String>,
     val parentContext: Context,
     val owner: String? = null,
+    // Defaulted, unlike langfuseTraceTags' secret set: the current flags are right for every
+    // fresh-input path; only a replay of stored inputs carries more. ADR-0052.
     val extraSecretInputKeys: Set<String> = emptySet(),
     val commandIndices: List<Int>? = null,
     val invocationChain: List<String> = emptyList(),
@@ -119,14 +124,7 @@ class Process(
         val runner = deps.runnerRegistry.forAgent(agent)
         // No reorder: rendering the lock key denies a run with an unresolved placeholder before it
         // takes a workspace, slot or lock, the pass-through below included. ADR-0098.
-        val workspaceConfig =
-            workspaceConfigFor(
-                processId,
-                runnerSecretEnvNames = runner.sysEnvBackedEnvNames,
-                runnerEnv = runner.runnerEnv,
-                runnerIsRemote = runner.isRemote,
-                runnerAlias = runner.alias,
-            )
+        val workspaceConfig = workspaceConfigFor(processId, runner)
 
         // Pass-through: an opted-in run whose key an ancestor in this chain holds skips both acquire
         // and release, so a flow cannot self-collide on a shared key. ADR-0029.
@@ -209,27 +207,23 @@ class Process(
     /** This run's workspace config, over the env layer and secret names its runner contributes. */
     private fun workspaceConfigFor(
         processId: Int,
-        runnerSecretEnvNames: Set<String>,
-        runnerEnv: Map<String, String>,
-        runnerIsRemote: Boolean,
-        runnerAlias: String,
+        runner: Runner,
     ): WorkspaceConfig =
         deps.workspaceConfigFactory.createWorkspaceConfig(
-            processId = processId,
-            agentEnv = agent.env,
-            lockKeyTemplate = agent.lockStrategy.key,
+            lineage =
+                RunLineage(
+                    processId = processId,
+                    invocationChain = run.invocationChain,
+                    ancestorLockKeys = run.ancestorLockKeys,
+                    parentProcessId = parentProcessId,
+                    rootProcessId = rootProcessId,
+                ),
+            agent = agent,
             queryParams = queryParams,
-            workspaceAgentConfig = agent.workspace,
-            invocationChain = run.invocationChain,
-            ancestorLockKeys = run.ancestorLockKeys,
-            parentProcessId = parentProcessId,
-            rootProcessId = rootProcessId,
             // secretInputKeys, never the current flags, masks spans and the live log (ADR-0052); the
             // runner's names cover a tag-filtered alias the per-alias map lacks (ADR-0066).
-            secretEnvNames = secretInputKeys + agent.sysEnvBackedEnvNames + runnerSecretEnvNames,
-            runnerEnv = runnerEnv,
-            includeParentEnv = !runnerIsRemote,
-            runnerAlias = runnerAlias,
+            secretEnvNames = secretInputKeys + agent.sysEnvBackedEnvNames + runner.sysEnvBackedEnvNames,
+            runner = RunnerEnvLayer(env = runner.runnerEnv, includeParentEnv = !runner.isRemote, alias = runner.alias),
         )
 
     /**
@@ -295,36 +289,5 @@ class Process(
 internal class ProcessFactory(
     private val deps: ProcessDeps,
 ) {
-    fun create(
-        agent: Agent,
-        queryParams: Map<String, String>,
-        parentContext: Context,
-        commandIndices: List<Int>? = null,
-        invocationChain: List<String> = emptyList(),
-        ancestorLockKeys: List<String> = emptyList(),
-        owner: String? = null,
-        // Defaulted, unlike langfuseTraceTags' secret set: the current flags are right for every
-        // fresh-input path; only a replay of stored inputs carries more. ADR-0052.
-        extraSecretInputKeys: Set<String> = emptySet(),
-        parentProcessId: Int? = null,
-        rootProcessId: Int? = null,
-        // The rendered `cooldown.key` of this run; null when the agent sets none. See ADR-0106.
-        cooldownKey: String? = null,
-    ): Process =
-        Process(
-            deps,
-            RunSpec(
-                agent = agent,
-                queryParams = queryParams,
-                parentContext = parentContext,
-                owner = owner,
-                extraSecretInputKeys = extraSecretInputKeys,
-                commandIndices = commandIndices,
-                invocationChain = invocationChain,
-                ancestorLockKeys = ancestorLockKeys,
-                parentProcessId = parentProcessId,
-                rootProcessId = rootProcessId,
-                cooldownKey = cooldownKey,
-            ),
-        )
+    fun create(run: RunSpec): Process = Process(deps, run)
 }

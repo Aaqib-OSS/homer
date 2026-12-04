@@ -1,6 +1,8 @@
 package homer.app.runners.ssh
 
 import homer.app.exceptions.OutputCapExceededException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.ShellExecutor
 import homer.app.models.ExtraUploadSpec
 import homer.app.models.assertSafeRemoteRoot
@@ -102,10 +104,8 @@ class SshRunnerSession(
         return try {
             val result =
                 shell.cmd(
-                    command = listOf("rm", "-rf", "--", remoteProjectRoot),
-                    stdOut = out,
-                    stdErr = err,
-                    timeout = CLEAN_TIMEOUT,
+                    ExecRequest(command = listOf("rm", "-rf", "--", remoteProjectRoot), timeout = CLEAN_TIMEOUT),
+                    ExecOutput(stdOut = out, stdErr = err),
                 )
             if (result.exitCode != 0) {
                 logger.warn(

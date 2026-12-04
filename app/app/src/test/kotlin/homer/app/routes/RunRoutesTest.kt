@@ -293,7 +293,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             coEvery { mockProcessManager.getProcessInfo(42) } returns sourceProcess
             every { mockAgentsService.agents } returns mapOf("deploy" to fakeAgent)
             every {
-                mockProcessFactory.create(any<Agent>(), any<Map<String, String>>(), any(), any())
+                mockProcessFactory.create(any())
             } returns fakeProcess
             coEvery { mockProcessExecutor.execute(any<Process>(), any()) } returns creationResult
             mountWithServiceMocks { stubRunDeps(mockProcessFactory, mockProcessExecutor) }
@@ -304,10 +304,10 @@ class RunRoutesTest : ApiRouteTestBase() {
             assertEquals(99, apiJson.decodeFromString<ExecuteResponse>(response.bodyAsText()).processId)
             verify {
                 mockProcessFactory.create(
-                    fakeAgent,
-                    mapOf("X" to "y"),
-                    any(),
-                    any(),
+                    match {
+                        it.agent == fakeAgent &&
+                            it.queryParams == mapOf("X" to "y")
+                    },
                 )
             }
             coVerify { mockProcessExecutor.execute(fakeProcess, any()) }

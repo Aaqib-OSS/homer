@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
 import { DebugCommandPanel } from './debug-command-panel';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AgentInfo } from '@/types/homer';
+import { renderWithProviders } from '@/test/render';
 
 vi.mock('./debug-run-dialog', () => ({
   DebugRunDialog: ({
@@ -46,12 +46,7 @@ function make(overrides: Partial<AgentInfo> = {}): AgentInfo {
 }
 
 function renderPanel(agent: AgentInfo) {
-  const client = new QueryClient();
-  return render(
-    <QueryClientProvider client={client}>
-      <DebugCommandPanel agentName={agent.name} agent={agent} />
-    </QueryClientProvider>,
-  );
+  return renderWithProviders(<DebugCommandPanel agentName={agent.name} agent={agent} />);
 }
 
 describe('DebugCommandPanel', () => {

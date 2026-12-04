@@ -8,6 +8,8 @@ import homer.app.executors.ExecutionContext
 import homer.app.executors.StepRecords
 import homer.app.executors.secretRedactor
 import homer.app.executors.timeoutFor
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.LangfuseClient
 import homer.app.infra.LlmCostResolver
 import homer.app.infra.SecretRedactor
@@ -162,7 +164,7 @@ class LlmHarnessExecutor<C>(
         // template using HMR_CMD_ATTEMPT gives each attempt its own.
         val attemptOut = context.artifactNames.stdOut(attemptBase + attemptIndex)
         val attemptErr = context.artifactNames.stdErr(attemptBase + attemptIndex)
-        trackAttemptArtifacts(command, context, redactor, attemptOut, attemptErr, attemptBase + attemptIndex)
+        trackAttemptArtifacts(command, context, redactor, compiledPrompt, attemptOut, attemptErr, attemptBase + attemptIndex)
         val dropFilter = harness.stdOutFilter(command)
         // Opens the attempt's window on Homer's clock, never a runner's: the resolver prices the attempt
         // from the requests inside it (ADR-0061).
@@ -203,6 +205,7 @@ class LlmHarnessExecutor<C>(
         command: C,
         context: ExecutionContext,
         redactor: SecretRedactor,
+        compiledPrompt: String,
         attemptOut: Path,
         attemptErr: Path,
         attemptNumber: Int,
@@ -217,6 +220,7 @@ class LlmHarnessExecutor<C>(
                 kind = command.kind,
                 attemptIndex = attemptNumber,
                 redactor = redactor,
+                prompt = compiledPrompt,
             ),
         )
     }
@@ -232,14 +236,14 @@ class LlmHarnessExecutor<C>(
     ): CommandResult =
         try {
             attempt.context.shell.cmd(
-                command = argv,
-                stdOut = attempt.out,
-                stdErr = attemptErr,
-                stdIn = attempt.compiledPrompt,
-                env = attempt.context.workspace.config.env + processEnv,
-                timeout = attempt.context.timeoutFor(attempt.command),
-                stdOutFilter = dropFilter,
-                interruptGrace = attempt.context.interruptGrace,
+                ExecRequest(
+                    command = argv,
+                    timeout = attempt.context.timeoutFor(attempt.command),
+                    stdIn = attempt.compiledPrompt,
+                    env = attempt.context.workspace.config.env + processEnv,
+                    interruptGrace = attempt.context.interruptGrace,
+                ),
+                ExecOutput(stdOut = attempt.out, stdErr = attemptErr, stdOutFilter = dropFilter),
             )
         } catch (e: Throwable) {
             // Rethrow `e` itself: AgentExecutor tells a kill from an output-cap trip by its type. Read isActive

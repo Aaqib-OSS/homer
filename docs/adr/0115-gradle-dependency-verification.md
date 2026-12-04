@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-15
 deciders: Lukáš Vlk
 consulted: ADR-0047, ADR-0084, ADR-0086, ADR-0088
-amended: 2026-11-20, 2026-12-03
+amended: 2026-11-20, 2026-12-03, 2026-12-04
 ---
 
 # ADR-0115: Gradle verifies every dependency against committed checksums, and signatures where a key is trusted
@@ -125,3 +125,10 @@ The scope paragraph's "keyed by `group:module:version`, whoever serves the artif
 
 Regenerating the metadata over plugin resolution (`--write-verification-metadata pgp,sha256` with `help`, the one task that resolves every plugin) records each marker by its signature (`<pgp>`) in place of the Portal copy's checksum, so both are now verified by signature rather than by checksum; the keyring needs no new key. Every other marker the builds resolve is served by the Portal alone, as before.
 
+## Amendment (2026-12-04): plugins Central does not carry go to the Portal alone (GH #548)
+
+Listing Central first made Gradle ask Central for every plugin, including the ones only the Portal carries: kotlin-dsl and ktlint in `buildSrc`; the license report, PIT, the Foojay toolchain resolver and dependency-check in the main build (marker and implementation module each). Central answers 404 for them, and a 404 falls through to the Portal. Any other answer — a 429 from Central's rate limit, a 5xx, a timeout — is a resolution error that ends the search, so the build failed before it asked the Portal. It happened whenever Gradle's cached "missing" answer had expired, on `main` and on pull requests alike, right after the 2026-12-03 change.
+
+Both `pluginManagement` blocks now route those modules to the Portal alone with `exclusiveContent`; everything else still tries Central first. `buildSrc`'s dependency repositories do the same for `ktlint-gradle`, the one module of its classpath that only the Portal carries. A new Portal-only plugin left off the list still resolves, through the 404 fallback, and is exposed to a Central error until it is added. Verification is unchanged: the same artifacts come from the same host.
+
+Signature lookups are not covered: verification fetches a missing `.asc` from every repository in order, Central included, whatever the content filter says. That happens only when an artifact is downloaded, not on a warm cache.

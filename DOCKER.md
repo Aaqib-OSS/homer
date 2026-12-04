@@ -240,7 +240,9 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 `docker-compose.e2e.yml` (compose project name `homer-e2e`, so it never
 collides with the dev stack) runs the black-box E2E suite against the
 **production backend image**. Runbook and suite design:
-[`app/e2e/README.md`](app/e2e/README.md).
+[`app/e2e/README.md`](app/e2e/README.md). The console's browser smoke starts
+only `homer-backend` from it
+([`console/TESTING.md`](console/TESTING.md#browser-smoke)).
 
 ```bash
 docker compose -f docker-compose.e2e.yml build

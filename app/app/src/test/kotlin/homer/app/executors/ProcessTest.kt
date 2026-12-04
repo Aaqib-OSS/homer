@@ -13,6 +13,8 @@ import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.QuestionsWorkspaceSetup
+import homer.app.infra.RunLineage
+import homer.app.infra.RunnerEnvLayer
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
 import homer.app.infra.Workspace
@@ -224,14 +226,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -239,14 +233,10 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = processId,
-                    agentEnv = testAgent.env,
-                    lockKeyTemplate = testAgent.lockStrategy.key,
+                    lineage = RunLineage(processId = processId),
+                    agent = testAgent,
                     queryParams = testQueryParams,
-                    workspaceAgentConfig = testAgent.workspace,
-                    runnerEnv = emptyMap(),
-                    includeParentEnv = true,
-                    runnerAlias = "local",
+                    runner = RunnerEnvLayer(env = emptyMap(), includeParentEnv = true, alias = "local"),
                 )
             }
         }
@@ -276,14 +266,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -291,14 +273,56 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = 99,
-                    agentEnv = remoteAgent.env,
-                    lockKeyTemplate = remoteAgent.lockStrategy.key,
+                    lineage = RunLineage(processId = 99),
+                    agent = remoteAgent,
                     queryParams = testQueryParams,
-                    workspaceAgentConfig = remoteAgent.workspace,
-                    runnerEnv = runnerEnv,
-                    includeParentEnv = false,
-                    runnerAlias = "ssh-test",
+                    runner = RunnerEnvLayer(env = runnerEnv, includeParentEnv = false, alias = "ssh-test"),
+                )
+            }
+        }
+
+    @Test
+    fun `a child run's workspace config receives its chain, ancestor lock keys, parent and root`() =
+        runTest {
+            val childProcess =
+                Process(
+                    processDeps(),
+                    RunSpec(
+                        agent = testAgent,
+                        queryParams = testQueryParams,
+                        parentContext = testContext,
+                        invocationChain = listOf("root-agent", "parent-agent"),
+                        ancestorLockKeys = listOf("root-lock", "parent-lock"),
+                        parentProcessId = 7,
+                        rootProcessId = 3,
+                    ),
+                )
+            every {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                    any(),
+                )
+            } returns TestFixtures.mockWorkspaceConfig()
+
+            childProcess.execute(42, mockSpan)
+
+            verify {
+                mockWorkspaceConfigFactory.createWorkspaceConfig(
+                    lineage =
+                        RunLineage(
+                            processId = 42,
+                            invocationChain = listOf("root-agent", "parent-agent"),
+                            ancestorLockKeys = listOf("root-lock", "parent-lock"),
+                            parentProcessId = 7,
+                            rootProcessId = 3,
+                        ),
+                    agent = any(),
+                    queryParams = any(),
+                    secretEnvNames = any(),
+                    runner = any(),
                 )
             }
         }
@@ -318,14 +342,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -333,18 +349,11 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = any(),
-                    agentEnv = any(),
-                    lockKeyTemplate = any(),
+                    lineage = any(),
+                    agent = any(),
                     queryParams = any(),
-                    workspaceAgentConfig = any(),
-                    invocationChain = any(),
-                    ancestorLockKeys = any(),
                     secretEnvNames = match { "RUNNER_TOKEN" in it },
-                    parentProcessId = any(),
-                    runnerEnv = emptyMap(),
-                    includeParentEnv = false,
-                    runnerAlias = "tags:linux",
+                    runner = RunnerEnvLayer(env = emptyMap(), includeParentEnv = false, alias = "tags:linux"),
                 )
             }
         }
@@ -374,14 +383,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -389,14 +390,10 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    workspaceAgentConfig = agentWithCleanup.workspace,
-                    runnerEnv = emptyMap(),
-                    includeParentEnv = true,
-                    runnerAlias = "local",
+                    lineage = any(),
+                    agent = match { it.workspace == agentWithCleanup.workspace },
+                    queryParams = any(),
+                    runner = RunnerEnvLayer(env = emptyMap(), includeParentEnv = true, alias = "local"),
                 )
             }
         }
@@ -409,14 +406,6 @@ class ProcessTest {
             val mockWorkspaceConfig = TestFixtures.mockWorkspaceConfig()
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -436,14 +425,6 @@ class ProcessTest {
             val mockWorkspaceConfig = TestFixtures.mockWorkspaceConfig()
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -469,14 +450,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig()
             val commandSpan = TestFixtures.mockSpan()
@@ -495,14 +468,6 @@ class ProcessTest {
         runTest {
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -543,14 +508,6 @@ class ProcessTest {
                 any(),
                 any(),
                 any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
             )
         } returns TestFixtures.mockWorkspaceConfig()
     }
@@ -558,14 +515,6 @@ class ProcessTest {
     private fun verifyWorkspaceConfigBuilt() {
         verify {
             mockWorkspaceConfigFactory.createWorkspaceConfig(
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
                 any(),
                 any(),
                 any(),
@@ -647,14 +596,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -662,14 +603,10 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = processId,
-                    agentEnv = any(),
-                    lockKeyTemplate = any(),
+                    lineage = RunLineage(processId = processId),
+                    agent = any(),
                     queryParams = any(),
-                    workspaceAgentConfig = any(),
-                    runnerEnv = emptyMap(),
-                    includeParentEnv = true,
-                    runnerAlias = "local",
+                    runner = RunnerEnvLayer(env = emptyMap(), includeParentEnv = true, alias = "local"),
                 )
             }
         }
@@ -681,14 +618,6 @@ class ProcessTest {
         runTest {
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -707,14 +636,6 @@ class ProcessTest {
         runTest {
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -752,14 +673,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -767,14 +680,10 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = any(),
-                    agentEnv = any(),
-                    lockKeyTemplate = any(),
+                    lineage = any(),
+                    agent = any(),
                     queryParams = queryParams,
-                    workspaceAgentConfig = any(),
-                    runnerEnv = emptyMap(),
-                    includeParentEnv = true,
-                    runnerAlias = "local",
+                    runner = RunnerEnvLayer(env = emptyMap(), includeParentEnv = true, alias = "local"),
                 )
             }
         }
@@ -800,14 +709,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns mockWorkspaceConfig
 
@@ -815,14 +716,10 @@ class ProcessTest {
 
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = any(),
-                    agentEnv = any(),
-                    lockKeyTemplate = any(),
+                    lineage = any(),
+                    agent = any(),
                     queryParams = emptyMap(),
-                    workspaceAgentConfig = any(),
-                    runnerEnv = emptyMap(),
-                    includeParentEnv = true,
-                    runnerAlias = "local",
+                    runner = RunnerEnvLayer(env = emptyMap(), includeParentEnv = true, alias = "local"),
                 )
             }
         }
@@ -857,14 +754,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
 
@@ -880,14 +769,6 @@ class ProcessTest {
             val agent = testAgent.copy(lockStrategy = LockStrategy(key = "shared", acceptParentLock = true))
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -913,14 +794,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
 
@@ -936,14 +809,6 @@ class ProcessTest {
             val agent = testAgent.copy(lockStrategy = LockStrategy(key = "shared", acceptParentLock = false))
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -990,19 +855,11 @@ class ProcessTest {
                 any(),
                 any(),
                 any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
             )
         } answers {
-            // `createWorkspaceConfig`'s 4th parameter is the run's inputs.
+            // `createWorkspaceConfig`'s 3rd parameter is the run's inputs.
             @Suppress("UNCHECKED_CAST")
-            val inputs = invocation.args[3] as Map<String, String>
+            val inputs = invocation.args[2] as Map<String, String>
             TestFixtures.mockWorkspaceConfig(lockKey = "mr-" + inputs["MR"])
         }
     }
@@ -1011,14 +868,6 @@ class ProcessTest {
     private fun stubSharedLockKey() {
         every {
             mockWorkspaceConfigFactory.createWorkspaceConfig(
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
-                any(),
                 any(),
                 any(),
                 any(),
@@ -1551,14 +1400,6 @@ class ProcessTest {
                         any(),
                         any(),
                         any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
                     )
                 } returns
                     TestFixtures.mockWorkspaceConfig(
@@ -1602,14 +1443,6 @@ class ProcessTest {
 
                 every {
                     mockWorkspaceConfigFactory.createWorkspaceConfig(
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
                         any(),
                         any(),
                         any(),
@@ -1663,14 +1496,6 @@ class ProcessTest {
                 // check above, and both directories go. A guard stuck true fails here.
                 every {
                     mockWorkspaceConfigFactory.createWorkspaceConfig(
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
                         any(),
                         any(),
                         any(),
@@ -1746,14 +1571,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
 
@@ -1768,14 +1585,6 @@ class ProcessTest {
         runTest {
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -1821,14 +1630,6 @@ class ProcessTest {
                         any(),
                         any(),
                         any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
-                        any(),
                     )
                 } returns
                     TestFixtures.mockWorkspaceConfig(
@@ -1862,14 +1663,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig(lockKey = "shared")
             every { mockQuestionsWorkspaceSetup.materialize(any()) } throws IllegalStateException("primary failure")
@@ -1893,14 +1686,6 @@ class ProcessTest {
             val agent = testAgent.copy(maxParallelRuns = 1)
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -1930,14 +1715,6 @@ class ProcessTest {
         runTest {
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),
@@ -1980,17 +1757,11 @@ class ProcessTest {
             // (which matches only calls using the trailing defaults) would not intercept it.
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = any(),
-                    agentEnv = any(),
-                    lockKeyTemplate = any(),
+                    lineage = any(),
+                    agent = any(),
                     queryParams = any(),
-                    workspaceAgentConfig = any(),
-                    invocationChain = any(),
-                    ancestorLockKeys = any(),
                     secretEnvNames = any(),
-                    runnerEnv = any(),
-                    includeParentEnv = any(),
-                    runnerAlias = any(),
+                    runner = any(),
                 )
             } returns TestFixtures.mockWorkspaceConfig()
 
@@ -1999,17 +1770,11 @@ class ProcessTest {
             val secretNames = slot<Set<String>>()
             verify {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    processId = any(),
-                    agentEnv = any(),
-                    lockKeyTemplate = any(),
+                    lineage = any(),
+                    agent = any(),
                     queryParams = any(),
-                    workspaceAgentConfig = any(),
-                    invocationChain = any(),
-                    ancestorLockKeys = any(),
                     secretEnvNames = capture(secretNames),
-                    runnerEnv = any(),
-                    includeParentEnv = any(),
-                    runnerAlias = any(),
+                    runner = any(),
                 )
             }
             assertTrue("MR_IID" in secretNames.captured, "the source run's secret must still be masked on replay")
@@ -2077,14 +1842,6 @@ class ProcessTest {
                     any(),
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             } returns
                 TestFixtures.mockWorkspaceConfig(
@@ -2105,14 +1862,6 @@ class ProcessTest {
             // Every tearDown screening branch: recordException would carry the raw message beside the screen. CWE-532.
             every {
                 mockWorkspaceConfigFactory.createWorkspaceConfig(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                     any(),

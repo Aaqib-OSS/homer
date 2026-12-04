@@ -26,32 +26,18 @@ class LocalShellExecutor(
     private val maxOutputBytes: Long = Long.MAX_VALUE,
     private val pumpJoinMs: Long = PUMP_JOIN_MS,
 ) : ShellExecutor {
-    // ShellExecutor.cmd's override signature (fixed by the interface) and IO hop, as in SshShellExecutor.
-    // jscpd:ignore-start
     @Suppress("SuspendFunSwallowedCancellation") // tears down under NonCancellable and rethrows
     override suspend fun cmd(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult =
         withContext(Dispatchers.IO) {
-            // jscpd:ignore-end
-            val process = startProcess(command, stdOut, stdErr, env, stdOutFilter)
-            val outPump = stdOutFilter?.let { StdoutPump(process.inputStream, stdOut, it) }
-
-            // Stdin is fed on its own job so a child that never reads it cannot block the
-            // timeout and cap monitor. See ADR-0041.
-            val stdInJob = launchStdinWriter(process, stdIn)
+            val running = start(request, output)
 
             // Any throw tears the process tree down and propagates: a killed command never succeeds.
             var stopped = Wait.EXITED
             try {
-                stopped = awaitCompletion(process, stdOut, stdErr, timeout, outPump)
+                stopped = awaitCompletion(running, output, request.timeout)
                 when (stopped) {
                     Wait.EXITED -> {}
 
@@ -60,64 +46,80 @@ class LocalShellExecutor(
                     }
 
                     Wait.TIMED_OUT -> {
-                        throw CancellationException("Timeout reached. $timeout.")
+                        throw CancellationException("Timeout reached. ${request.timeout}.")
                     }
                 }
                 // A pump that lost its artifact fails the step with -1, the sentinel for a step that
                 // failed without the child's exit contributing: exit 0 behind a lost stdout (ADR-0063).
-                if (outPump?.failed == true) {
-                    throw CommandExecutionException("stdout could not be written", -1, command.first())
+                if (running.outPump?.failed == true) {
+                    throw CommandExecutionException("stdout could not be written", -1, request.command.first())
                 }
             } catch (e: Throwable) {
-                withContext(NonCancellable) { tearDown(process, stdInJob, outPump, stdErr, timeout, stopped, interruptGrace) }
+                withContext(NonCancellable) { tearDown(running, stopped, request, output.stdErr) }
                 throw e
             }
 
             // The process finished on its own: let the stdin writer settle before reporting.
-            stdInJob?.join()
+            running.stdInJob?.join()
 
             CommandResult(
-                exitCode = process.exitValue(),
-                stdOut = stdOut,
-                stdErr = stdErr,
+                exitCode = running.process.exitValue(),
+                stdOut = output.stdOut,
+                stdErr = output.stdErr,
             )
         }
+
+    /** A started [process] with the pump filtering its stdout and the job feeding its stdin, each null when unused. */
+    private data class Running(
+        val process: java.lang.Process,
+        val outPump: StdoutPump?,
+        val stdInJob: Job?,
+    )
+
+    /**
+     * Starts [request]'s process, then its stdout pump and stdin writer. Stdin is fed on its own job so a child
+     * that never reads it cannot block the timeout and cap monitor. See ADR-0041.
+     */
+    private fun CoroutineScope.start(
+        request: ExecRequest,
+        output: ExecOutput,
+    ): Running {
+        val process = startProcess(request, output)
+        val outPump = output.stdOutFilter?.let { StdoutPump(process.inputStream, output.stdOut, it) }
+        return Running(process, outPump, launchStdinWriter(process, request.stdIn))
+    }
 
     /**
      * How the command stopped: [awaitExit], then a re-check of the output cap once it exited on its
      * own, so a command that overshot the cap between polls fails instead of succeeding.
      */
     private suspend fun awaitCompletion(
-        process: java.lang.Process,
-        stdOut: Path,
-        stdErr: Path,
+        running: Running,
+        output: ExecOutput,
         timeout: Duration,
-        outPump: StdoutPump?,
     ): Wait {
-        val wait = awaitExit(process, stdOut, stdErr, timeout)
+        val wait = awaitExit(running.process, output.stdOut, output.stdErr, timeout)
         if (wait != Wait.EXITED) return wait
         // The pump join is bounded; past it the pump closes the file, so the size check is final. See ADR-0063.
-        outPump?.join(pumpJoinMs)
-        return if (outputExceedsCap(stdOut, stdErr)) Wait.OUTPUT_CAP else Wait.EXITED
+        running.outPump?.join(pumpJoinMs)
+        return if (outputExceedsCap(output.stdOut, output.stdErr)) Wait.OUTPUT_CAP else Wait.EXITED
     }
 
     /**
-     * Tears [process] down after a failed or cancelled wait, releases the stdin writer and the pump,
+     * Tears [running]'s process down after a failed or cancelled wait, releases the stdin writer and the pump,
      * and appends the kill marker for [stopped] to [stdErr]. A command stopped by its own timeout
-     * with an [interruptGrace] is SIGINTed first and SIGKILLed only if still alive after it.
+     * with the [request]'s interrupt grace is SIGINTed first and SIGKILLed only if still alive after it.
      */
     private suspend fun tearDown(
-        process: java.lang.Process,
-        stdInJob: Job?,
-        outPump: StdoutPump?,
-        stdErr: Path,
-        timeout: Duration,
+        running: Running,
         stopped: Wait,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        stdErr: Path,
     ) {
+        val process = running.process
         // Only a command stopped by its own timeout gets the grace; any other stop is an immediate
         // SIGKILL. See ADR-0108.
-        val grace = interruptGrace?.takeIf { stopped == Wait.TIMED_OUT && process.isAlive }
+        val grace = request.interruptGrace?.takeIf { stopped == Wait.TIMED_OUT && process.isAlive }
         if (grace != null) {
             ProcessGroupSupport.ownProcessGroupId(process)?.let { ProcessGroupSupport.interruptGroup(it) }
             process.waitFor(grace.inWholeMilliseconds.coerceAtLeast(0), TimeUnit.MILLISECONDS)
@@ -130,43 +132,40 @@ class LocalShellExecutor(
             descendants.forEach { it.destroyForcibly() }
             process.waitFor(KILL_GRACE_SEC, TimeUnit.SECONDS)
         }
-        stdInJob?.cancelAndJoin()
-        outPump?.join(pumpJoinMs)
+        running.stdInJob?.cancelAndJoin()
+        running.outPump?.join(pumpJoinMs)
         appendKillNotices(
             stdErr,
             KillCause().apply {
                 byTimeout = stopped == Wait.TIMED_OUT
                 byCap = stopped == Wait.OUTPUT_CAP
             },
-            timeout,
+            request.timeout,
             maxOutputBytes,
             graceNote = if (grace != null) " after a $grace SIGINT grace" else "",
         )
     }
 
-    /** Starts [command] in [workDir] with exactly [env]; stdout goes to [stdOut] unless a [stdOutFilter] pumps it. */
+    /** Starts [request]'s command in [workDir] with exactly its env; stdout goes to [output]'s file unless its filter pumps it. */
     private fun startProcess(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        env: Map<String, String>,
-        stdOutFilter: OutputLineFilter?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): java.lang.Process {
         val processBuilder =
             ProcessBuilder()
                 // Launched under setsid so the whole group can be reaped on kill. See ADR-0041.
-                .command(ProcessGroupSupport.launchArgv(command))
+                .command(ProcessGroupSupport.launchArgv(request.command))
                 .directory(workDir.toFile())
-                .redirectError(ProcessBuilder.Redirect.to(stdErr.toFile()))
+                .redirectError(ProcessBuilder.Redirect.to(output.stdErr.toFile()))
         // With a filter stdout stays a pipe for a pump thread; otherwise it is an OS redirect. See ADR-0063.
-        if (stdOutFilter == null) {
-            processBuilder.redirectOutput(ProcessBuilder.Redirect.to(stdOut.toFile()))
+        if (output.stdOutFilter == null) {
+            processBuilder.redirectOutput(ProcessBuilder.Redirect.to(output.stdOut.toFile()))
         }
 
         // environment() starts as the host's env; clear it so the child sees only the composed env (ADR-0065).
         val childEnv = processBuilder.environment()
         childEnv.clear()
-        childEnv.putAll(env)
+        childEnv.putAll(request.env)
         return processBuilder.start()
     }
 

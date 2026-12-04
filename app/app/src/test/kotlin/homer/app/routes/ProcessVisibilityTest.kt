@@ -7,6 +7,7 @@ import homer.app.executors.CommandArtifactPaths
 import homer.app.executors.Process
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.RunSpec
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.SqlStatementRecorder
@@ -937,19 +938,9 @@ class ProcessVisibilityTest {
             every { statusService.identity(any()) } returns LangGraphRunIdentity(threadId = "t1", module = "m")
             val processFactory = mockk<ProcessFactory>(relaxed = true)
             val fakeProcess = mockk<Process>(relaxed = true)
-            val paramsSlot = slot<Map<String, String>>()
-            // Named matchers for every parameter: a positional stub would bake the stub's own defaults in as expected
-            // values and mismatch the real call, which supplies `owner` by name.
+            val runSlot = slot<RunSpec>()
             every {
-                processFactory.create(
-                    agent = any(),
-                    queryParams = capture(paramsSlot),
-                    parentContext = any(),
-                    commandIndices = any(),
-                    invocationChain = any(),
-                    ancestorLockKeys = any(),
-                    owner = any(),
-                )
+                processFactory.create(capture(runSlot))
             } returns fakeProcess
             val processExecutor = mockk<ProcessExecutor>(relaxed = true)
             coEvery { processExecutor.execute(fakeProcess, any()) } returns ProcessCreationResult(processId = 100)
@@ -971,8 +962,8 @@ class ProcessVisibilityTest {
             assertEquals(HttpStatusCode.OK, res.status)
             val body = apiJson.decodeFromString<ExecuteResponse>(res.bodyAsText())
             assertEquals(100, body.processId)
-            assertEquals("t1", paramsSlot.captured[EnvConstants.LG_THREAD])
-            assertEquals("1", paramsSlot.captured[EnvConstants.LG_RECOVER])
+            assertEquals("t1", runSlot.captured.queryParams[EnvConstants.LG_THREAD])
+            assertEquals("1", runSlot.captured.queryParams[EnvConstants.LG_RECOVER])
         }
 
     // ---------- POST /questions/{id}/answer ----------
@@ -2314,6 +2305,31 @@ class ProcessVisibilityTest {
                     assertEquals(HttpStatusCode.NotFound, response.status)
                 }
             coVerify(exactly = 0) { svc.streamProcess(any(), any()) }
+        }
+
+    @Test
+    fun `SSE llm-events serves a foreign principal no prompt frame even when the run tracked one`() =
+        testApplication {
+            // The visibility gate runs before any frame, so a tracked prompt is never served across principals.
+            val tokens = mapOf("mallory" to foreignToken)
+            val svc = mockk<LlmEventStreamService>(relaxed = true)
+            coEvery { svc.resolve(42, 0) } returns
+                LlmArtifact(Path("/tmp/o"), "codex", 0, SecretRedactor.NONE, prompt = "TOP-SECRET")
+            every { svc.streamCommand(42, 0, any()) } returns
+                flowOf(LlmStreamEvent.Event(0, 0, 0L, -1, LlmEvent.Prompt("TOP-SECRET")), LlmStreamEvent.End)
+            application {
+                installGrantsApp(tokens, deps(authorizerFor(tokens), deployProcess(owner = "alice"), llmEventStreamService = svc))
+            }
+
+            client
+                .prepareGet("/api/v1/stream/processes/42/llm-events?cmd=0") {
+                    header(HttpHeaders.Authorization, "Bearer foreign-token")
+                }.execute { response ->
+                    assertEquals(HttpStatusCode.NotFound, response.status)
+                    assertFalse(response.bodyAsText().contains("TOP-SECRET"), "no prompt frame may reach a foreign principal")
+                }
+            coVerify(exactly = 0) { svc.resolve(any(), any()) }
+            coVerify(exactly = 0) { svc.streamCommand(any(), any(), any()) }
         }
 
     @Test

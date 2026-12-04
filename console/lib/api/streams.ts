@@ -287,6 +287,7 @@ function clippableField(event: LlmEvent): unknown {
     case 'turn_end': return event.resultText;
     case 'session_start': return event.tools;
     case 'transient_error': return event.message;
+    case 'prompt': return event.text;
     // CWE-400: a frame can carry an unknown kind no arm matches; offer the whole
     // event so an oversized one takes the transient-error note (ADR-0070).
     default: return event;
@@ -309,6 +310,7 @@ function replaceClippableField(event: LlmEvent, note: string): LlmEvent {
     case 'turn_end': return { ...event, resultText: note };
     case 'session_start': return { ...event, tools: [] };
     case 'transient_error': return { ...event, message: note };
+    case 'prompt': return { ...event, text: note };
     // CWE-400: an unknown or absent discriminator has no payload field to reduce,
     // so the whole event degrades to the transient-error note (ADR-0070).
     default: return { type: 'transient_error', message: note };
@@ -340,6 +342,7 @@ function identityScalars(event: LlmEvent): (string | null)[] {
     case 'session_start': return [event.sessionId, event.model];
     case 'turn_end': return [event.model, stopReason(event.status)];
     case 'transient_error': return []; // the message is the payload field, not a scalar
+    case 'prompt': return []; // the text is the payload field, not a scalar
     // CWE-400: an unknown or absent discriminator has no
     // known identity scalars to check; the pre-pass handles the whole event.
     default: return [];
@@ -397,6 +400,7 @@ function isRenderSafe(event: LlmEvent): boolean {
   switch (event.type) {
     case 'turn_end': return isLlmTurnStatus(event.status) && isLlmUsage(event.usage);
     case 'assistant_message': return typeof event.text === 'string';
+    case 'prompt': return typeof event.text === 'string';
     default: return true;
   }
 }

@@ -20,6 +20,7 @@ import homer.app.services.LlmStreamEvent
 import homer.app.services.LogTailService
 import homer.app.services.ProcessEvent
 import homer.app.services.ProcessManager
+import homer.app.services.StreamCursor
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.int
 import io.kotest.property.arbitrary.string
@@ -34,6 +35,7 @@ import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -206,6 +208,27 @@ class StreamingRoutesTest {
     }
 
     @Test
+    fun `llmEventFrame carries the injected prompt under the sentinel cursor id`() {
+        val frame =
+            llmEventFrame(
+                7,
+                LlmStreamEvent.Event(
+                    cmdIndex = 0,
+                    attemptIndex = 0,
+                    lineOffset = 0L,
+                    eventIndex = LlmEventStreamService.PROMPT_EVENT_INDEX,
+                    event = LlmEvent.Prompt("do the thing"),
+                ),
+            )
+        assertEquals("llm.event", frame.name)
+        assertEquals("0:0:0:-1", frame.id)
+        assertEquals(
+            """{"processId":7,"cmdIndex":0,"attemptIndex":0,"event":{"type":"prompt","text":"do the thing"}}""",
+            frame.data,
+        )
+    }
+
+    @Test
     fun `the processes stream answers a bodiless no-store 429 when the server-wide cap is reached`() =
         testApplication {
             val limiter = SseConnectionLimiter(maxPerCaller = 5, maxTotal = 1)
@@ -373,6 +396,37 @@ class StreamingRoutesTest {
                     "cmd=$bad",
                 )
             }
+        }
+
+    @Test
+    fun `the llm-events stream resumes from the prompt cursor and drops a forged negative one`() =
+        testApplication {
+            val llmService =
+                mockk<LlmEventStreamService>(relaxed = true) {
+                    coEvery { resolve(42, 0) } returns LlmArtifact(Path("cmd_0.out"), "codex", 0, SecretRedactor.NONE)
+                    every { streamCommand(42, 0, any()) } returns flowOf(LlmStreamEvent.End)
+                }
+            val pm =
+                mockk<ProcessManager>(relaxed = true) {
+                    coEvery { getProcessInfo(42) } returns
+                        ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", owner = "alice")
+                }
+            mountApiV1Routes {
+                every { processManager } returns pm
+                every { llmEventStreamService } returns llmService
+            }
+
+            // The prompt's own cursor resumes inside the attempt; any other negative index is not a cursor.
+            for (lastId in listOf("0:0:0:-1", "0:0:7:-1")) {
+                val body =
+                    client
+                        .get("/api/v1/stream/processes/42/llm-events?cmd=0") { header("Last-Event-ID", lastId) }
+                        .bodyAsText()
+                assertTrue(body.isNotEmpty(), "the stream answered for Last-Event-ID $lastId")
+            }
+
+            verify(exactly = 1) { llmService.streamCommand(42, 0, StreamCursor(0, 0, 0, -1)) }
+            verify(exactly = 1) { llmService.streamCommand(42, 0, null) }
         }
 
     @Test

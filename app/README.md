@@ -293,13 +293,19 @@ Output:
 ### `GET /api/v1/stream/processes/{processId}/llm-events`
 
 Each `llm.event` frame carries one harness-neutral event, translated from the
-command's stdout by its harness adapter; declared-secret values are masked. The
-frame `id` is `cmdIndex:attemptIndex:lineOffset:eventIndex`: `lineOffset` is the
-stdout byte position where the line the event came from starts, and `eventIndex`
-the event's 0-based index among that line's events (one line can yield several,
-e.g. a tool call and its result). Send it back as `Last-Event-ID` to resume
-right after that event; any other form, or a cursor for another attempt, replays
-from byte 0. A stdout line over 4 MiB is skipped. A stdout file that is a symlink, hard link or other non-regular file, or one in a symlinked artifacts directory, is never served: the stream carries nothing from it (with `cmd`, a symlink already there or a symlinked artifacts directory answers `404`). A retry's new attempt is
+command's stdout by its harness adapter, except the starting `prompt`, which
+Homer injects itself because the CLI never echoes it; declared-secret values are
+masked. The frame `id` is `cmdIndex:attemptIndex:lineOffset:eventIndex`:
+`lineOffset` is the stdout byte position where the line the event came from
+starts, and `eventIndex` the event's 0-based index among that line's events (one
+line can yield several, e.g. a tool call and its result). Send it back as
+`Last-Event-ID` to resume right after that event; any other form, or a cursor for
+another attempt, replays from byte 0. The injected prompt's id is the sentinel
+`cmdIndex:attemptIndex:0:-1`: it precedes the file's first line, so `-1` is
+accepted only alongside `lineOffset 0` (a forged `cmdIndex:attemptIndex:5:-1`
+still fails closed), and resuming there replays the whole first line with no
+second prompt. The prompt is in-memory only: a run read back after a server
+restart begins at its first assistant message. A stdout line over 4 MiB is skipped. A stdout file that is a symlink, hard link or other non-regular file, or one in a symlinked artifacts directory, is never served: the stream carries nothing from it (with `cmd`, a symlink already there or a symlinked artifacts directory answers `404`). A retry's new attempt is
 followed from byte 0 once the previous attempt's file is drained. With the
 default `artifactNameTemplate` (every attempt truncates the same file), bytes
 written after the stream's last poll of a failed attempt may not appear before
@@ -308,10 +314,13 @@ the file is truncated by the next attempt; a per-attempt template (with
 (`{}`) closes the stream once the process is terminal (with `cmd`, also once a
 later command has started) and the files are drained.
 
-`event.type` is one of six kinds (nullable fields are sent as `null`):
+`event.type` is one of seven kinds — six translated from the CLI plus the
+Homer-injected `prompt` ([ADR-0070](../docs/adr/0070-llm-harness-adapter-boundary.md)) —
+and nullable fields are sent as `null`:
 
 | `type` | Fields |
 |--------|--------|
+| `prompt` | `text` (the run's redacted starting prompt; emitted once per attempt, before the first line) |
 | `session_start` | `sessionId`, `model`, `tools` (string list) |
 | `assistant_message` | `messageId`, `model`, `text`, `subagent` (boolean) |
 | `tool_call` | `id`, `name`, `input` (JSON), `messageId` |
