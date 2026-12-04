@@ -1,8 +1,22 @@
 // The entry point of every Gradle build: the subprojects and project-wide plugin and repository configuration.
 
 pluginManagement {
-    // Central first: the Plugin Portal redirects Central-hosted plugin dependencies there (ADR-0115).
+    // Central first: the Plugin Portal redirects Central-hosted plugin dependencies there. Plugins Central
+    // does not carry go to the Portal alone, so an error from Central cannot fail them (ADR-0115).
     repositories {
+        exclusiveContent {
+            forRepository { gradlePluginPortal() }
+            filter {
+                includeModule("com.github.jk1.dependency-license-report", "com.github.jk1.dependency-license-report.gradle.plugin")
+                includeModule("com.github.jk1", "gradle-license-report")
+                includeModule("info.solidsoft.pitest", "info.solidsoft.pitest.gradle.plugin")
+                includeModule("info.solidsoft.gradle.pitest", "gradle-pitest-plugin")
+                includeModule("org.gradle.toolchains.foojay-resolver-convention", "org.gradle.toolchains.foojay-resolver-convention.gradle.plugin")
+                includeModule("org.gradle.toolchains", "foojay-resolver")
+                includeModule("org.owasp.dependencycheck", "org.owasp.dependencycheck.gradle.plugin")
+                includeModule("org.owasp", "dependency-check-gradle")
+            }
+        }
         mavenCentral()
         gradlePluginPortal()
     }
