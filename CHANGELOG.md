@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Security: reads of run-written stderr summaries and result files are bounded** — A run's stderr summary, result files and agent-directory files go through the descriptor-checked bounded read, so a linked or over-cap file is refused instead of loading unbounded bytes onto the server heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer
