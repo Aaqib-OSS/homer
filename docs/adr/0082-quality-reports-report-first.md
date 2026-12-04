@@ -3,7 +3,7 @@ status: accepted
 date: 2026-10-12
 deciders: Lukáš Vlk
 consulted: ADR-0081
-amended: 2026-10-13, 2026-10-14, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-11, 2026-11-13, 2026-11-14, 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20, 2026-12-01, 2026-12-03
+amended: 2026-10-13, 2026-10-14, 2026-11-04, 2026-11-05, 2026-11-06, 2026-11-11, 2026-11-13, 2026-11-14, 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-19, 2026-11-20, 2026-12-01, 2026-12-03, 2026-12-04
 ---
 
 # ADR-0082: Quality checks are reported first and made required one by one
@@ -85,6 +85,7 @@ into this gate as the `crap` check.
 | `query-plans` | `EXPLAIN QUERY PLAN` of every distinct SQL statement production code ran in `:app:test`, on a fresh schema; added 2026-10-14, see the amendment below | `app/CLAUDE.md` § SQLite rules, rule 1 |
 | `query-repeats` | statements production code ran three or more times in one transaction in `:app:test`, from the same capture; added 2026-10-14, see the amendment below | `app/CLAUDE.md` § SQLite rules, rule 2 |
 | `mock-calls` | `MockCallBudget` counts each mock method's calls per `:app` test; added 2026-11-13, see the amendment below | `CLAUDE.md` §6 |
+| `doc-companions` | the paths a pull request changes vs the rules of `tools/quality/doc-companions.json`; added 2026-12-04, see the amendment below | `CLAUDE.md` §6, §8–§10 |
 | `mutation-console` | Stryker on the console lines a merge request changes; a full run is manual | tests assert behaviour |
 | `size-console` | ESLint `max-lines` (600) and `max-lines-per-function` (60), blank lines and comments not counted, in its own run over console production code | the file and function size limits the backend uses too |
 | `dto-contract` | backend DTO serial descriptors (`DtoContractTest`) vs the TS mirrors in `console/types/homer.ts` (TypeScript compiler API); widened 2026-11-16 to every wire type the backend sends, with the root list guarded by a fail-closed scan of the routes' output, see the amendment below | `console/CLAUDE.md` § Types & backend coupling, `app/CLAUDE.md` § Console DTO contract |
@@ -456,3 +457,11 @@ The Kover rule was `minBound(0)`, a floor nothing could fall under. Each backend
 
 `duplication` leaves tests out, and tests are where copy-paste piled up (#258). `duplication-tests` runs the same jscpd scan over the tests of both stacks, `src/test/**/*.kt`, `*.test.ts` and `*.test.tsx`, as a check of its own, so a test clone never fails the required production check. Tests repeat their arrange blocks by design, so it counts a clone from 30 lines, not jscpd's default 5. It starts as `warn` with 9 clones on 2026-12-03.
 
+
+## Amendment (2026-12-04): `doc-companions` (GH #534)
+
+Root `CLAUDE.md` §8 (a changelog entry) and §9 (the canonical doc updated in the same commit) were the rules a pull request most often missed, and no check read them. `doc-companions` reads the paths a pull request changes, the merge commit against its first parent as `diff-coverage` does, and reports each rule of `tools/quality/doc-companions.json` whose `paths` changed while one of its `companions` did not. That file is the one list of these rules; `docs/quality-checks.md`, canonical for the checks, points at it. The root `CLAUDE.md` carries no pointer, since its byte cap only ratchets down. A deleted file counts as changed, as a source and as a companion.
+
+- **`warn`, never `required`.** A route helper refactored without an API change, or a migration that needs no guide update, is a correct pull request the rules cannot tell apart from a forgetful one, so a finding is a prompt to look, never a failure.
+- **In `quality-gate`, not the PR policy workflow.** The PR policy jobs are blocking gates; `quality-gate` already has the per-pull-request diff base, the `warn` mode and the report contract, so the findings show in its table and warning annotation like every other report-only check's.
+- **A label, not an exceptions file.** The `no-changelog` pull-request label silences the changelog rule alone. Whether a change needs an entry is a judgement about one pull request that leaves no lasting exemption behind, so a reviewed file of accepted exceptions, as the mutation checks keep, would only collect dead entries. The other rules have no silence at all: a `warn` finding costs nothing. The labels are read from the pull-request event, which needs no token, so a label added after the last push counts from the next push.
