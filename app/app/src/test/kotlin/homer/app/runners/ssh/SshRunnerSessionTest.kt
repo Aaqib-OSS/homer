@@ -277,6 +277,49 @@ class SshRunnerSessionTest {
         }
 
     @Test
+    fun `cleanWorkspace logs no stderr tail when the err file is past the summary cap`() =
+        runTest {
+            val sync = mockk<WorkspaceSync>(relaxed = true)
+            val shell = mockk<ShellExecutor>()
+            coEvery { shell.cmd(any(), any()) } answers {
+                Files.write(secondArg<ExecOutput>().stdErr, ByteArray(64 * 1024 + 1) { 'e'.code.toByte() })
+                CommandResult(exitCode = 1, stdOut = secondArg<ExecOutput>().stdOut, stdErr = secondArg<ExecOutput>().stdErr)
+            }
+
+            val warnings = captureWarnings(SshRunnerSession::class.java) { session(sync, shell = shell).cleanWorkspace() }
+
+            val tail =
+                warnings
+                    .single { it.formattedMessage.contains("falling back to the SFTP walk") }
+                    .formattedMessage
+                    .substringAfter("falling back to the SFTP walk: ")
+            assertEquals("", tail, "an err file past the cap must read as no summary, never whole")
+        }
+
+    @Test
+    fun `cleanWorkspace logs no stderr tail when the err file is a symlink`() =
+        runTest {
+            val target = Files.createTempFile("homer-ssh-err-target", ".txt").also { Files.writeString(it, "leaked stderr") }
+            val sync = mockk<WorkspaceSync>(relaxed = true)
+            val shell = mockk<ShellExecutor>()
+            coEvery { shell.cmd(any(), any()) } answers {
+                val err = secondArg<ExecOutput>().stdErr
+                Files.deleteIfExists(err)
+                Files.createSymbolicLink(err, target)
+                CommandResult(exitCode = 1, stdOut = secondArg<ExecOutput>().stdOut, stdErr = err)
+            }
+
+            val warnings = captureWarnings(SshRunnerSession::class.java) { session(sync, shell = shell).cleanWorkspace() }
+
+            val tail =
+                warnings
+                    .single { it.formattedMessage.contains("falling back to the SFTP walk") }
+                    .formattedMessage
+                    .substringAfter("falling back to the SFTP walk: ")
+            assertEquals("", tail, "a symlinked err file must read as no summary, never its target")
+        }
+
+    @Test
     fun `cleanWorkspace refuses an unsafe remote root without running rm or the walk`() =
         runTest {
             // [security_misconfiguration / CWE-732]: a blank or too-shallow root must

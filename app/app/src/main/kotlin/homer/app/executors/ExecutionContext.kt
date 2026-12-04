@@ -71,8 +71,9 @@ fun Span.setOutputValue(
     fileOperations: FileOperations,
     redactor: SecretRedactor,
 ) {
-    if (fileOperations.fileSize(context.stdOut) < context.config.maxOutputSizeForTracing) {
-        setAttribute(SpanAttributes.OUTPUT_VALUE, redactor.redact(fileOperations.readText(context.stdOut)))
+    val text = fileOperations.readTextBounded(context.stdOut, context.config.maxOutputSizeForTracing)
+    if (text != null) {
+        setAttribute(SpanAttributes.OUTPUT_VALUE, redactor.redact(text))
     } else {
         setAttribute(SpanAttributes.OUTPUT_VALUE, "Output too large to display, file path: ${context.stdOut}")
     }
