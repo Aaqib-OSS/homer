@@ -3396,8 +3396,9 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
           <p>A page whose data query fails says why instead of loading forever: the API rejected the request (sign in,
             or check the console and backend auth configuration), cannot be reached — down, or blocked because
             <code>corsAllowedOrigins</code> does not list this console's origin — did not answer in time, sent a
-            response the console cannot read, or has no such process. The process list, the process detail and the
-            questions pages carry the state.</p>
+            response the console cannot read, or has no such process. The process list, the process detail, the
+            questions, agents, schedules, costs and runners pages carry the state, and a refused Kill, Retry or Resume
+            shows the same wording beside the run or the list.</p>
         </article>
 
         <article class="f">

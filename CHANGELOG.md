@@ -4,7 +4,7 @@
 
 ### Console
 
-- **Changed: a failed page load and a refused run action show a worded alert** — Each dashboard page's own load query (the process list and detail, the Questions inbox, agents, schedules, costs and runners) and a refused Kill, Retry or Resume now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
+- **Changed: a failed page load and a refused run action show a worded alert** — The load query of the process list and detail, the Questions inbox, agents, schedules, costs and runners pages, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
 
 ## [1.47.0] - 2026-12-04
 
