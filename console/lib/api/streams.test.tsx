@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, act, waitFor } from '@testing-library/react';
-import { QueryClient } from '@tanstack/react-query';
+import { render, renderHook, act, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Capture the handlers passed to openStream so the test can drive
 // log.chunk / log.end events synchronously.
@@ -12,7 +12,18 @@ vi.mock('./sse', () => ({
   openStream: (...args: unknown[]) => openStreamMock(...args),
 }));
 
-import { useAgentReloadStream, useProcessLogStream, useProcessStatusStream, type LogStreamState } from './streams';
+const activeInstance = vi.hoisted(() => ({ id: 'a' }));
+vi.mock('@/lib/instances/use-instances', () => ({
+  useActiveInstanceId: () => activeInstance.id,
+}));
+
+import {
+  useAgentReloadStream,
+  useProcessLogStream,
+  useProcessStatusStream,
+  type LogStreamState,
+} from './streams';
+import type { StreamState } from './sse';
 import { queryKeys } from './queries';
 import { renderWithProviders } from '@/test/render';
 
@@ -38,6 +49,7 @@ describe('useProcessStatusStream', () => {
     openStreamMock.mockReset();
     cancelAnimationFrameMock.mockClear();
     frames.clear();
+    activeInstance.id = 'a';
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       frames.set(++lastFrameId, cb);
       return lastFrameId;
@@ -55,7 +67,7 @@ describe('useProcessStatusStream', () => {
     let captured: { onEvent: (n: string, d: unknown) => void } | undefined;
     openStreamMock.mockImplementation((_p: string, h: { onEvent: (n: string, d: unknown) => void }) => {
       captured = h;
-      return () => {};
+      return { close: () => {}, reconnect: () => {} };
     });
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
@@ -75,7 +87,7 @@ describe('useProcessStatusStream', () => {
     const close = vi.fn();
     openStreamMock.mockImplementation((_p: string, h: { onEvent: (n: string, d: unknown) => void }) => {
       captured = h;
-      return close;
+      return { close, reconnect: () => {} };
     });
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
@@ -194,7 +206,7 @@ describe('useProcessStatusStream', () => {
     let captured: { onEvent: (n: string, d: unknown) => void } | undefined;
     openStreamMock.mockImplementation((_p: string, h: { onEvent: (n: string, d: unknown) => void }) => {
       captured = h;
-      return () => {};
+      return { close: () => {}, reconnect: () => {} };
     });
     const qc = new QueryClient();
     const flow = (id: number) => ({ processes: [{ id }], total: 1, offset: 0, limit: 100 });
@@ -218,7 +230,7 @@ describe('useProcessStatusStream', () => {
     let captured: { onEvent: (n: string, d: unknown) => void } | undefined;
     openStreamMock.mockImplementation((_p: string, h: { onEvent: (n: string, d: unknown) => void }) => {
       captured = h;
-      return () => {};
+      return { close: () => {}, reconnect: () => {} };
     });
     const qc = new QueryClient();
     // A summary the list mounted but whose first fetch has not resolved: it is in
@@ -298,10 +310,61 @@ describe('useProcessStatusStream', () => {
   });
 
   it('subscribes to the process status stream URL', () => {
-    openStreamMock.mockReturnValue(() => {});
+    openStreamMock.mockReturnValue({ close: () => {}, reconnect: () => {} });
     renderWithProviders(<StatusHarness />);
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes');
+  });
+
+  function renderStatusHook() {
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    return renderHook(() => useProcessStatusStream(), { wrapper });
+  }
+
+  it('exposes the stream state reported through onStateChange', () => {
+    let captured: { onStateChange?: (s: StreamState) => void } | undefined;
+    openStreamMock.mockImplementation((_p: string, h: { onStateChange?: (s: StreamState) => void }) => {
+      captured = h;
+      return { close: () => {}, reconnect: () => {} };
+    });
+    const { result } = renderStatusHook();
+
+    expect(result.current.state).toBe('open');
+    act(() => captured!.onStateChange?.('retrying'));
+    expect(result.current.state).toBe('retrying');
+    act(() => captured!.onStateChange?.('dead'));
+    expect(result.current.state).toBe('dead');
+  });
+
+  it('reconnect delegates to the current stream handle', () => {
+    const reconnect = vi.fn();
+    openStreamMock.mockImplementation(() => ({ close: () => {}, reconnect }));
+    const { result } = renderStatusHook();
+
+    act(() => result.current.reconnect());
+
+    expect(reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-subscribes and reports open again when the active instance changes', () => {
+    const emits: ((s: StreamState) => void)[] = [];
+    openStreamMock.mockImplementation((_p: string, h: { onStateChange?: (s: StreamState) => void }) => {
+      emits.push((s) => h.onStateChange?.(s));
+      h.onStateChange?.('open');
+      return { close: () => {}, reconnect: () => {} };
+    });
+    const { result, rerender } = renderStatusHook();
+    act(() => emits[0]('dead'));
+    expect(result.current.state).toBe('dead');
+
+    activeInstance.id = 'b';
+    rerender();
+
+    expect(openStreamMock).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toBe('open');
   });
 });
 
@@ -331,7 +394,7 @@ describe('useProcessLogStream', () => {
     let captured: CapturedHandlers | undefined;
     openStreamMock.mockImplementation((_path: string, handlers: CapturedHandlers) => {
       captured = handlers;
-      return () => {};
+      return { close: () => {}, reconnect: () => {} };
     });
     render(<Harness enabled onState={(s) => { lastState = s; }} />);
     if (!captured) throw new Error('openStream was not called');
@@ -373,7 +436,7 @@ describe('useProcessLogStream', () => {
   });
 
   it('subscribes to the process log stream URL for the given process, cmd and stream', () => {
-    openStreamMock.mockReturnValue(() => {});
+    openStreamMock.mockReturnValue({ close: () => {}, reconnect: () => {} });
     render(<Harness enabled onState={() => {}} />);
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes/1/logs?cmd=0&stream=out');
@@ -394,7 +457,7 @@ describe('useAgentReloadStream', () => {
     let captured: CapturedHandlers | undefined;
     openStreamMock.mockImplementation((_path: string, handlers: CapturedHandlers) => {
       captured = handlers;
-      return () => {};
+      return { close: () => {}, reconnect: () => {} };
     });
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
@@ -438,7 +501,7 @@ describe('useAgentReloadStream', () => {
   });
 
   it('subscribes to the agent reload stream URL', () => {
-    openStreamMock.mockReturnValue(() => {});
+    openStreamMock.mockReturnValue({ close: () => {}, reconnect: () => {} });
     renderWithProviders(<ReloadHarness />);
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/agents');

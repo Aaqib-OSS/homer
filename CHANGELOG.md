@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Console
+
+- **Added: a banner when live updates stop, with a Reconnect action** — A stalled SSE stream now says so on every dashboard page, offers Reconnect, and re-arms itself when the tab becomes visible or the browser comes back online.
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer

@@ -4,7 +4,7 @@ A modern, self-hosted web application for monitoring and managing Homer processe
 
 ## Features
 
-- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot).
+- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot). When the stream spends its retry budget it says so in a banner at the top of every dashboard page, with a **Reconnect** action; a stopped stream also re-arms on its own when the tab becomes visible again or the browser comes back online.
 - **Process Management**: View detailed process information, retry finished/failed/killed processes, and kill running processes
 - **Agents Overview**: Browse available agents with parameter details; create, edit, and debug-run agents from the console
 - **Themes**: Light, Dark, System, Terminal, and Windows 95 — dark by default, switchable from the header; operator themes via `CONSOLE_THEMES` join the same dropdown, and `CONSOLE_THEME_MODES` can replace the built-ins with one approved light/dark pair
@@ -1076,6 +1076,13 @@ warning.
 - Freshness is driven by SSE invalidation — check the browser
   console/network tab for a dropped or failing `/api/v1/stream/processes`
   connection
+- After 10 reconnect attempts (backing off up to 30 s) the stream gives
+  up: a banner at the top of every dashboard page says live updates have
+  stopped and offers **Reconnect**, which re-opens the stream. A stopped
+  stream also re-arms on its own when the tab becomes visible again or the
+  browser comes back online; the three re-arm triggers share a 5 s minimum
+  interval, so a flapping connection or a click storm cannot multiply
+  connections
 - The process list and detail also poll every 30 s as a fallback, so a
   stale view resolves on its own within ~30 s even with a dead stream
   (a poll stops once the data it shows is terminal — the detail query on
@@ -1084,7 +1091,6 @@ warning.
   the list keeps its own 30 s poll even after its runs have all finished,
   so a run a continuation adds to the flow still shows up
 - Verify the Homer API is returning data correctly
-- Reload the page to force a fresh fetch if the SSE connection is stuck
 
 ### Port conflicts
 

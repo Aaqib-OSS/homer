@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { openStream } from './sse';
+import { openStream, type StreamHandle, type StreamState } from './sse';
 import { queryKeys } from './queries';
 import { useActiveInstanceId } from '@/lib/instances/use-instances';
 import type {
@@ -34,11 +34,18 @@ const PROCESS_EVENTS: ReadonlySet<string> = new Set(['process.status', 'process.
 const QUESTION_EVENTS: ReadonlySet<string> = new Set(['question.asked', 'question.answered', 'question.expired']);
 const MESSAGE_EVENTS: ReadonlySet<string> = new Set(['message.queued', 'message.delivered', 'message.undelivered']);
 
-export function useProcessStatusStream() {
+export interface ProcessStatusStream {
+  state: StreamState;
+  reconnect: () => void;
+}
+
+export function useProcessStatusStream(): ProcessStatusStream {
   const queryClient = useQueryClient();
   // Re-subscribe when the active instance changes so the stream reconnects to
   // the new backend rather than tailing the old one.
   const activeInstanceId = useActiveInstanceId();
+  const [state, setState] = useState<StreamState>('open');
+  const handleRef = useRef<StreamHandle | null>(null);
 
   useEffect(() => {
     // Coalesced per animation frame, flushed after the burst so the last event's
@@ -65,7 +72,8 @@ export function useProcessStatusStream() {
       invalidateFlowSummariesFor(queryClient, ids);
     };
 
-    const close = openStream('/api/v1/stream/processes', {
+    const handle = openStream('/api/v1/stream/processes', {
+      onStateChange: setState,
       onEvent(name, data) {
         if (PROCESS_EVENTS.has(name)) {
           const processId = (data as Partial<ProcessStatusFrame | ProcessCmdFrame>)?.processId;
@@ -88,12 +96,18 @@ export function useProcessStatusStream() {
         }
       },
     });
+    handleRef.current = handle;
     return () => {
       cancelled = true;
+      handleRef.current = null;
       if (rafId !== null) cancelAnimationFrame(rafId);
-      close();
+      handle.close();
     };
   }, [queryClient, activeInstanceId]);
+
+  const reconnect = useCallback(() => handleRef.current?.reconnect(), []);
+
+  return { state, reconnect };
 }
 
 export function useAgentReloadStream() {
@@ -101,7 +115,7 @@ export function useAgentReloadStream() {
   const activeInstanceId = useActiveInstanceId();
 
   useEffect(() => {
-    const close = openStream('/api/v1/stream/agents', {
+    const handle = openStream('/api/v1/stream/agents', {
       onEvent(name) {
         // The frame is the reload-completed signal: an empty diff is a real completed
         // reload, so invalidate regardless of the diff.
@@ -113,7 +127,7 @@ export function useAgentReloadStream() {
         }
       },
     });
-    return close;
+    return () => handle.close();
   }, [queryClient, activeInstanceId]);
 }
 
@@ -149,7 +163,7 @@ export function useProcessLogStream({
     setState({ content: '', offset: 0, ended: false });
 
     const path = `/api/v1/stream/processes/${processId}/logs?cmd=${cmd}&stream=${stream}`;
-    const close = openStream(path, {
+    const handle = openStream(path, {
       onEvent(name, data) {
         if (name === 'log.chunk') {
           // A reconnect resumes after the last chunk: its frame id is the end offset, which
@@ -165,7 +179,7 @@ export function useProcessLogStream({
         }
       },
     });
-    return close;
+    return () => handle.close();
   }, [processId, cmd, stream, enabled]);
 
   return state;
@@ -596,7 +610,7 @@ export function useLlmEventStream(processId: number, cmd: number, enabled: boole
     const buffer = createLlmEventBuffer(setState);
 
     const path = `/api/v1/stream/processes/${processId}/llm-events?cmd=${cmd}`;
-    const close = openStream(path, {
+    const handle = openStream(path, {
       onEvent(name, data, id) {
         if (name === 'llm.event') {
           const resetBuffer = advanceCursor(cursor, id);
@@ -611,7 +625,7 @@ export function useLlmEventStream(processId: number, cmd: number, enabled: boole
     });
     return () => {
       buffer.dispose();
-      close();
+      handle.close();
     };
   }, [processId, cmd, enabled]);
 

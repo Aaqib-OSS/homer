@@ -75,7 +75,7 @@ function walkedJsonSize(value: unknown): number {
 describe('useLlmEventStream', () => {
   beforeEach(() => {
     openStreamMock.mockReset();
-    openStreamMock.mockReturnValue(closeMock);
+    openStreamMock.mockReturnValue({ close: closeMock, reconnect: vi.fn() });
     // RTL's auto-cleanup unmounts each test's hooks; without this, stale close
     // calls carry over and an assertion on the spy passes vacuously.
     closeMock.mockClear();
