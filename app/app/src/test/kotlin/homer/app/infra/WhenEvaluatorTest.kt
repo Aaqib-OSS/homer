@@ -120,6 +120,24 @@ class WhenEvaluatorTest {
         }
 
     @Test
+    fun `an stderr file exactly at the summary cap is not refused, and keeps its own tail`() =
+        runTest {
+            val shell = mockk<ShellExecutor>()
+            coEvery {
+                shell.cmd(any(), any())
+            } answers {
+                val err = secondArg<ExecOutput>().stdErr
+                err.writeText("x".repeat(64 * 1024))
+                result(2, secondArg<ExecOutput>().stdOut, err)
+            }
+
+            val r = WhenEvaluator(shell, artifacts, fileOperations).evaluate(When(When.Operator.ALL, listOf("e1")), emptyMap(), 0)
+
+            assertTrue(r is WhenEvaluator.Result.EvalError)
+            assertEquals("x".repeat(200), r.stderrSummary)
+        }
+
+    @Test
     fun `a symlinked stderr reads as an empty summary, never its target`() =
         runTest {
             val target = Files.createTempFile("when-eval-target", ".txt")

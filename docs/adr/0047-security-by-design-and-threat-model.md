@@ -561,18 +561,19 @@ at start and on completion, so a match or evaluation that outlives its cancel ca
 submission on that thread as a phantom timeout (AR-18). That parity is what review checks, not the
 pool plumbing.
 
-## Amendment (2026-12-04): the bounded reads read a head window, so a summary's tail comes from the window
+## Amendment (2026-12-04): an over-cap `.err` reads as no summary, not a windowed one
 
-The reads the 2026-11-21 amendment put behind `LocalFileOperations.readTextBounded` read from the
-start of the file and stop at their cap. A caller that keeps the end of what it read —
-`WhenEvaluator.readErrSummary` keeps the last 200 characters of a command's `.err` for the eval-error
-message — therefore sees the tail of the **head window**: for a `.err` over the site's cap (64 KiB
-there) the summary comes from the window, not the file's tail, where the unbounded read it replaces
-looked. The alternative is a second bounded-read mode that seeks back before it opens, a new
-descriptor-checked path through `LocalFileOperations` for a diagnostic string. That is not worth a
-second mechanism: the summary is a diagnostic, the eval-error names the failing expression, and the
-log holds the stream. The cap is a fixed constant, not configuration, for the reason the 2026-11-26
-amendment gives.
+The reads the 2026-11-21 amendment put behind `LocalFileOperations.readTextBounded` stop at their
+cap and refuse a file past it — `readTextBounded` returns null for a file larger than the cap, the
+same refusal a linked or non-regular file gets — rather than returning the cap's worth as a window.
+`WhenEvaluator.readErrSummary` maps that null to an empty summary, as a missing `.err`: for a
+command's `.err` over the site's cap (64 KiB there) the eval-error message carries no stderr summary
+and the file's tail is lost; the last-200-characters tail is kept only when the whole file fit under
+the cap, where it is the file's own tail. The alternative is a second bounded-read mode that seeks
+back before it opens, a new descriptor-checked path through `LocalFileOperations` for a diagnostic
+string. That is not worth a second mechanism: the summary is a diagnostic, the eval-error names the
+failing expression, and the log holds the stream. The cap is a fixed constant, not configuration,
+for the reason the 2026-11-26 amendment gives.
 
 ## Pros and Cons of the Options
 
