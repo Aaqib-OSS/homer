@@ -1,5 +1,6 @@
 package homer.app.services.persistence
 
+import homer.app.models.RecordPageRequest
 import homer.app.services.QuestionsService.Question
 import homer.app.services.QuestionsService.QuestionStatus
 import kotlinx.serialization.builtins.ListSerializer
@@ -111,28 +112,24 @@ class QuestionsRepository(
         }
 
     /**
-     * One page of questions, oldest first, and the count of every match, visibility applied in SQL before the
-     * limit: null [visibleAgents] is an admin, else a question matches when [visibleOwner] owns its asking
-     * process or its agent is in [visibleAgents]. Each arm is its own indexed `SELECT rowid`, UNIONed. See ADR-0038.
+     * One page of questions, oldest first, and the count of every match, [request]'s visibility applied in SQL before the
+     * limit (a question's owner is its asking process's). Each arm is its own indexed `SELECT rowid`, UNIONed. ADR-0038.
      */
     suspend fun page(
         status: QuestionStatus?,
         processId: Int?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
+        request: RecordPageRequest,
     ): RecordPage<Question> =
         db.read {
-            val filter = pageFilter(status, processId, visibleOwner, visibleAgents)
+            val filter = pageFilter(status, processId, request.visibleOwner, request.visibleAgents)
             val query = if (filter == null) Questions.selectAll() else Questions.selectAll().where { filter }
             val total = query.count().toInt()
-            if (offset >= total) return@read RecordPage(emptyList(), total)
+            if (request.offset >= total) return@read RecordPage(emptyList(), total)
             val rows =
                 query
                     .orderBy(QuestionRowId to SortOrder.ASC)
-                    .limit(limit)
-                    .offset(offset.toLong())
+                    .limit(request.limit)
+                    .offset(request.offset.toLong())
                     .map { it.toQuestion() }
             RecordPage(rows, total)
         }

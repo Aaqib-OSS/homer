@@ -8,6 +8,8 @@ import homer.app.executors.ExecutionContext
 import homer.app.executors.StepRecords
 import homer.app.executors.secretRedactor
 import homer.app.executors.timeoutFor
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.LangfuseClient
 import homer.app.infra.LlmCostResolver
 import homer.app.infra.SecretRedactor
@@ -233,14 +235,14 @@ class LlmHarnessExecutor<C>(
     ): CommandResult =
         try {
             attempt.context.shell.cmd(
-                command = argv,
-                stdOut = attempt.out,
-                stdErr = attemptErr,
-                stdIn = attempt.compiledPrompt,
-                env = attempt.context.workspace.config.env + processEnv,
-                timeout = attempt.context.timeoutFor(attempt.command),
-                stdOutFilter = dropFilter,
-                interruptGrace = attempt.context.interruptGrace,
+                ExecRequest(
+                    command = argv,
+                    timeout = attempt.context.timeoutFor(attempt.command),
+                    stdIn = attempt.compiledPrompt,
+                    env = attempt.context.workspace.config.env + processEnv,
+                    interruptGrace = attempt.context.interruptGrace,
+                ),
+                ExecOutput(stdOut = attempt.out, stdErr = attemptErr, stdOutFilter = dropFilter),
             )
         } catch (e: Throwable) {
             // Rethrow `e` itself: AgentExecutor tells a kill from an output-cap trip by its type. Read isActive

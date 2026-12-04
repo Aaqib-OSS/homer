@@ -1,5 +1,6 @@
 package homer.app.services.persistence
 
+import homer.app.models.RecordPageRequest
 import homer.app.services.Dispatch
 import homer.app.services.DispatchKind
 import homer.app.services.DispatchStatus
@@ -169,12 +170,9 @@ class DispatchRepository(
     suspend fun page(
         status: DispatchStatus?,
         agentName: String?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
+        request: RecordPageRequest,
     ): RecordPage<Dispatch> =
-        records.page(status?.name, agentName, visibleOwner, visibleAgents, offset, limit) { rows ->
+        records.page(status?.name, agentName, request) { rows ->
             attachGroupQuestionIds(rows.map { it.toDispatch() })
         }
 

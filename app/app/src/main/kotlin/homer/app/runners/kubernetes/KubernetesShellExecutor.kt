@@ -3,6 +3,8 @@ package homer.app.runners.kubernetes
 import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.exceptions.PodFailedDuringExecutionException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.KillCause
 import homer.app.infra.LineFilteringOutputStream
 import homer.app.infra.OutputLineFilter
@@ -57,27 +59,19 @@ class KubernetesShellExecutor(
     private val podControl = PodProcessControl(execClient, namespace, podName, signalExecSlackMs)
     private val sync = KubernetesWorkspaceSync(execClient, namespace, podName)
 
-    // ShellExecutor.cmd's override signature (fixed by the interface) and IO hop, as in SshShellExecutor.
-    // jscpd:ignore-start
     override suspend fun cmd(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult =
         withContext(Dispatchers.IO) {
-            // jscpd:ignore-end
+            val env = request.env
             // Rendered before the `setsid -w` probe, so a name or value the file refuses fails before any exec.
             val envFile = if (env.isNotEmpty()) RemoteEnvFile.render(envDir, env) else null
             // Null without a grace: the launch is then exactly today's. With one, the probe runs here, before the upload.
-            val pgidFile = podControl.pgidFileFor(env, interruptGrace)
+            val pgidFile = podControl.pgidFileFor(env, request.interruptGrace)
             RemoteEnvFile.removingUnlessSucceeded(envFile?.path, { sync.removeIfExists(it, RemoteEnvFile.REMOVE_TIMEOUT) }) {
                 envFile?.let { sync.writePrivateFile(it.path, it.content) }
-                execInPod(launch(command, envFile?.path, pgidFile), stdOut, stdErr, stdIn, env, timeout, stdOutFilter, interruptGrace)
+                execInPod(launch(request.command, envFile?.path, pgidFile), request, output)
             }
         }
 
@@ -107,50 +101,57 @@ class KubernetesShellExecutor(
     @Suppress("SuspendFunSwallowedCancellation") // aborts under NonCancellable and rethrows
     private suspend fun execInPod(
         launch: Launch,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult =
         coroutineScope {
-            val remote = execClient.start(namespace, podName, launch.argv, stdin = stdIn != null)
-
-            val outPump = OutputPump(remote.inputStream, stdOut, stdOutFilter, "stdout")
-            val errPump = OutputPump(remote.errorStream, stdErr, filter = null, stream = "stderr")
-
-            val stdInJob = stdIn?.let { feedStdin(remote, it) }
+            val exec = startExec(launch, request, output)
+            val remote = exec.remote
 
             // Mirror the LocalShellExecutor contract — cancellation and timeout
             // must propagate to the caller.
             val kill = KillCause()
             try {
-                awaitExit(remote, stdOut, stdErr, timeout, kill)
+                awaitExit(remote, output.stdOut, output.stdErr, request.timeout, kill)
             } catch (e: Throwable) {
-                withContext(NonCancellable) {
-                    abort(remote, stdErr, timeout, kill, stdInJob, listOf(outPump, errPump), interruptGrace, launch.pgidFile)
-                }
+                withContext(NonCancellable) { abort(exec, kill, launch, request, output.stdErr) }
                 throw e
             }
-            stdInJob?.let { joinStdin(remote, it) }
+            exec.stdInJob?.let { joinStdin(remote, it) }
             // Bounded: a background child in the pod can hold the exec stream open past the
             // command's exit. Past the bound the pumps close their files, so the cap check is final.
-            outPump.join(pumpJoinMs)
-            errPump.join(pumpJoinMs)
+            exec.pumps.forEach { it.join(pumpJoinMs) }
 
-            failIfOverCap(stdOut, stdErr)
+            failIfOverCap(output.stdOut, output.stdErr)
 
             // A pump that lost its artifact fails the step whatever the command's exit code: an
             // output that fit the exec buffer leaves a clean exit behind a lost stream (ADR-0063).
-            val lost = listOf(outPump, errPump).firstOrNull { it.failed }
+            val lost = exec.pumps.firstOrNull { it.failed }
             if (lost != null) {
                 throw CommandExecutionException("${lost.stream} could not be written", -1, launch.executable)
             }
 
-            CommandResult(exitCode = exitCodeOf(remote, env), stdOut = stdOut, stdErr = stdErr)
+            CommandResult(exitCode = exitCodeOf(remote, request.env), stdOut = output.stdOut, stdErr = output.stdErr)
         }
+
+    /** An exec in flight: the [remote] process, the pumps copying its stdout then stderr, and the job feeding its stdin. */
+    private data class RunningExec(
+        val remote: Process,
+        val pumps: List<OutputPump>,
+        val stdInJob: Job?,
+    )
+
+    /** Starts [launch]'s exec, then its stdout and stderr pumps and, when [request] has stdin, the job feeding it. */
+    private fun CoroutineScope.startExec(
+        launch: Launch,
+        request: ExecRequest,
+        output: ExecOutput,
+    ): RunningExec {
+        val remote = execClient.start(namespace, podName, launch.argv, stdin = request.stdIn != null)
+        val outPump = OutputPump(remote.inputStream, output.stdOut, output.stdOutFilter, "stdout")
+        val errPump = OutputPump(remote.errorStream, output.stdErr, filter = null, stream = "stderr")
+        return RunningExec(remote, listOf(outPump, errPump), request.stdIn?.let { feedStdin(remote, it) })
+    }
 
     /**
      * Feeds [stdIn] on its own job, so a container that never drains stdin cannot block the caller; a kill unblocks the
@@ -180,26 +181,23 @@ class KubernetesShellExecutor(
         stdInJob.join()
     }
 
-    /** Kills the command after a cancellation, timeout or cap trip, noting [kill]'s cause in [stdErr]. */
+    /** Kills [exec] after a cancellation, timeout or cap trip, noting [kill]'s cause in [stdErr]. */
     private suspend fun abort(
-        remote: Process,
-        stdErr: Path,
-        timeout: Duration,
+        exec: RunningExec,
         kill: KillCause,
-        stdInJob: Job?,
-        pumps: List<OutputPump>,
-        interruptGrace: Duration?,
-        pgidFile: String?,
+        launch: Launch,
+        request: ExecRequest,
+        stdErr: Path,
     ) {
-        podControl.killPod(interruptGrace, pgidFile, kill)
-        runCatching { remote.destroyForcibly() }
+        podControl.killPod(request.interruptGrace, launch.pgidFile, kill)
+        runCatching { exec.remote.destroyForcibly() }
         // Exec is dead; a blocked stdin write has hit a broken pipe.
-        stdInJob?.cancelAndJoin()
+        exec.stdInJob?.cancelAndJoin()
         // A pump writes from offset 0 of a file it truncated on open, so one still running would
         // overwrite the marker below: drain them first, bounded, as LocalShellExecutor.tearDown does.
-        pumps.forEach { it.join(pumpJoinMs) }
+        exec.pumps.forEach { it.join(pumpJoinMs) }
         if (kill.byTimeout) {
-            stdErr.toFile().appendText("\n[HOMER] Command killed due to TTL timeout ($timeout)\n")
+            stdErr.toFile().appendText("\n[HOMER] Command killed due to TTL timeout (${request.timeout})\n")
         }
         if (kill.byCap) {
             stdErr.toFile().appendText("\n[HOMER] Output cap exceeded ($maxOutputBytes bytes)\n")

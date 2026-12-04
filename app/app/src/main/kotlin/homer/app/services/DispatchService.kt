@@ -15,6 +15,7 @@ import homer.app.infra.reservedControlParams
 import homer.app.infra.validatePayloadParam
 import homer.app.models.Agent
 import homer.app.models.DispatchConfig
+import homer.app.models.RecordPageRequest
 import homer.app.models.RunStartRequest
 import homer.app.services.persistence.DispatchRepository
 import homer.app.services.persistence.RecordPage
@@ -345,11 +346,8 @@ internal class DispatchService(
     suspend fun page(
         status: DispatchStatus?,
         agentName: String?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
-    ): RecordPage<Dispatch> = repository.page(status, agentName, visibleOwner, visibleAgents, offset, limit)
+        request: RecordPageRequest,
+    ): RecordPage<Dispatch> = repository.page(status, agentName, request)
 
     suspend fun findByQuestionIds(ids: Collection<String>): Map<String, Dispatch> = repository.findByQuestionIds(ids)
 

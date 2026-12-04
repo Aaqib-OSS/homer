@@ -4,9 +4,10 @@ import homer.app.exceptions.OutputCapExceededException
 import homer.app.exceptions.SshConnectionLostException
 import homer.app.exceptions.SshExecRefusedException
 import homer.app.exceptions.SshUnknownExitSignalException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.KillCause
 import homer.app.infra.LineFilteringOutputStream
-import homer.app.infra.OutputLineFilter
 import homer.app.infra.ShellExecutor
 import homer.app.infra.appendKillNotices
 import homer.app.models.CommandResult
@@ -47,79 +48,67 @@ class SshShellExecutor(
 ) : ShellExecutor {
     private val reapCounter = AtomicLong(0)
 
-    // ShellExecutor.cmd's override signature (fixed by the interface) and IO hop, as in KubernetesShellExecutor.
-    // jscpd:ignore-start
     override suspend fun cmd(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult =
         withContext(Dispatchers.IO) {
-            // jscpd:ignore-end
             // Non-null exactly when the command reaps its process group.
             val pgidFile = if (reapProcessGroup && reapDir != null) "$reapDir/cmd-${reapCounter.incrementAndGet()}.pgid" else null
-            val envFile = if (env.isNotEmpty()) RemoteEnvFile.render(envDir, env) else null
+            val envFile = if (request.env.isNotEmpty()) RemoteEnvFile.render(envDir, request.env) else null
             RemoteEnvFile.removingUnlessSucceeded(envFile?.path, ::removeEnvFile) {
                 envFile?.let { sync.writePrivateFile(it.path, it.content) }
-                execOnChannel(
-                    remoteCommand(command, envFile?.path, pgidFile),
-                    stdOut,
-                    stdErr,
-                    stdIn,
-                    timeout,
-                    stdOutFilter,
-                    interruptGrace,
-                    pgidFile,
-                )
+                execOnChannel(remoteCommand(request.command, envFile?.path, pgidFile), pgidFile, request, output)
             }
         }
 
-    /** Runs [remoteCmd] on a new exec channel; a timeout, cap or cancellation reaps [pgidFile]'s group first. */
+    /**
+     * Runs [remoteCmd], [request]'s command as the remote shell gets it, on a new exec channel; a timeout, cap or
+     * cancellation reaps [pgidFile]'s group first.
+     */
     private suspend fun execOnChannel(
         remoteCmd: String,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
         pgidFile: String?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult {
         val channel = session.createExecChannel(remoteCmd)
         // use{} closes the channel on every path; the catch below closes it forcibly first, and the
         // graceful close after that is idempotent.
         return channel.use {
-            val rawOut: OutputStream = stdOut.outputStream()
-            val filteredOut: OutputStream = if (stdOutFilter != null) LineFilteringOutputStream(rawOut, stdOutFilter) else rawOut
+            val rawOut: OutputStream = output.stdOut.outputStream()
+            val filteredOut: OutputStream =
+                if (output.stdOutFilter !=
+                    null
+                ) {
+                    LineFilteringOutputStream(rawOut, output.stdOutFilter)
+                } else {
+                    rawOut
+                }
             filteredOut.use { out ->
-                stdErr.outputStream().use { err ->
+                output.stdErr.outputStream().use { err ->
                     channel.setOut(out)
                     channel.setErr(err)
-                    if (stdIn != null) {
-                        channel.setIn(ByteArrayInputStream(stdIn.toByteArray(Charsets.UTF_8)))
+                    if (request.stdIn != null) {
+                        channel.setIn(ByteArrayInputStream(request.stdIn.toByteArray(Charsets.UTF_8)))
                     }
                     openChannel(channel)
 
                     val kill = KillCause()
                     try {
-                        awaitClose(channel, stdOut, stdErr, timeout, kill)
+                        awaitClose(channel, output.stdOut, output.stdErr, request.timeout, kill)
                     } catch (e: Throwable) {
                         withContext(NonCancellable) {
                             // Reap the command's own group before closing the channel: neither the close nor an
                             // SSH signal reaches a group outside the session's own (ADR-0041).
-                            reapOnStop(pgidFile, kill, interruptGrace)
+                            reapOnStop(pgidFile, kill, request.interruptGrace)
                             runCatching { channel.close(true) }
-                            appendKillNotices(stdErr, kill, timeout, maxOutputBytes)
+                            appendKillNotices(output.stdErr, kill, request.timeout, maxOutputBytes)
                         }
                         throw e
                     }
 
-                    commandResult(channel, stdOut, stdErr)
+                    commandResult(channel, output.stdOut, output.stdErr)
                 }
             }
         }

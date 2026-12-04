@@ -4,6 +4,7 @@ import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
 import homer.app.infra.SecretRedactor
 import homer.app.models.Agent
 import homer.app.models.Command
@@ -138,8 +139,12 @@ class AgentExecutorStepRecordsTest : AgentExecutorTestBase() {
                         ),
                     env = emptyMap(),
                 )
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 1, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             executor(agent = agent).execute()
@@ -204,8 +209,12 @@ class AgentExecutorStepRecordsTest : AgentExecutorTestBase() {
                         ),
                     env = emptyMap(),
                 )
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 1, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             executor(agent = agent).execute()

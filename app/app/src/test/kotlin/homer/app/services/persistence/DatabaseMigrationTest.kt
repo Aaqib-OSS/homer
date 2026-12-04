@@ -5,6 +5,7 @@ import homer.app.infra.ProcessJobRegistry
 import homer.app.models.ExecutionInfo
 import homer.app.models.NewRunRecord
 import homer.app.models.ProcessStatus
+import homer.app.models.RecordPageRequest
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
 import kotlinx.coroutines.test.runTest
@@ -788,10 +789,7 @@ class DatabaseMigrationTest {
                         .valueOf(it)
                 },
                 agentName,
-                owner,
-                agents,
-                0,
-                100,
+                RecordPageRequest(owner, agents, 0, 100),
             )
             continuations.page(
                 status?.let {
@@ -799,10 +797,7 @@ class DatabaseMigrationTest {
                         .valueOf(it)
                 },
                 agentName,
-                owner,
-                agents,
-                0,
-                100,
+                RecordPageRequest(owner, agents, 0, 100),
             )
             val statements =
                 SqlStatementRecorder.statements().filter {
@@ -1505,7 +1500,7 @@ class DatabaseMigrationTest {
             c.createStatement().use { st ->
                 for ((status, processId, visibility) in cases) {
                     SqlStatementRecorder.reset()
-                    repo.page(status, processId, visibility?.first, visibility?.second, offset = 0, limit = 100)
+                    repo.page(status, processId, RecordPageRequest(visibility?.first, visibility?.second, offset = 0, limit = 100))
                     val sent = SqlStatementRecorder.statements().filter { it.startsWith("SELECT") && " FROM questions" in it }
                     assertEquals(2, sent.size, "$status/$processId/$visibility ran: ${SqlStatementRecorder.statements()}")
                     for (sql in sent) {

@@ -71,12 +71,11 @@ class ScriptExecutorTest {
 
             coEvery {
                 mockShellExecutor.cmd(
-                    command = listOf("bash", "-s", "-"),
-                    stdOut = mockStdOutPath,
-                    stdErr = mockStdErrPath,
-                    stdIn = scriptContent,
-                    env = executionContext.workspace.config.env,
-                    timeout = any(),
+                    match {
+                        it.command == listOf("bash", "-s", "-") && it.stdIn == scriptContent &&
+                            it.env == executionContext.workspace.config.env
+                    },
+                    match { it.stdOut == mockStdOutPath && it.stdErr == mockStdErrPath },
                 )
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
@@ -85,12 +84,8 @@ class ScriptExecutorTest {
             assertEquals(0, result.exitCode)
             coVerify {
                 mockShellExecutor.cmd(
-                    command = listOf("bash", "-s", "-"),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = scriptContent,
-                    env = any(),
-                    timeout = any(),
+                    match { it.command == listOf("bash", "-s", "-") && it.stdIn == scriptContent && it.interruptGrace == null },
+                    match { it.stdOutFilter == null },
                 )
             }
         }
@@ -105,7 +100,7 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns "test"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val context =
@@ -117,12 +112,8 @@ class ScriptExecutorTest {
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = listOf("sh", "-s", "-"),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = scriptContent,
-                    env = any(),
-                    timeout = any(),
+                    match { it.command == listOf("sh", "-s", "-") && it.stdIn == scriptContent },
+                    any(),
                 )
             }
         }
@@ -137,19 +128,15 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns "test"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = listOf("zsh", "-s", "-"),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = any(),
-                    env = any(),
-                    timeout = any(),
+                    match { it.command == listOf("zsh", "-s", "-") },
+                    any(),
                 )
             }
         }
@@ -164,19 +151,15 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns "output"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = match { it.contains("-s") && it.contains("-") },
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = any(),
-                    env = any(),
-                    timeout = any(),
+                    match { it.command.contains("-s") && it.command.contains("-") },
+                    any(),
                 )
             }
         }
@@ -191,7 +174,7 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns "hello world"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, executionContext, mockSpan)
@@ -209,7 +192,7 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns outputContent
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val context =
@@ -232,7 +215,7 @@ class ScriptExecutorTest {
             every { mockStdOutPath.toString() } returns "/tmp/cmd_0.out"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val context =
@@ -259,19 +242,15 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = any(),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = any(),
-                    env = any(),
-                    timeout = 20.seconds,
+                    match { it.timeout == 20.seconds },
+                    any(),
                 )
             }
         }
@@ -285,7 +264,7 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val result = scriptExecutor.execute(command, executionContext, mockSpan)
@@ -309,19 +288,15 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns "Line 1\nLine 2\nLine 3"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = any(),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = scriptContent,
-                    env = any(),
-                    timeout = any(),
+                    match { it.stdIn == scriptContent },
+                    any(),
                 )
             }
         }
@@ -335,19 +310,15 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns "test"
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = any(),
-                    stdOut = mockStdOutPath,
-                    stdErr = mockStdErrPath,
-                    stdIn = any(),
-                    env = any(),
-                    timeout = any(),
+                    any(),
+                    match { it.stdOut == mockStdOutPath && it.stdErr == mockStdErrPath },
                 )
             }
         }
@@ -361,7 +332,7 @@ class ScriptExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val result = scriptExecutor.execute(command, executionContext, mockSpan)
@@ -369,12 +340,8 @@ class ScriptExecutorTest {
             assertEquals(0, result.exitCode)
             coVerify {
                 mockShellExecutor.cmd(
-                    command = any(),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = "",
-                    env = any(),
-                    timeout = any(),
+                    match { it.stdIn == "" },
+                    any(),
                 )
             }
         }
@@ -390,20 +357,15 @@ class ScriptExecutorTest {
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             scriptExecutor.execute(command, stopStepContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = any(),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = any(),
-                    env = any(),
-                    timeout = 5.seconds,
-                    interruptGrace = 30.seconds,
+                    match { it.timeout == 5.seconds && it.interruptGrace == 30.seconds },
+                    any(),
                 )
             }
         }

@@ -17,6 +17,8 @@ the Homer Console.
   wired in [`vitest.setup.ts`](vitest.setup.ts).
 - **fast-check** — property-based tests (see below).
 - **Stryker** — mutation testing over the Vitest suite (see Quality reports).
+- **Playwright** — a browser smoke of the production build against a real
+  backend (see Browser smoke).
 
 Config lives in [`vitest.config.ts`](vitest.config.ts). The `@/*`
 import alias works in tests via the config's own `resolve.alias`
@@ -90,8 +92,66 @@ ships with at least one test. Prioritise:
 - Hook behaviour using `renderHook` from `@testing-library/react`.
 - User flows with `userEvent` — click, type, assert.
 
-Mock the API client (`lib/api/client.ts`) rather than hitting the real
-backend in tests — inject via React Query provider in component tests.
+No test reaches a real backend. Shared helpers live in [`test/`](test/).
+
+### Two layers
+
+**Component tests** (`*.test.tsx`) replace the query layer: they
+`vi.mock('@/lib/api/queries')` (or `@/lib/api/client`) and hand each hook
+the state the case is about. They are fast and pin one component's
+rendering and wiring, but the request path, headers and response mapping
+never run in them.
+
+**Integration tests** (`*.integration.test.tsx`, next to the page) run a
+page through the real hooks and the real `homerApi` client and fake only
+HTTP, at the `fetch` boundary. Each main page has some: the process list,
+the process detail and the agents page. They assert what the page renders
+and which requests it sent (method, path, query, headers, body). The pieces:
+
+- [`test/fake-api.ts`](test/fake-api.ts) — `fakeApi(routes)` stubs the
+  global `fetch` for one test with a router keyed `'<METHOD> <path>'`. A
+  route answers a JSON body (200), a `Reply(status, body)`, `HANG` (never
+  answers, so the client timeout aborts it), or a function of the request.
+  It records every request (`requests`, `sent(method, path)`) and answers
+  each one no route matched with a 404, listing it in `unhandled`. It is
+  hand-rolled rather than MSW: the client calls only `fetch`, and about 80
+  lines cover it without a new dependency (root `CLAUDE.md` §2).
+- [`test/signed-in-api.ts`](test/signed-in-api.ts) — `signedInApi(routes)`:
+  `fakeApi` for a caller holding the test bearer token, with
+  `GET /api/v1/auth/me` answering an admin unless `routes` answers it, and
+  a check that fails the test when `unhandled` is not empty.
+- [`test/runtime-config.ts`](test/runtime-config.ts) — `injectBearerConfig()`
+  turns bearer auth on the way the root layout does, through
+  `window.__HOMER_CONFIG__`; `API_ORIGIN` and `TEST_TOKEN` are the values
+  the suites assert on.
+- [`test/navigation.ts`](test/navigation.ts) — a `next/navigation`
+  stand-in installed with
+  `vi.mock('next/navigation', () => import('@/test/navigation'))`.
+  `openAt(href)` sets the URL; `router.push` / `router.replace` move it, so
+  a click that writes the URL re-renders the page and refetches.
+- [`test/render.tsx`](test/render.tsx) — `renderWithProviders(ui, { client, auth })`
+  renders under a no-retry `QueryClient`, and with `auth: true` under the
+  real `AuthProvider`. Component tests that need only the providers use it
+  too.
+- [`test/fixtures.ts`](test/fixtures.ts) — typed sample DTOs from
+  `types/homer.ts`. The single-object ones (`processInfo`, `execution`,
+  `agentInfo`, `admin`, `health`) take overrides; the list wrappers
+  (`agentsList`, `questionsList`, `runMessages`) take their items, and
+  `processList` its items plus overrides of the page fields.
+
+A new integration suite starts with these two lines, then calls
+`signedInApi`, `openAt` and `renderWithProviders(<Page />, { auth: true })`
+in each test, so the `Authorization` header and the `/auth/me` probe run
+too:
+
+```ts
+await vi.hoisted(async () => (await import('@/test/runtime-config')).injectBearerConfig());
+vi.mock('next/navigation', () => import('@/test/navigation'));
+```
+
+They stay in each file because Vitest hoists `vi.hoisted` and `vi.mock`
+only above the imports of the file that calls them, and the config has to
+be in place before `lib/config/app-config` first loads.
 
 ### Property-based tests
 
@@ -106,6 +166,41 @@ characters) rather than relying on uniform random strings, and always
 [`lib/utils/html.test.ts`](lib/utils/html.test.ts). A failure prints a shrunk
 counterexample and a seed; add the counterexample as an example-based case
 when you fix it.
+
+### Browser smoke
+
+`npm run test:smoke` drives the production build in headless Chromium against
+a running backend. It is not part of `npm test`: its files are
+`smoke/*.smoke.ts`, which Vitest does not collect. CI runs it as job
+`homer-console-smoke`. It covers:
+
+- bearer sign-in, on the form's default Token mode;
+- the process list and one process's detail page, for an `echo` run it starts
+  through the API first;
+- the `Content-Security-Policy` header, its nonce on the inline config script
+  and `connect-src` pinned to the backend, and no CSP violation on any page it
+  opens;
+- a runtime plugin route: [`example/console-plugin-vanilla`](../example/console-plugin-vanilla/README.md),
+  copied to `public/plugins/smoke-html.js` when the server starts, listing the
+  agents through the host's API client.
+
+The backend is the E2E stack's (`docker-compose.e2e.yml`), signed in to with
+its fixture token:
+
+```bash
+# from the repo root
+docker compose -f docker-compose.e2e.yml up -d --build --wait homer-backend
+cd console
+npx playwright install chromium   # once
+npm run build && npm run test:smoke
+docker compose -f ../docker-compose.e2e.yml down -v
+```
+
+`SMOKE_API_URL` (default `http://127.0.0.1:18080`) and `SMOKE_CONSOLE_PORT`
+(default `3100`) move either end. Outside CI a console already listening on
+that port is reused. A failed CI run uploads the Playwright report, traces and
+the backend logs as artifact `console-smoke`. Config:
+[`playwright.config.ts`](playwright.config.ts).
 
 ## Manual Testing Checklist
 
@@ -150,10 +245,7 @@ when you fix it.
 #### Bearer Token Mode (CONSOLE_ALLOW_BEARER=true)
 
 - [ ] Start the app with `CONSOLE_AUTH_ENABLED=true` and `CONSOLE_ALLOW_BEARER=true`
-- [ ] Navigate to `/login` — the form opens on **Token** (no need to select it)
-- [ ] Enter a valid bearer token and click "Login"
-- [ ] Verify you are redirected to `/processes`
-- [ ] Verify the token is stored in localStorage
+- [ ] After a token login, verify the token is stored in localStorage
 - [ ] Log in with an invalid token
 - [ ] Verify error message: "Invalid token. Please try again."
 
@@ -248,11 +340,8 @@ when you fix it.
 
 ### Process Detail Screen
 
-#### Navigation
-- [ ] Navigate to `/processes`
-- [ ] Click on a process
-- [ ] Verify URL changes to `/processes/[id]`
-- [ ] Verify process ID and agent name are displayed in header
+#### Header
+- [ ] Verify the agent name is displayed in the header
 
 #### Status Information
 - [ ] Verify current status badge is displayed
@@ -260,14 +349,12 @@ when you fix it.
 - [ ] Verify "Kill Process" button is hidden for completed processes
 
 #### Status Timeline
-- [ ] Verify "Status Timeline" card is visible
 - [ ] Verify all status changes are listed
 - [ ] Verify timestamps are formatted correctly
 - [ ] Verify status badges match the status types
 - [ ] Verify entries are in chronological order
 
 #### Executions List
-- [ ] Verify "Executions" card is visible
 - [ ] Verify all command executions are listed
 - [ ] Verify each execution shows its command label
 - [ ] Verify exit codes are displayed

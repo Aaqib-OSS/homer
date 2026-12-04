@@ -505,3 +505,56 @@ jobs:
             e2e-results/
             e2e-logs/
           retention-days: 7
+
+  # Playwright smoke of the console's production build, from the checkout, against the E2E stack's backend
+  # (console/TESTING.md). No console image is built.
+  homer-console-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMPOSE_FILE: docker-compose.e2e.yml:docker-compose.e2e.gradle-home.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Read-only: only homer-e2e saves this seed, and only on a push to main.
+      - name: Restore the Gradle dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-home
+          key: e2e-gradle-home-v1-${{ hashFiles('app/gradle/**', 'app/**/*.gradle.kts', 'app/gradle.properties') }}
+          restore-keys: e2e-gradle-home-v1-
+      - name: Seed the image build
+        run: |
+          echo "E2E_GRADLE_HOME=$RUNNER_TEMP/gradle-home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/gradle-home/app" "$RUNNER_TEMP/gradle-home/e2e"
+      - run: docker compose up --build --detach --wait homer-backend
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: npm ci
+        working-directory: console
+      - run: npx playwright install --with-deps chromium
+        working-directory: console
+      - run: npm run build
+        working-directory: console
+      - run: npm run test:smoke
+        working-directory: console
+      - name: Collect backend logs
+        if: failure()
+        run: |
+          mkdir -p console/playwright-report/backend
+          docker cp homer-e2e-backend:/app/workspace/app.log console/playwright-report/backend/ || true
+          docker cp homer-e2e-backend:/app/workspace/api.log console/playwright-report/backend/ || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: console-smoke
+          path: |
+            console/playwright-report/
+            console/test-results/
+          retention-days: 7
+      - if: always()
+        run: docker compose down -v || true

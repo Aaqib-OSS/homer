@@ -2,6 +2,8 @@ package homer.app.executors
 
 import homer.app.exceptions.CommandExecutionException
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.ExecutionInfo
@@ -45,8 +47,12 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                 )
 
             // Predicate evaluates false (exit 1)
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 1, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent)
@@ -97,8 +103,12 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                 )
 
             // Predicate evaluates false (exit 1) → Skip
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 1, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent, workspace = workspaceWithSecret)
@@ -137,8 +147,12 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                 )
 
             // Predicate eval error (exit 2)
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 2, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 2,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent)
@@ -179,7 +193,7 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                 )
 
             // The shell executors signal their own timeout with a CancellationException.
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } throws
+            coEvery { mockShell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 5s.")
 
             val executor = executor(agent = agent)
@@ -241,7 +255,7 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                         ),
                 )
 
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } throws
+            coEvery { mockShell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 5s.")
 
             val executor = executor(agent = agent, workspace = workspaceWithSecret)
@@ -279,10 +293,14 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
             val started = CompletableDeferred<Unit>()
             // A runner-enforced timeout and a kill raise the same exception class; only the
             // caller's coroutine state tells them apart.
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { mockShell.cmd(any(), any()) } coAnswers {
                 started.complete(Unit)
                 delay(Long.MAX_VALUE)
-                TestFixtures.mockCommandResult(exitCode = 0, stdOut = arg(1), stdErr = arg(2))
+                TestFixtures.mockCommandResult(
+                    exitCode = 0,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent)
@@ -332,11 +350,15 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                     env = emptyMap(),
                 )
 
-            val capturedEnv = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                mockShell.cmd(any(), any(), any(), any(), env = capture(capturedEnv), timeout = any())
+                mockShell.cmd(capture(request), any())
             } answers {
-                TestFixtures.mockCommandResult(exitCode = 0, stdOut = arg(1), stdErr = arg(2))
+                TestFixtures.mockCommandResult(
+                    exitCode = 0,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent, workspace = workspaceWithEnv)
@@ -345,7 +367,7 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
 
             // Predicate evaluated true → command ran
             coVerify(exactly = 1) { mockExecutor.execute(any(), any(), any()) }
-            assertEquals("bar", capturedEnv.captured["FOO"])
+            assertEquals("bar", request.captured.env["FOO"])
         }
 
     @Test
@@ -366,8 +388,12 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
                 )
 
             // Predicate eval error (exit 2)
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
-                TestFixtures.mockCommandResult(exitCode = 2, stdOut = arg(1), stdErr = arg(2))
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 2,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
 
             val executor = executor(agent = agent)

@@ -1,5 +1,6 @@
 package homer.app.services.persistence
 
+import homer.app.models.RecordPageRequest
 import org.jetbrains.exposed.v1.core.AbstractQuery
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Op
@@ -92,29 +93,26 @@ internal class FiredRecords<T>(
 
     /**
      * One page of rows, newest first, mapped by [toRecords] inside the read, and the count of all matching rows.
-     * Visibility applies in SQL before the limit, so neither shows a row the caller cannot see ([visibleAgents] null =
-     * admin); each filtered shape is an index-driven `id IN (… UNION …)` (ADR-0039; ADR-0021, 2026-09-30 amendment).
+     * Visibility applies in SQL before the limit, so neither shows a row the caller cannot see ([RecordPageRequest]);
+     * each filtered shape is an index-driven `id IN (… UNION …)` (ADR-0039; ADR-0021, 2026-09-30 amendment).
      */
     suspend fun <R> page(
         status: String?,
         agentName: String?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
+        request: RecordPageRequest,
         toRecords: (List<ResultRow>) -> List<R>,
     ): RecordPage<R> =
         db.read {
-            val filter = pageFilter(status, agentName, visibleOwner, visibleAgents)
+            val filter = pageFilter(status, agentName, request.visibleOwner, request.visibleAgents)
             val query = if (filter == null) table.selectAll() else table.selectAll().where { filter }
             val total = query.count().toInt()
             // Past the end the page is empty by definition; skip the walk-and-discard.
-            if (offset >= total) return@read RecordPage(emptyList(), total)
+            if (request.offset >= total) return@read RecordPage(emptyList(), total)
             val rows =
                 query
                     .orderBy(table.id to SortOrder.DESC)
-                    .limit(limit)
-                    .offset(offset.toLong())
+                    .limit(request.limit)
+                    .offset(request.offset.toLong())
                     .toList()
             RecordPage(toRecords(rows), total)
         }

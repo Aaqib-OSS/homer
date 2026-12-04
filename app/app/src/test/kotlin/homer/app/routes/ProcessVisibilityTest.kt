@@ -7,6 +7,7 @@ import homer.app.executors.CommandArtifactPaths
 import homer.app.executors.Process
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.RunSpec
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.SqlStatementRecorder
@@ -937,19 +938,9 @@ class ProcessVisibilityTest {
             every { statusService.identity(any()) } returns LangGraphRunIdentity(threadId = "t1", module = "m")
             val processFactory = mockk<ProcessFactory>(relaxed = true)
             val fakeProcess = mockk<Process>(relaxed = true)
-            val paramsSlot = slot<Map<String, String>>()
-            // Named matchers for every parameter: a positional stub would bake the stub's own defaults in as expected
-            // values and mismatch the real call, which supplies `owner` by name.
+            val runSlot = slot<RunSpec>()
             every {
-                processFactory.create(
-                    agent = any(),
-                    queryParams = capture(paramsSlot),
-                    parentContext = any(),
-                    commandIndices = any(),
-                    invocationChain = any(),
-                    ancestorLockKeys = any(),
-                    owner = any(),
-                )
+                processFactory.create(capture(runSlot))
             } returns fakeProcess
             val processExecutor = mockk<ProcessExecutor>(relaxed = true)
             coEvery { processExecutor.execute(fakeProcess, any()) } returns ProcessCreationResult(processId = 100)
@@ -971,8 +962,8 @@ class ProcessVisibilityTest {
             assertEquals(HttpStatusCode.OK, res.status)
             val body = apiJson.decodeFromString<ExecuteResponse>(res.bodyAsText())
             assertEquals(100, body.processId)
-            assertEquals("t1", paramsSlot.captured[EnvConstants.LG_THREAD])
-            assertEquals("1", paramsSlot.captured[EnvConstants.LG_RECOVER])
+            assertEquals("t1", runSlot.captured.queryParams[EnvConstants.LG_THREAD])
+            assertEquals("1", runSlot.captured.queryParams[EnvConstants.LG_RECOVER])
         }
 
     // ---------- POST /questions/{id}/answer ----------

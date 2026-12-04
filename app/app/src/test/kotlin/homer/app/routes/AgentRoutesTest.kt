@@ -449,10 +449,11 @@ class AgentRoutesTest : ApiRouteTestBase() {
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
                 mockProcessFactory.create(
-                    match<Agent> { it.name == "debug-body" && it.env["EXTRA"] == "v" },
-                    mapOf("USER" to "alice", "TRACE" to "abc"),
-                    any(),
-                    commandIndices = listOf(0),
+                    match {
+                        it.agent.name == "debug-body" && it.agent.env["EXTRA"] == "v" &&
+                            it.queryParams == mapOf("USER" to "alice", "TRACE" to "abc") &&
+                            it.commandIndices == listOf(0)
+                    },
                 )
             }
         }
@@ -491,7 +492,7 @@ class AgentRoutesTest : ApiRouteTestBase() {
 
             assertEquals(HttpStatusCode.BadRequest, bashEnvResponse.status)
             verify(exactly = 0) {
-                mockProcessFactory.create(any(), any(), any(), any(), any(), any())
+                mockProcessFactory.create(any())
             }
         }
 
@@ -521,7 +522,7 @@ class AgentRoutesTest : ApiRouteTestBase() {
                 assertTrue(response.errorMsg().contains("commandIndex out of range"), response.errorMsg())
             }
             verify(exactly = 0) {
-                mockProcessFactory.create(any(), any(), any(), any(), any(), any())
+                mockProcessFactory.create(any())
             }
         }
 

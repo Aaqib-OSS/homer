@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { render } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AuthProvider, useAuth } from './auth-context';
+import { useAuth } from './auth-context';
+import { renderWithProviders } from '@/test/render';
 
 /**
  * Helpers shared by the cookie- and bearer-mode AuthProvider suites. The mode
@@ -47,15 +46,5 @@ export function LoginOutcomeProbe({
 }
 
 export function renderWithProvider(probe: React.ReactElement = <StatusProbe />) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        <AuthProvider>{probe}</AuthProvider>
-      </QueryClientProvider>,
-    ),
-  };
+  return renderWithProviders(probe, { auth: true });
 }

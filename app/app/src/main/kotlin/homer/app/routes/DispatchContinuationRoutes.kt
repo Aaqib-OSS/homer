@@ -5,6 +5,7 @@ import homer.app.exceptions.DispatchNotFoundException
 import homer.app.exceptions.ValidationException
 import homer.app.models.ContinuationListResponse
 import homer.app.models.DispatchListResponse
+import homer.app.models.RecordPageRequest
 import homer.app.services.Continuation
 import homer.app.services.ContinuationStatus
 import homer.app.services.Dispatch
@@ -33,10 +34,7 @@ internal fun Route.dispatchRoutes(deps: DispatchContinuationDeps) {
                     dispatchService.page(
                         query.status,
                         query.agentName,
-                        principal,
-                        visibleAgentNames(authorizer, agentsService, principal),
-                        query.offset,
-                        query.limit,
+                        RecordPageRequest(principal, visibleAgentNames(authorizer, agentsService, principal), query.offset, query.limit),
                     )
                 call.respond(
                     DispatchListResponse(
@@ -79,10 +77,7 @@ internal fun Route.continuationRoutes(deps: DispatchContinuationDeps) {
                     continuationService.page(
                         query.status,
                         query.agentName,
-                        principal,
-                        visibleAgentNames(authorizer, agentsService, principal),
-                        query.offset,
-                        query.limit,
+                        RecordPageRequest(principal, visibleAgentNames(authorizer, agentsService, principal), query.offset, query.limit),
                     )
                 call.respond(
                     ContinuationListResponse(

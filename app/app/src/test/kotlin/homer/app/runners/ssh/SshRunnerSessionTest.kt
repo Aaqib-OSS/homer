@@ -2,6 +2,7 @@ package homer.app.runners.ssh
 
 import homer.app.EnvConstants
 import homer.app.exceptions.OutputCapExceededException
+import homer.app.infra.ExecOutput
 import homer.app.infra.ShellExecutor
 import homer.app.models.CommandResult
 import homer.app.models.ExtraUploadSpec
@@ -100,8 +101,8 @@ class SshRunnerSessionTest {
 
     private fun shellExiting(code: Int): ShellExecutor {
         val shell = mockk<ShellExecutor>()
-        coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } answers {
-            CommandResult(exitCode = code, stdOut = arg(1), stdErr = arg(2))
+        coEvery { shell.cmd(any(), any()) } answers {
+            CommandResult(exitCode = code, stdOut = secondArg<ExecOutput>().stdOut, stdErr = secondArg<ExecOutput>().stdErr)
         }
         return shell
     }
@@ -112,9 +113,9 @@ class SshRunnerSessionTest {
         stderr: String,
     ): ShellExecutor {
         val shell = mockk<ShellExecutor>()
-        coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } answers {
-            Files.writeString(arg(2), stderr)
-            CommandResult(exitCode = code, stdOut = arg(1), stdErr = arg(2))
+        coEvery { shell.cmd(any(), any()) } answers {
+            Files.writeString(secondArg<ExecOutput>().stdErr, stderr)
+            CommandResult(exitCode = code, stdOut = secondArg<ExecOutput>().stdOut, stdErr = secondArg<ExecOutput>().stdErr)
         }
         return shell
     }
@@ -125,7 +126,12 @@ class SshRunnerSessionTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = shellExiting(0)
             session(sync, shell = shell).cleanWorkspace()
-            coVerify { shell.cmd(listOf("rm", "-rf", "--", "/remote/p1"), any(), any(), any(), any(), any(), any()) }
+            coVerify {
+                shell.cmd(
+                    match { it.command == listOf("rm", "-rf", "--", "/remote/p1") && it.interruptGrace == null },
+                    match { it.stdOutFilter == null },
+                )
+            }
             coVerify(exactly = 0) { sync.removeRecursively(any()) }
         }
 
@@ -142,7 +148,7 @@ class SshRunnerSessionTest {
         runTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } throws IOException("channel closed")
+            coEvery { shell.cmd(any(), any()) } throws IOException("channel closed")
             session(sync, shell = shell).cleanWorkspace()
             coVerify { sync.removeRecursively("/remote/p1") }
         }
@@ -152,7 +158,7 @@ class SshRunnerSessionTest {
         runTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } throws
+            coEvery { shell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 10m.")
             session(sync, shell = shell).cleanWorkspace()
             coVerify { sync.removeRecursively("/remote/p1") }
@@ -163,7 +169,7 @@ class SshRunnerSessionTest {
         runTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } throws
+            coEvery { shell.cmd(any(), any()) } throws
                 OutputCapExceededException("Output cap exceeded: 10 bytes.")
             session(sync, shell = shell).cleanWorkspace()
             coVerify { sync.removeRecursively("/remote/p1") }
@@ -174,7 +180,7 @@ class SshRunnerSessionTest {
         runTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } throws
+            coEvery { shell.cmd(any(), any()) } throws
                 OutputCapExceededException("Output cap exceeded: 10 bytes.")
 
             val warnings = captureWarnings(SshRunnerSession::class.java) { session(sync, shell = shell).cleanWorkspace() }
@@ -193,7 +199,7 @@ class SshRunnerSessionTest {
         runTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } throws
+            coEvery { shell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 10m.")
 
             val warnings = captureWarnings(SshRunnerSession::class.java) { session(sync, shell = shell).cleanWorkspace() }
@@ -212,7 +218,7 @@ class SshRunnerSessionTest {
         runTest {
             val sync = mockk<WorkspaceSync>(relaxed = true)
             val shell = mockk<ShellExecutor>()
-            coEvery { shell.cmd(any(), any(), any(), any(), any(), any(), any()) } throws IOException("channel closed")
+            coEvery { shell.cmd(any(), any()) } throws IOException("channel closed")
 
             val warnings = captureWarnings(SshRunnerSession::class.java) { session(sync, shell = shell).cleanWorkspace() }
 
@@ -281,7 +287,7 @@ class SshRunnerSessionTest {
                 assertFailsWith<IllegalArgumentException>(root) {
                     session(sync, shell = shell, remoteProjectRoot = root).cleanWorkspace()
                 }
-                coVerify(exactly = 0) { shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+                coVerify(exactly = 0) { shell.cmd(any(), any()) }
                 coVerify(exactly = 0) { sync.removeRecursively(any()) }
             }
         }
@@ -299,7 +305,7 @@ class SshRunnerSessionTest {
             }
             coVerify { sync.isSymlink("/remote/runs") }
             coVerify { sync.isSymlink("/remote/runs/p1") }
-            coVerify(exactly = 0) { shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { shell.cmd(any(), any()) }
             coVerify(exactly = 0) { sync.removeRecursively(any()) }
         }
 
@@ -311,7 +317,7 @@ class SshRunnerSessionTest {
             assertFailsWith<SecurityException> {
                 session(sync, shell = shell, remoteProjectRoot = "/elsewhere/p1").cleanWorkspace()
             }
-            coVerify(exactly = 0) { shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { shell.cmd(any(), any()) }
             coVerify(exactly = 0) { sync.removeRecursively(any()) }
         }
 

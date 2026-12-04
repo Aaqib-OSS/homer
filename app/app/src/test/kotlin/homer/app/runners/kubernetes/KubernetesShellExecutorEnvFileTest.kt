@@ -1,6 +1,8 @@
 package homer.app.runners.kubernetes
 
 import homer.app.fixtures.waitUnfinished
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.mockk.every
 import io.mockk.mockk
@@ -75,11 +77,13 @@ class KubernetesShellExecutorEnvFileTest {
         runTest {
             val result =
                 executor().cmd(
-                    listOf("sh", "-c", "printf '%s' \"\$STEP_SECRET\""),
-                    tmp.resolve("out"),
-                    tmp.resolve("err"),
-                    env = mapOf("STEP_SECRET" to SECRET),
-                    timeout = 10.seconds,
+                    ExecRequest(
+                        command = listOf("sh", "-c", "printf '%s' \"\$STEP_SECRET\""),
+                        timeout = 10.seconds,
+                        env =
+                            mapOf("STEP_SECRET" to SECRET),
+                    ),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
 
             assertEquals(0, result.exitCode, tmp.resolve("err").readText())
@@ -98,12 +102,14 @@ class KubernetesShellExecutorEnvFileTest {
 
             val result =
                 executor().cmd(
-                    listOf("sh", "-c", "printf '%s' \"\$STEP_SECRET\""),
-                    tmp.resolve("out"),
-                    tmp.resolve("err"),
-                    env = mapOf("STEP_SECRET" to SECRET, "HMR_WORK_DIR" to workDir.toString()),
-                    timeout = 10.seconds,
-                    interruptGrace = 5.seconds,
+                    ExecRequest(
+                        command = listOf("sh", "-c", "printf '%s' \"\$STEP_SECRET\""),
+                        timeout = 10.seconds,
+                        env =
+                            mapOf("STEP_SECRET" to SECRET, "HMR_WORK_DIR" to workDir.toString()),
+                        interruptGrace = 5.seconds,
+                    ),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
 
             assertEquals(0, result.exitCode, tmp.resolve("err").readText())
@@ -126,11 +132,8 @@ class KubernetesShellExecutorEnvFileTest {
 
             val result =
                 executor().cmd(
-                    listOf("ls", "-A", envDir.toString()),
-                    tmp.resolve("out"),
-                    tmp.resolve("err"),
-                    env = mapOf("A" to "1"),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("ls", "-A", envDir.toString()), timeout = 10.seconds, env = mapOf("A" to "1")),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
 
             assertEquals(0, result.exitCode)
@@ -151,11 +154,12 @@ class KubernetesShellExecutorEnvFileTest {
                 )
 
             executor().cmd(
-                listOf("sh", "-c", "printf '%s\\0' \"\$QUOTES\" \"\$LINES\" \"\$DOLLARS\" \"\$EMPTY\" \"\$UNICODE\""),
-                tmp.resolve("out"),
-                tmp.resolve("err"),
-                env = env,
-                timeout = 10.seconds,
+                ExecRequest(
+                    command = listOf("sh", "-c", "printf '%s\\0' \"\$QUOTES\" \"\$LINES\" \"\$DOLLARS\" \"\$EMPTY\" \"\$UNICODE\""),
+                    timeout = 10.seconds,
+                    env = env,
+                ),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
             )
 
             assertEquals(env.values.joinToString("") { "$it\u0000" }, tmp.resolve("out").readText())
@@ -169,12 +173,13 @@ class KubernetesShellExecutorEnvFileTest {
             val e =
                 assertThrows<IllegalArgumentException> {
                     executor().cmd(
-                        listOf("true"),
-                        tmp.resolve("out"),
-                        tmp.resolve("err"),
-                        env = mapOf("STEP_VALUE" to "s3cr3t-Ab9\u0000-env-value"),
-                        timeout = 10.seconds,
-                        interruptGrace = 5.seconds,
+                        ExecRequest(
+                            command = listOf("true"),
+                            timeout = 10.seconds,
+                            env = mapOf("STEP_VALUE" to "s3cr3t-Ab9\u0000-env-value"),
+                            interruptGrace = 5.seconds,
+                        ),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                     )
                 }
 
@@ -189,11 +194,8 @@ class KubernetesShellExecutorEnvFileTest {
             val e =
                 assertThrows<IllegalArgumentException> {
                     executor().cmd(
-                        listOf("true"),
-                        tmp.resolve("out"),
-                        tmp.resolve("err"),
-                        env = mapOf("FOO-BAR" to SECRET),
-                        timeout = 10.seconds,
+                        ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("FOO-BAR" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                     )
                 }
 
@@ -205,7 +207,10 @@ class KubernetesShellExecutorEnvFileTest {
     @Test
     fun `an empty env uploads no file and runs the argv unshelled`() =
         runTest {
-            executor().cmd(listOf("true"), tmp.resolve("out"), tmp.resolve("err"), timeout = 10.seconds)
+            executor().cmd(
+                ExecRequest(command = listOf("true"), timeout = 10.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
 
             assertEquals(listOf(listOf("true")), started)
         }
@@ -216,7 +221,10 @@ class KubernetesShellExecutorEnvFileTest {
             command = { throw IllegalStateException("exec refused") }
 
             assertThrows<IllegalStateException> {
-                executor().cmd(listOf("true"), tmp.resolve("out"), tmp.resolve("err"), env = mapOf("A" to SECRET), timeout = 10.seconds)
+                executor().cmd(
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
             }
 
             assertEquals(emptyList(), envDir.listDirectoryEntries())
@@ -230,11 +238,8 @@ class KubernetesShellExecutorEnvFileTest {
 
             val result =
                 executor(podStatusApi(podWithStatus("Running"))).cmd(
-                    listOf("true"),
-                    tmp.resolve("out"),
-                    tmp.resolve("err"),
-                    env = mapOf("A" to SECRET),
-                    timeout = 10.seconds,
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
 
             assertEquals(2, result.exitCode)
@@ -247,7 +252,10 @@ class KubernetesShellExecutorEnvFileTest {
             command = { neverFinishing() }
 
             assertThrows<CancellationException> {
-                executor().cmd(listOf("sleep"), tmp.resolve("out"), tmp.resolve("err"), env = mapOf("A" to SECRET), timeout = 1.seconds)
+                executor().cmd(
+                    ExecRequest(command = listOf("sleep"), timeout = 1.seconds, env = mapOf("A" to SECRET)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
             }
 
             assertEquals(emptyList(), envDir.listDirectoryEntries())
@@ -263,7 +271,10 @@ class KubernetesShellExecutorEnvFileTest {
 
             val e =
                 assertThrows<IllegalStateException> {
-                    executor().cmd(listOf("true"), tmp.resolve("out"), tmp.resolve("err"), env = mapOf("A" to SECRET), timeout = 10.seconds)
+                    executor().cmd(
+                        ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                    )
                 }
 
             assertContains(e.message.orEmpty(), envDir.toString())
@@ -282,12 +293,17 @@ class KubernetesShellExecutorEnvFileTest {
 
             assertThrows<CancellationException> {
                 executor().cmd(
-                    listOf("sleep", "1000"),
-                    tmp.resolve("out"),
-                    tmp.resolve("err"),
-                    env = mapOf("A" to SECRET, "HMR_WORK_DIR" to workDir.toString()),
-                    timeout = 1.seconds,
-                    interruptGrace = 1.seconds,
+                    ExecRequest(
+                        command = listOf("sleep", "1000"),
+                        timeout = 1.seconds,
+                        env =
+                            mapOf(
+                                "A" to SECRET,
+                                "HMR_WORK_DIR" to workDir.toString(),
+                            ),
+                        interruptGrace = 1.seconds,
+                    ),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                 )
             }
 
@@ -308,11 +324,8 @@ class KubernetesShellExecutorEnvFileTest {
             val job =
                 launch {
                     executor().cmd(
-                        listOf("sleep"),
-                        tmp.resolve("out"),
-                        tmp.resolve("err"),
-                        env = mapOf("A" to SECRET),
-                        timeout = 60.seconds,
+                        ExecRequest(command = listOf("sleep"), timeout = 60.seconds, env = mapOf("A" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
                     )
                 }
             assertTrue(withContext(Dispatchers.IO) { running.await(10, TimeUnit.SECONDS) }, "the command never started")

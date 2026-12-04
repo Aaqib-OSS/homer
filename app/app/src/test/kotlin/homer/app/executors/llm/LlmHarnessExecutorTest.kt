@@ -13,9 +13,10 @@ import homer.app.executors.CommandArtifactPaths
 import homer.app.executors.ExecutionContext
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.DefaultTextCompiler
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.LangfuseClient
 import homer.app.infra.LlmCostResolver
-import homer.app.infra.OutputLineFilter
 import homer.app.models.ClaudeCmdOptions
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -171,7 +172,7 @@ class LlmHarnessExecutorTest {
 
     private fun stubShellExit(exitCode: Int = 0) {
         coEvery {
-            context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+            context.shell.cmd(any(), any())
         } returns TestFixtures.mockCommandResult(exitCode = exitCode, stdOut = stdOut, stdErr = stdErr)
     }
 
@@ -192,21 +193,15 @@ class LlmHarnessExecutorTest {
             // step's own `timeout` must not win here. See ADR-0108.
             val stopContext = context.copy(timeoutOverrideSeconds = 5, interruptGrace = 30.seconds)
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
 
             executor.execute(claude(), stopContext, span)
 
             coVerify {
                 context.shell.cmd(
-                    command = any(),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = any(),
-                    env = any(),
-                    timeout = 5.seconds,
-                    stdOutFilter = any(),
-                    interruptGrace = 30.seconds,
+                    match { it.timeout == 5.seconds && it.interruptGrace == 30.seconds },
+                    any(),
                 )
             }
         }
@@ -221,7 +216,7 @@ class LlmHarnessExecutorTest {
 
             // First attempt fails (exit 1) to force a retry; second succeeds.
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } returnsMany
                 listOf(
                     TestFixtures.mockCommandResult(exitCode = 1, stdOut = stdOut, stdErr = stdErr),
@@ -245,7 +240,7 @@ class LlmHarnessExecutorTest {
         runTest {
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 if (attempt < 3) {
@@ -267,7 +262,7 @@ class LlmHarnessExecutorTest {
         runTest {
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 stdOut.writeText(if (attempt < 2) "garbage not json" else validOutput)
@@ -284,7 +279,7 @@ class LlmHarnessExecutorTest {
         runTest {
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 stdOut.writeText("still garbage")
@@ -304,7 +299,7 @@ class LlmHarnessExecutorTest {
             // depends on receiving the actual non-zero CommandResult, not a thrown error.
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 stdOut.writeText("")
@@ -322,7 +317,7 @@ class LlmHarnessExecutorTest {
         runTest {
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 stdOut.writeText(validOutput)
@@ -345,7 +340,7 @@ class LlmHarnessExecutorTest {
                 newExecutor(FakeHarness(terminalExit = 7))
                     .execute(claude(retry = LlmRetry(attempts = 3, baseDelayMs = 0, maxDelayMs = 0)), context, span)
             assertEquals(7, result.exitCode)
-            coVerify(exactly = 1) { context.shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { context.shell.cmd(any(), any()) }
             verify { span.setAttribute("claude.max_turns_stop", true) }
         }
 
@@ -513,7 +508,7 @@ class LlmHarnessExecutorTest {
             assertThrows<PinMismatch> {
                 newExecutor(throwing).execute(claude(retry = LlmRetry(attempts = 3, baseDelayMs = 0, maxDelayMs = 0)), context, span)
             }
-            coVerify(exactly = 1) { context.shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { context.shell.cmd(any(), any()) }
         }
 
     @Test
@@ -649,7 +644,7 @@ class LlmHarnessExecutorTest {
         runTest {
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 stdOut.writeText(
@@ -887,7 +882,7 @@ class LlmHarnessExecutorTest {
     @Test
     fun `every retry attempt is priced and charged`() =
         runTest {
-            coEvery { context.shell.cmd(any(), any(), any(), any(), any(), any(), any()) } returnsMany
+            coEvery { context.shell.cmd(any(), any()) } returnsMany
                 listOf(TestFixtures.mockCommandResult(1, stdOut, stdErr), TestFixtures.mockCommandResult(0, stdOut, stdErr))
             coEvery { resolver.resolve(any(), any(), any(), any(), any()) } answers { ResolvedCost(0.11, CostSource.SESSION) }
 
@@ -919,7 +914,7 @@ class LlmHarnessExecutorTest {
         runTest {
             stdOut.writeText("""{"t":"start","sid":"sess-to"}""")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws CancellationException("Timeout reached")
             coEvery { resolver.resolve("sess-to", 0.0, any(), any(), any()) } returns ResolvedCost(0.09, CostSource.SESSION)
 
@@ -935,7 +930,7 @@ class LlmHarnessExecutorTest {
         runTest {
             stdOut.writeText("""{"t":"start","sid":"sess-cap"}""")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve("sess-cap", 0.0, any(), any(), any()) } returns ResolvedCost(0.05, CostSource.SESSION)
 
@@ -955,7 +950,7 @@ class LlmHarnessExecutorTest {
             // being cancelled by a parent (process kill, server shutdown) mid-attempt.
             lateinit var runJob: Job
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } coAnswers {
                 runJob.cancel()
                 throw CancellationException("killed")
@@ -983,7 +978,7 @@ class LlmHarnessExecutorTest {
         runTest {
             stdOut.writeText("""{"t":"start","sid":"sess-cap"}""")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve("sess-cap", 0.0, any(), any(), any()) } returns ResolvedCost(0.05, CostSource.SESSION)
             coEvery { processManager.addCost(any(), any(), any()) } throws IllegalStateException("db down")
@@ -1022,7 +1017,7 @@ class LlmHarnessExecutorTest {
             // step would get no generation at all while the ledger charged it.
             stdOut.writeText("{\"t\":\"start\",\"sid\":\"sess-cap\"}\n{\"t\":\"end\",\"ok\":true,\"cost\":0.05}")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve("sess-cap", 0.05, any(), any(), any()) } returns ResolvedCost(0.05, CostSource.CLI)
 
@@ -1040,7 +1035,7 @@ class LlmHarnessExecutorTest {
             // the abort hand-off's parse stops at the event cap.
             stdOut.writeText((1..55_000).joinToString("") { "not-json\n" })
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve(null, 0.0, any(), any(), any()) } returns ResolvedCost(0.0, CostSource.NONE)
 
@@ -1066,7 +1061,7 @@ class LlmHarnessExecutorTest {
             // the parse must stop there — the sink never sees the excess.
             stdOut.writeText((1..55_000).joinToString("") { """{"t":"msg","id":"m"}""" + "\n" })
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve(null, 0.0, any(), any(), any()) } returns ResolvedCost(0.0, CostSource.NONE)
 
@@ -1091,7 +1086,7 @@ class LlmHarnessExecutorTest {
             val longLine = "x".repeat(1_000) + "\n"
             stdOut.writeText(longLine.repeat(40_000)) // ~40 MB, far past ABORT_PARSE_MAX_BYTES
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve(null, 0.0, any(), any(), any()) } returns ResolvedCost(0.0, CostSource.NONE)
 
@@ -1116,7 +1111,7 @@ class LlmHarnessExecutorTest {
             val longLine = "x".repeat(1_000) + "\n"
             stdOut.writeText(longLine.repeat(40_000)) // ~40 MB, far past ABORT_PARSE_MAX_BYTES
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve(null, 0.0, any(), any(), any()) } returns ResolvedCost(0.0, CostSource.NONE)
 
@@ -1134,7 +1129,7 @@ class LlmHarnessExecutorTest {
             // sheds the events after it, and the span must not present the hand-off as complete.
             stdOut.writeText((1..55_000).joinToString("") { """{"t":"msg","id":"m"}""" + "\n" })
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve(null, 0.0, any(), any(), any()) } returns ResolvedCost(0.0, CostSource.NONE)
 
@@ -1151,7 +1146,7 @@ class LlmHarnessExecutorTest {
             // The marker means "spans were shed" — a small stream must never raise it.
             stdOut.writeText("{\"t\":\"start\",\"sid\":\"sess-cap\"}\n{\"t\":\"end\",\"ok\":true,\"cost\":0.05}")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws OutputCapExceededException("Output cap exceeded: 100 bytes.")
             coEvery { resolver.resolve("sess-cap", 0.05, any(), any(), any()) } returns ResolvedCost(0.05, CostSource.CLI)
 
@@ -1701,7 +1696,7 @@ class LlmHarnessExecutorTest {
             every { resolver.configured } returns true
             lateinit var runJob: Job
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } coAnswers {
                 runJob.cancel()
                 throw CancellationException("killed")
@@ -1769,10 +1764,10 @@ class LlmHarnessExecutorTest {
         runTest {
             val capturedPaths = mutableListOf<Pair<Path, Path>>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
-                val out = arg<Path>(1)
-                val err = arg<Path>(2)
+                val out = secondArg<ExecOutput>().stdOut
+                val err = secondArg<ExecOutput>().stdErr
                 capturedPaths.add(out to err)
                 out.writeText(if (capturedPaths.size < 2) "not-json" else validOutput)
                 TestFixtures.mockCommandResult(exitCode = 0, stdOut = out, stdErr = err)
@@ -1803,11 +1798,11 @@ class LlmHarnessExecutorTest {
 
             var attempt = 0
             coEvery {
-                perAttemptContext.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                perAttemptContext.shell.cmd(any(), any())
             } answers {
                 attempt += 1
-                val out = arg<Path>(1)
-                val err = arg<Path>(2)
+                val out = secondArg<ExecOutput>().stdOut
+                val err = secondArg<ExecOutput>().stdErr
                 out.writeText(if (attempt == 1) "garbage not json" else validOutput)
                 TestFixtures.mockCommandResult(exitCode = 0, stdOut = out, stdErr = err)
             }
@@ -1830,11 +1825,11 @@ class LlmHarnessExecutorTest {
 
             var attempt = 0
             coEvery {
-                perAttemptContext.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                perAttemptContext.shell.cmd(any(), any())
             } answers {
                 attempt += 1
-                val out = arg<Path>(1)
-                val err = arg<Path>(2)
+                val out = secondArg<ExecOutput>().stdOut
+                val err = secondArg<ExecOutput>().stdErr
                 if (attempt == 1) {
                     out.writeText("")
                     TestFixtures.mockCommandResult(exitCode = 1, stdOut = out, stdErr = err)
@@ -1904,16 +1899,16 @@ class LlmHarnessExecutorTest {
                 pinned.execute(claude(retry = LlmRetry(attempts = 5, baseDelayMs = 0, maxDelayMs = 0)), context, span)
             }
             // The mismatch bypasses retry — the shell is invoked exactly once.
-            coVerify(exactly = 1) { context.shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { context.shell.cmd(any(), any()) }
         }
 
     @Test
     fun `maxMcpOutputTokens reaches the process env through the real ClaudeHarness`() =
         runTest {
             stdOut.writeText("""{"type":"result","subtype":"success","total_cost_usd":0.0,"usage":{"input_tokens":1,"output_tokens":1}}""")
-            val capturedEnv = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), env = capture(capturedEnv), any(), any())
+                context.shell.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
 
             newExecutor(ClaudeHarness()).execute(
@@ -1922,7 +1917,7 @@ class LlmHarnessExecutorTest {
                 span,
             )
 
-            assertEquals("4096", capturedEnv.captured["MAX_MCP_OUTPUT_TOKENS"])
+            assertEquals("4096", request.captured.env["MAX_MCP_OUTPUT_TOKENS"])
         }
 
     @Test
@@ -1965,7 +1960,7 @@ class LlmHarnessExecutorTest {
             assertEquals(75, result.exitCode)
             verify { span.setAttribute("claude.max_turns_stop", true) }
             verify { span.setAttribute("retry.attempts.used", 1L) }
-            coVerify(exactly = 1) { context.shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { context.shell.cmd(any(), any()) }
             // Accounting is unchanged by the exit code: the attempt is charged exactly once.
             coVerify(exactly = 1) { processManager.addCost(7, 1.5, CostSource.CLI) }
         }
@@ -1994,7 +1989,7 @@ class LlmHarnessExecutorTest {
             verify { span.setAttribute("claude.is_error_stop", true) }
             verify(exactly = 0) { span.setAttribute("claude.max_turns_stop", any<Boolean>()) }
             verify { span.setAttribute("retry.attempts.used", 1L) }
-            coVerify(exactly = 1) { context.shell.cmd(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { context.shell.cmd(any(), any()) }
             coVerify(exactly = 1) { processManager.addCost(7, 1.5, CostSource.CLI) }
         }
 
@@ -2098,7 +2093,7 @@ class LlmHarnessExecutorTest {
             // configured attempts and adds no path of its own (ADR-0047 rule 4).
             var attempt = 0
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } answers {
                 attempt += 1
                 stdOut.writeText("""{"type":"result","subtype":"success","is_error":true,"stop_reason":"refusal"}""" + "\n")
@@ -2152,9 +2147,9 @@ class LlmHarnessExecutorTest {
     @Test
     fun `valid span context is propagated as OTEL_TRACE_PARENT env var`() =
         runTest {
-            val capturedEnv = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), env = capture(capturedEnv), any(), any())
+                context.shell.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
 
             val traceId = "0af7651916cd43dd8448eb211c80319c"
@@ -2163,43 +2158,43 @@ class LlmHarnessExecutorTest {
 
             executor.execute(claude(), context, realSpan)
 
-            assertEquals("00-$traceId-$spanId-01", capturedEnv.captured["OTEL_TRACE_PARENT"])
+            assertEquals("00-$traceId-$spanId-01", request.captured.env["OTEL_TRACE_PARENT"])
         }
 
     @Test
     fun `invalid span context does not emit OTEL_TRACE_PARENT`() =
         runTest {
-            val capturedEnv = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), env = capture(capturedEnv), any(), any())
+                context.shell.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
 
             executor.execute(claude(), context, Span.getInvalid())
 
-            assertFalse(capturedEnv.captured.containsKey("OTEL_TRACE_PARENT"))
+            assertFalse(request.captured.env.containsKey("OTEL_TRACE_PARENT"))
         }
 
     @Test
     fun `compiled prompt is passed as stdin`() =
         runTest {
-            val capturedStdIn = slot<String>()
+            val request = slot<ExecRequest>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), stdIn = capture(capturedStdIn), any(), any(), any())
+                context.shell.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
             coEvery { langfuse.compilePrompt("hello", any()) } returns "hello compiled"
 
             executor.execute(Command.Claude(prompt = LlmPrompt.Prompt("hello"), options = ClaudeCmdOptions()), context, span)
 
-            assertEquals("hello compiled", capturedStdIn.captured)
+            assertEquals("hello compiled", request.captured.stdIn)
             coVerify { telemetry.process(any(), match { it.prompt == "hello compiled" }, any()) }
         }
 
     @Test
     fun `a Langfuse-managed prompt is fetched and passed as stdin`() =
         runTest {
-            val capturedStdIn = slot<String>()
+            val request = slot<ExecRequest>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), stdIn = capture(capturedStdIn), any(), any(), any())
+                context.shell.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
             coEvery { langfuse.getPrompt("my-prompt", any(), 3, "prod") } returns "from langfuse"
 
@@ -2212,7 +2207,7 @@ class LlmHarnessExecutorTest {
                 span,
             )
 
-            assertEquals("from langfuse", capturedStdIn.captured)
+            assertEquals("from langfuse", request.captured.stdIn)
         }
 
     @Test
@@ -2226,7 +2221,7 @@ class LlmHarnessExecutorTest {
                         ),
                 )
             coEvery {
-                secretContext.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                secretContext.shell.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
 
             executor.execute(
@@ -2273,11 +2268,11 @@ class LlmHarnessExecutorTest {
 
     /** Stubs the shell to run the given lines through the filter it receives, as a real runner would. */
     private fun stubShellToWriteThroughFilter(lines: List<String>) {
-        val filterSlot = slot<OutputLineFilter?>()
+        val output = slot<ExecOutput>()
         coEvery {
-            context.shell.cmd(any(), any(), any(), any(), any(), any(), stdOutFilter = captureNullable(filterSlot))
+            context.shell.cmd(any(), capture(output))
         } answers {
-            val filter = filterSlot.captured
+            val filter = output.captured.stdOutFilter
             stdOut.writeText(lines.filter { filter == null || filter.keep(it) }.joinToString("\n", postfix = "\n"))
             TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
         }
@@ -2312,24 +2307,24 @@ class LlmHarnessExecutorTest {
     @Test
     fun `an empty subtype set passes no filter to the shell`() =
         runTest {
-            val filterSlot = slot<OutputLineFilter?>()
+            val output = slot<ExecOutput>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), stdOutFilter = captureNullable(filterSlot))
+                context.shell.cmd(any(), capture(output))
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
 
             executor.execute(claude(), context, span)
 
-            assertEquals(null, filterSlot.captured)
+            assertEquals(null, output.captured.stdOutFilter)
         }
 
     @Test
     fun `the summary is still written when the shell throws`() =
         runTest {
-            val filterSlot = slot<OutputLineFilter?>()
+            val output = slot<ExecOutput>()
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), stdOutFilter = captureNullable(filterSlot))
+                context.shell.cmd(any(), capture(output))
             } answers {
-                filterSlot.captured!!.keep(thinkingLine)
+                output.captured.stdOutFilter!!.keep(thinkingLine)
                 stdOut.writeText("")
                 throw OutputCapExceededException("Output cap exceeded: 10 bytes.")
             }
@@ -2376,12 +2371,12 @@ class LlmHarnessExecutorTest {
         var nextLlm = 0
         var nextPredicate = 0
         coEvery {
-            context.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+            context.shell.cmd(any(), any())
         } answers {
-            val argv = firstArg<List<String>>()
-            val out = arg<Path>(1)
-            val err = arg<Path>(2)
-            val env = arg<Map<String, String>>(4)
+            val argv = firstArg<ExecRequest>().command
+            val out = secondArg<ExecOutput>().stdOut
+            val err = secondArg<ExecOutput>().stdErr
+            val env = firstArg<ExecRequest>().env
             if (argv.firstOrNull() == "bash") {
                 predicateCalls += Call(argv, env)
                 TestFixtures.mockCommandResult(exitCode = predicateExits[nextPredicate++], stdOut = out, stdErr = err)
@@ -2614,16 +2609,27 @@ class LlmHarnessExecutorTest {
             val perAttemptContext = context.copy(artifactNames = perAttemptNames(), processId = 4)
             val llmOut = mutableListOf<Path>()
             coEvery {
-                perAttemptContext.shell.cmd(any(), any(), any(), any(), any(), any(), any())
+                perAttemptContext.shell.cmd(any(), any())
             } answers {
-                val argv = firstArg<List<String>>()
-                val out = arg<Path>(1)
+                val argv = firstArg<ExecRequest>().command
+                val out = secondArg<ExecOutput>().stdOut
                 if (argv.first() == "bash") {
-                    TestFixtures.mockCommandResult(exitCode = 0, stdOut = out, stdErr = arg(2))
+                    TestFixtures.mockCommandResult(exitCode = 0, stdOut = out, stdErr = secondArg<ExecOutput>().stdErr)
                 } else {
                     llmOut.add(out)
                     out.writeText(if (llmOut.size <= 2) okEnd else validOutput)
-                    TestFixtures.mockCommandResult(exitCode = if (llmOut.size <= 2) 1 else 0, stdOut = out, stdErr = arg(2))
+                    TestFixtures.mockCommandResult(
+                        exitCode =
+                            if (llmOut.size <=
+                                2
+                            ) {
+                                1
+                            } else {
+                                0
+                            },
+                        stdOut = out,
+                        stdErr = secondArg<ExecOutput>().stdErr,
+                    )
                 }
             }
 
@@ -2708,7 +2714,7 @@ class LlmHarnessExecutorTest {
             // spend. The grace is part of the call, so the stub names it: eight arguments, not the grace-less seven.
             stdOut.writeText("{\"t\":\"start\",\"sid\":\"sess-stop\"}\n{\"t\":\"end\",\"ok\":true,\"cost\":0.42}")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws CancellationException("Timeout reached. 60s.")
             val stopping = context.copy(processId = 7, agentName = "demo", interruptGrace = 30.seconds)
 
@@ -2728,7 +2734,7 @@ class LlmHarnessExecutorTest {
             // step carries the aborted attempt's accounting rather than losing the spend.
             stdOut.writeText("""{"t":"start","sid":"sess-abort"}""")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws CancellationException("Timeout reached. 60s.")
             val stopping = context.copy(processId = 7, agentName = "demo", interruptGrace = 30.seconds)
 
@@ -2744,7 +2750,7 @@ class LlmHarnessExecutorTest {
             // A stop is the run's decision, not a transient failure: retrying would run the CLI
             // again after the step that opted into stopping was already interrupted.
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws CancellationException("Timeout reached. 60s.")
 
             assertThrows<CancellationException> {
@@ -2755,7 +2761,7 @@ class LlmHarnessExecutorTest {
                 )
             }
 
-            coVerify(exactly = 1) { context.shell.cmd(any(), any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { context.shell.cmd(any(), any()) }
         }
 
     @Test
@@ -2764,7 +2770,7 @@ class LlmHarnessExecutorTest {
             // A kill or a plain failure: the facts stay empty, so no stop context is built from them.
             stdOut.writeText("""{"t":"start","sid":"sess-plain"}""")
             coEvery {
-                context.shell.cmd(any(), any(), any(), any(), any(), any(), any(), any())
+                context.shell.cmd(any(), any())
             } throws CancellationException("Timeout reached. 60s.")
 
             assertThrows<CancellationException> { executor.execute(claude(), context, span) }

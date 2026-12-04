@@ -22,17 +22,17 @@ class LocalShellExecutorEnvIsolationTest {
             val executor = LocalShellExecutor(workDir)
             // An absolute /usr/bin/env runs with an empty PATH, which proves the isolation.
             executor.cmd(
-                command = listOf("/usr/bin/env"),
-                stdOut = stdOut,
-                stdErr = stdErr,
-                stdIn = null,
-                env =
-                    mapOf(
-                        "HMR_PROCESS_ID" to "1",
-                        "ANTHROPIC_AUTH_TOKEN" to "sk-ant-from-operator-config",
-                        "SAFE_VAR" to "ok",
-                    ),
-                timeout = 5.seconds,
+                ExecRequest(
+                    command = listOf("/usr/bin/env"),
+                    timeout = 5.seconds,
+                    env =
+                        mapOf(
+                            "HMR_PROCESS_ID" to "1",
+                            "ANTHROPIC_AUTH_TOKEN" to "sk-ant-from-operator-config",
+                            "SAFE_VAR" to "ok",
+                        ),
+                ),
+                ExecOutput(stdOut = stdOut, stdErr = stdErr),
             )
 
             val printed = stdOut.readText()
@@ -64,12 +64,13 @@ class LocalShellExecutorEnvIsolationTest {
             val workDir = Files.createTempDirectory("homer-shell-env-names")
             val stdOut = workDir.resolve("out.log")
             LocalShellExecutor(workDir).cmd(
-                command = listOf("/usr/bin/env"),
-                stdOut = stdOut,
-                stdErr = workDir.resolve("err.log"),
-                stdIn = null,
-                env = mapOf("spring.profiles.active" to "dev", "FOO-BAR" to "1"),
-                timeout = 5.seconds,
+                ExecRequest(
+                    command = listOf("/usr/bin/env"),
+                    timeout = 5.seconds,
+                    env =
+                        mapOf("spring.profiles.active" to "dev", "FOO-BAR" to "1"),
+                ),
+                ExecOutput(stdOut = stdOut, stdErr = workDir.resolve("err.log")),
             )
             val printed = stdOut.readText()
             assertTrue("spring.profiles.active=dev" in printed && "FOO-BAR=1" in printed, printed)
