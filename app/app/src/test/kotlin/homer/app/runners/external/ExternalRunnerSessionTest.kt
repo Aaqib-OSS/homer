@@ -6,6 +6,8 @@ import homer.app.exceptions.RunnerOutputSequenceException
 import homer.app.exceptions.RunnerTransferTimeoutException
 import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.exceptions.ValidationException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.OutputLineFilter
 import homer.app.infra.WorkspaceConfig
 import homer.app.models.ExtraUploadSpec
@@ -148,7 +150,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "false"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "false"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -174,13 +179,8 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     s.shell.cmd(
-                        listOf("sh", "-c", "echo hi"),
-                        out,
-                        err,
-                        stdIn = "in",
-                        env = mapOf("A" to "1"),
-                        timeout = 30.seconds,
-                        stdOutFilter = filter,
+                        ExecRequest(command = listOf("sh", "-c", "echo hi"), timeout = 30.seconds, stdIn = "in", env = mapOf("A" to "1")),
+                        ExecOutput(stdOut = out, stdErr = err, stdOutFilter = filter),
                     )
                 }
             runCurrent()
@@ -211,11 +211,8 @@ class ExternalRunnerSessionTest {
                 async {
                     runCatching {
                         s.shell.cmd(
-                            listOf("sh", "-c", "sleep 60"),
-                            tmp.resolve("o"),
-                            tmp.resolve("e"),
-                            timeout = 5.seconds,
-                            interruptGrace = 2.seconds,
+                            ExecRequest(command = listOf("sh", "-c", "sleep 60"), timeout = 5.seconds, interruptGrace = 2.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
                         )
                     }
                 }
@@ -244,11 +241,8 @@ class ExternalRunnerSessionTest {
                 async {
                     runCatching {
                         s.shell.cmd(
-                            listOf("sh", "-c", "x"),
-                            tmp.resolve("o"),
-                            tmp.resolve("e"),
-                            timeout = 5.seconds,
-                            interruptGrace = 3.seconds,
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 5.seconds, interruptGrace = 3.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
                         )
                     }
                 }
@@ -269,7 +263,15 @@ class ExternalRunnerSessionTest {
     fun `an out-of-order chunk is refused and does not advance the sequence`() =
         runTest {
             val s = openSession()
-            val result = async { runCatching { s.shell.cmd(listOf("x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
+                    }
+                }
             runCurrent()
             val op = s.mailbox.next(1.seconds)!!
             val sink = s.sink(op.opId)!!
@@ -285,7 +287,15 @@ class ExternalRunnerSessionTest {
         runTest {
             val s = openSession()
             val err = tmp.resolve("e")
-            val result = async { runCatching { s.shell.cmd(listOf("sleep"), tmp.resolve("o"), err, timeout = 2.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sleep"), timeout = 2.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = err),
+                        )
+                    }
+                }
             runCurrent()
             val op = s.mailbox.next(1.seconds)!!
             s.mailbox.complete(OpResult(op.opId, exitCode = 137, timedOut = true))
@@ -304,7 +314,14 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("yes"), out, err, timeout = 30.seconds, stdOutFilter = OutputLineFilter { true })
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("yes"), timeout = 30.seconds),
+                            ExecOutput(
+                                stdOut = out,
+                                stdErr = err,
+                                stdOutFilter = OutputLineFilter { true },
+                            ),
+                        )
                     }
                 }
             runCurrent()
@@ -329,7 +346,15 @@ class ExternalRunnerSessionTest {
         runTest {
             val s = openSession()
             val out = tmp.resolve("o")
-            val result = async { runCatching { s.shell.cmd(listOf("yes"), out, tmp.resolve("e"), timeout = 30.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("yes"), timeout = 30.seconds),
+                            ExecOutput(stdOut = out, stdErr = tmp.resolve("e")),
+                        )
+                    }
+                }
             runCurrent()
             val op = s.mailbox.next(1.seconds)!!
             val sink = s.sink(op.opId)!!
@@ -352,7 +377,14 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("yes"), out, err, timeout = 30.seconds, stdOutFilter = OutputLineFilter { true })
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("yes"), timeout = 30.seconds),
+                            ExecOutput(
+                                stdOut = out,
+                                stdErr = err,
+                                stdOutFilter = OutputLineFilter { true },
+                            ),
+                        )
                     }
                 }
             runCurrent()
@@ -378,7 +410,15 @@ class ExternalRunnerSessionTest {
         runTest {
             val s = openSession()
             val err = tmp.resolve("e")
-            val result = async { runCatching { s.shell.cmd(listOf("yes"), tmp.resolve("o"), err, timeout = 30.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("yes"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = err),
+                        )
+                    }
+                }
             runCurrent()
             val op = s.mailbox.next(1.seconds)!!
             val sink = assertNotNull(s.sink(op.opId))
@@ -401,11 +441,8 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     s.shell.cmd(
-                        listOf("sh", "-c", "x"),
-                        out,
-                        tmp.resolve("e"),
-                        timeout = 30.seconds,
-                        stdOutFilter = OutputLineFilter { true },
+                        ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                        ExecOutput(stdOut = out, stdErr = tmp.resolve("e"), stdOutFilter = OutputLineFilter { true }),
                     )
                 }
             runCurrent()
@@ -423,7 +460,15 @@ class ExternalRunnerSessionTest {
     fun `an oversized chunk is refused and does not consume its sequence number`() =
         runTest {
             val s = openSession()
-            val result = async { runCatching { s.shell.cmd(listOf("x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
+                    }
+                }
             runCurrent()
             val op = s.mailbox.next(1.seconds)!!
             val sink = s.sink(op.opId)!!
@@ -440,7 +485,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -461,7 +509,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -483,7 +534,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -507,7 +561,10 @@ class ExternalRunnerSessionTest {
                 val result =
                     async {
                         runCatching {
-                            s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                            s.shell.cmd(
+                                ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                                ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                            )
                         }
                     }
                 runCurrent()
@@ -528,7 +585,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -550,7 +610,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -572,7 +635,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -598,7 +664,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -619,7 +688,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -637,7 +709,10 @@ class ExternalRunnerSessionTest {
             val result =
                 async {
                     runCatching {
-                        s.shell.cmd(listOf("sh", "-c", "x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 30.seconds)
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("sh", "-c", "x"), timeout = 30.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
                     }
                 }
             runCurrent()
@@ -657,7 +732,15 @@ class ExternalRunnerSessionTest {
         runTest {
             val d = domain(RunnerConfig.External(token = "t", heartbeatTimeoutSec = 60))
             val s = openSession(d)
-            val result = async { runCatching { s.shell.cmd(listOf("x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 300.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("x"), timeout = 300.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
+                    }
+                }
             runCurrent()
             s.mailbox.next(1.seconds)
 
@@ -674,7 +757,15 @@ class ExternalRunnerSessionTest {
         runTest {
             val d = domain(RunnerConfig.External(token = "t", heartbeatTimeoutSec = 60))
             val s = openSession(d)
-            val result = async { runCatching { s.shell.cmd(listOf("x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 300.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("x"), timeout = 300.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
+                    }
+                }
             runCurrent()
             s.mailbox.next(1.seconds)
 
@@ -695,7 +786,15 @@ class ExternalRunnerSessionTest {
     fun `a cmd result that never arrives fails at timeout plus heartbeat`() =
         runTest {
             val s = openSession(domain(RunnerConfig.External(token = "t", heartbeatTimeoutSec = 10)))
-            val result = async { runCatching { s.shell.cmd(listOf("x"), tmp.resolve("o"), tmp.resolve("e"), timeout = 5.seconds) } }
+            val result =
+                async {
+                    runCatching {
+                        s.shell.cmd(
+                            ExecRequest(command = listOf("x"), timeout = 5.seconds),
+                            ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+                        )
+                    }
+                }
             runCurrent()
             s.mailbox.next(1.seconds)
 

@@ -1,6 +1,8 @@
 package homer.app.executors
 
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.infra.OutputLineFilter
 import homer.app.infra.SecretRedactor
@@ -40,6 +42,7 @@ import java.nio.file.Path
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -52,24 +55,20 @@ private class FakeShell(
     var lastEnv: Map<String, String> = emptyMap()
     var lastTimeout: Duration? = null
     var lastInterruptGrace: Duration? = null
+    var lastStdOutFilter: OutputLineFilter? = null
 
     override suspend fun cmd(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult {
-        invocations += command to stdIn
-        lastEnv = env
-        lastTimeout = timeout
-        lastInterruptGrace = interruptGrace
+        invocations += request.command to request.stdIn
+        lastEnv = request.env
+        lastTimeout = request.timeout
+        lastInterruptGrace = request.interruptGrace
+        lastStdOutFilter = output.stdOutFilter
         onCmd()
         val code = if (exitCodes.isEmpty()) 0 else exitCodes.removeFirst()
-        return CommandResult(exitCode = code, stdOut = stdOut, stdErr = stdErr)
+        return CommandResult(exitCode = code, stdOut = output.stdOut, stdErr = output.stdErr)
     }
 }
 
@@ -263,6 +262,8 @@ class RunnerCmdExecutorTest {
         // target env = workspace env + session env + overrides, as a copy
         assertEquals("/remote/w", shell.lastEnv["HMR_WORK_DIR"])
         assertEquals("s1", shell.lastEnv["SESSION_VAR"])
+        assertNull(shell.lastInterruptGrace)
+        assertNull(shell.lastStdOutFilter)
     }
 
     @Test

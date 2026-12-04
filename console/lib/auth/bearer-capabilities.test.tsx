@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { screen, waitFor } from '@testing-library/react';
 
 const getAuthMe = vi.fn();
 const getHeartbeat = vi.fn();
@@ -45,10 +44,11 @@ vi.mock('@/lib/api/queries', () => ({
   usePendingContinuationsCount: () => ({ data: 0 }),
 }));
 
-import { AuthProvider, useAuth } from './auth-context';
+import { useAuth } from './auth-context';
 import { PluginsProvider } from '@/lib/plugins/plugins-context';
 import { Sidebar } from '@/components/layout/sidebar';
 import { resetInstancesStoreForTests } from '@/lib/instances/store';
+import { renderWithProviders } from '@/test/render';
 
 const TOKEN_KEY = 'homer_auth_token::default';
 
@@ -64,14 +64,7 @@ function Dashboard() {
 }
 
 function renderDashboard() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <AuthProvider>
-        <Dashboard />
-      </AuthProvider>
-    </QueryClientProvider>,
-  );
+  renderWithProviders(<Dashboard />, { auth: true });
 }
 
 /** Paths the plugin loader was asked to import. */

@@ -116,4 +116,37 @@ describe('LlmConversationView', () => {
     await user.click(screen.getByText('command_execution'));
     expect(screen.getByText('total 0')).toHaveClass('text-red-600');
   });
+
+  it('renders the injected prompt first, before the assistant text and the tool calls', async () => {
+    const text = `${'x'.repeat(120)} end`;
+    const prompt: LlmEvent = { type: 'prompt', text };
+    render(<LlmConversationView events={[prompt, start, msg, call]} />);
+
+    const heading = screen.getByText('Prompt');
+    expect(heading.compareDocumentPosition(screen.getByText('thinking out loud'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(heading.compareDocumentPosition(screen.getByText('command_execution'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // Collapsed to its excerpt until clicked, like every other block.
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    await userEvent.setup().click(heading);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('a prompt-only event list renders the prompt', () => {
+    render(<LlmConversationView events={[{ type: 'prompt', text: 'do the thing' }]} />);
+    expect(screen.getByText('Prompt')).toBeInTheDocument();
+    expect(screen.getByText('do the thing')).toBeInTheDocument();
+  });
+
+  it('the prompt leaves the last-text rendering and the turn count unchanged', () => {
+    const prompt: LlmEvent = { type: 'prompt', text: 'do the thing' };
+    const { unmount } = render(<LlmConversationView events={[prompt, start, msg, call]} live />);
+    expect(screen.getByText('turn 2')).toBeInTheDocument();
+    expect(screen.getByText('Assistant')).toBeInTheDocument();
+    unmount();
+
+    render(<LlmConversationView events={[start, msg, call]} live />);
+    expect(screen.getByText('turn 2')).toBeInTheDocument();
+    expect(screen.getByText('Assistant')).toBeInTheDocument();
+  });
 });

@@ -194,7 +194,7 @@ private class AccountingTotals {
                 usage = usage?.plus(turn) ?: turn
             }
 
-            is LlmEvent.ToolResult, is LlmEvent.TransientError -> {}
+            is LlmEvent.ToolResult, is LlmEvent.TransientError, is LlmEvent.Prompt -> {}
         }
     }
 

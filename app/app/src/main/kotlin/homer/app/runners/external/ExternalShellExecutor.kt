@@ -1,9 +1,10 @@
 package homer.app.runners.external
 
 import homer.app.exceptions.OutputCapExceededException
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.KillCause
 import homer.app.infra.LineFilteringOutputStream
-import homer.app.infra.OutputLineFilter
 import homer.app.infra.ShellExecutor
 import homer.app.infra.appendKillNotices
 import homer.app.models.CommandResult
@@ -18,7 +19,6 @@ import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
-import java.nio.file.Path
 import kotlin.io.path.outputStream
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -43,32 +43,24 @@ class ExternalShellExecutor(
         data object Deadline : Outcome
     }
 
-    // ShellExecutor.cmd's override signature (fixed by the interface), as in SshShellExecutor.
-    // jscpd:ignore-start
     @OptIn(ExperimentalCoroutinesApi::class)
     @Suppress("SuspendFunSwallowedCancellation") // cancels the remote cmd under NonCancellable and rethrows
     override suspend fun cmd(
-        command: List<String>,
-        stdOut: Path,
-        stdErr: Path,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        stdOutFilter: OutputLineFilter?,
-        interruptGrace: Duration?,
+        request: ExecRequest,
+        output: ExecOutput,
     ): CommandResult {
-        // jscpd:ignore-end
+        val timeout = request.timeout
         // No Dispatchers.IO hop, for runTest determinism: past two fast file opens only suspensions follow (routes write chunks).
-        val sink = openSink(stdOut, stdErr, stdOutFilter)
-        val op = cmdOp(command, stdIn, env, timeout, interruptGrace)
+        val sink = openSink(output)
+        val op = cmdOp(request)
         session.registerSink(op.opId, sink)
         val kill = KillCause()
         // With a grace, the timeout is a soft deadline the instance stops the command at gracefully, so the wait
         // for its result grows by the grace.
-        val deadline = timeout + (interruptGrace ?: Duration.ZERO) + heartbeatTimeout
+        val deadline = timeout + (request.interruptGrace ?: Duration.ZERO) + heartbeatTimeout
         return try {
             val deferred = session.mailbox.submit(op)
-            val outcome = awaitOutcome(deferred, sink, op.opId, timeout, interruptGrace, deadline)
+            val outcome = awaitOutcome(deferred, sink, op.opId, request, deadline)
             when (outcome) {
                 Outcome.CapExceeded -> {
                     kill.byCap = true
@@ -82,7 +74,7 @@ class ExternalShellExecutor(
                 }
 
                 is Outcome.Done -> {
-                    doneResult(outcome.result, sink, kill, stdOut, stdErr, timeout)
+                    doneResult(outcome.result, sink, kill, output, timeout)
                 }
             }
         } catch (e: Throwable) {
@@ -92,7 +84,7 @@ class ExternalShellExecutor(
                 session.cancelCmd(op.opId)
                 session.unregisterSink(op.opId)
                 sink.close()
-                appendKillNotices(stdErr, kill, timeout, maxOutputBytes)
+                appendKillNotices(output.stdErr, kill, timeout, maxOutputBytes)
             }
             throw e
         }.also {
@@ -101,42 +93,36 @@ class ExternalShellExecutor(
         }
     }
 
-    /** The `cmd` op carrying this command to the instance, with the grace the instance stops it after. */
-    private fun cmdOp(
-        command: List<String>,
-        stdIn: String?,
-        env: Map<String, String>,
-        timeout: Duration,
-        interruptGrace: Duration?,
-    ): RunnerOp.Cmd =
+    /** The `cmd` op carrying [request] to the instance, with the grace the instance stops it after. */
+    private fun cmdOp(request: ExecRequest): RunnerOp.Cmd =
         RunnerOp.Cmd(
             opId = RunnerProtocol.newId(),
-            argv = command,
-            env = env,
-            stdin = stdIn,
-            timeoutMs = timeout.inWholeMilliseconds,
+            argv = request.command,
+            env = request.env,
+            stdin = request.stdIn,
+            timeoutMs = request.timeout.inWholeMilliseconds,
             cwd = session.remoteWorkdir,
-            interruptGraceSeconds = interruptGrace?.inWholeSeconds,
+            interruptGraceSeconds = request.interruptGrace?.inWholeSeconds,
         )
 
     /**
      * Waits for the instance's result, the sink's cap trip or [deadline], whichever settles first. The interrupt sent at
-     * [timeout] is cancelled once the result settles; a lost one ends in the instance's own kill (ADR-0108).
+     * [request]'s timeout, when it has a grace, is cancelled once the result settles; a lost one ends in the instance's
+     * own kill (ADR-0108).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun awaitOutcome(
         deferred: Deferred<OpResult>,
         sink: OutputSink,
         opId: String,
-        timeout: Duration,
-        interruptGrace: Duration?,
+        request: ExecRequest,
         deadline: Duration,
     ): Outcome =
         coroutineScope {
             val softStop =
-                interruptGrace?.let {
+                request.interruptGrace?.let {
                     launch {
-                        delay(timeout)
+                        delay(request.timeout)
                         session.interruptCmd(opId)
                     }
                 }
@@ -151,18 +137,14 @@ class ExternalShellExecutor(
             }
         }
 
-    /** The sink for the command's output; closes stdout again when opening stderr fails. */
-    private fun openSink(
-        stdOut: Path,
-        stdErr: Path,
-        stdOutFilter: OutputLineFilter?,
-    ): OutputSink {
-        val rawOut: OutputStream = stdOut.outputStream()
-        val out: OutputStream = if (stdOutFilter != null) LineFilteringOutputStream(rawOut, stdOutFilter) else rawOut
+    /** The sink for the command's [output]; closes stdout again when opening stderr fails. */
+    private fun openSink(output: ExecOutput): OutputSink {
+        val rawOut: OutputStream = output.stdOut.outputStream()
+        val out: OutputStream = if (output.stdOutFilter != null) LineFilteringOutputStream(rawOut, output.stdOutFilter) else rawOut
         // stdErr.outputStream() can throw once rawOut is already open; nothing would ever
         // close it then, because the sink that owns both was never constructed.
         return try {
-            OutputSink(out, stdErr.outputStream(), maxOutputBytes)
+            OutputSink(out, output.stdErr.outputStream(), maxOutputBytes)
         } catch (e: Throwable) {
             runCatching { rawOut.close() }
             throw e
@@ -177,8 +159,7 @@ class ExternalShellExecutor(
         result: OpResult,
         sink: OutputSink,
         kill: KillCause,
-        stdOut: Path,
-        stdErr: Path,
+        output: ExecOutput,
         timeout: Duration,
     ): CommandResult {
         // select may pick Done over a cap trip it raced, and a sink that dropped bytes must not yield a clean result.
@@ -197,7 +178,7 @@ class ExternalShellExecutor(
         // A chunk that landed during that wait can have crossed the cap: its seq closes the gap while its bytes are
         // dropped, so the cap is checked again.
         capError(sink, kill)
-        return CommandResult(exitCode = exitCode, stdOut = stdOut, stdErr = stdErr)
+        return CommandResult(exitCode = exitCode, stdOut = output.stdOut, stdErr = output.stdErr)
     }
 
     /** Fails the step over bytes the sink dropped once its cap has tripped; a no-op before that. */

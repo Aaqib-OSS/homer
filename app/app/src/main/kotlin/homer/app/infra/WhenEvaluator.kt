@@ -49,12 +49,8 @@ class WhenEvaluator(
             val res =
                 try {
                     shell.cmd(
-                        command = listOf("bash", "-c", expr),
-                        stdOut = outPath,
-                        stdErr = errPath,
-                        stdIn = null,
-                        env = env,
-                        timeout = EVAL_TIMEOUT,
+                        ExecRequest(command = listOf("bash", "-c", expr), timeout = EVAL_TIMEOUT, env = env),
+                        ExecOutput(stdOut = outPath, stdErr = errPath),
                     )
                 } catch (e: CancellationException) {
                     // Executors signal their own timeout with this class; a still-active caller

@@ -169,7 +169,7 @@ class SizeLimitsTest {
          * The widest non-override function when the rule came in (ADR-0082); it may only be lowered. An
          * override is skipped (the declaration it overrides is checked, when it is ours).
          */
-        const val MAX_FUNCTION_PARAMETERS = 13
+        const val MAX_FUNCTION_PARAMETERS = 10
 
         /**
          * The widest non-`data` constructor when the rule came in (ADR-0082); it may only be lowered. A

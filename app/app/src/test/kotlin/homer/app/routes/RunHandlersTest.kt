@@ -170,10 +170,10 @@ class RunHandlersTest : ApiRouteTestBase() {
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
                 mockProcessFactory.create(
-                    agent = agent,
-                    queryParams = any(),
-                    parentContext = any(),
-                    invocationChain = listOf("ext_agent"),
+                    match {
+                        it.agent == agent &&
+                            it.invocationChain == listOf("ext_agent")
+                    },
                 )
             }
         }
@@ -228,11 +228,10 @@ class RunHandlersTest : ApiRouteTestBase() {
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
                 mockProcessFactory.create(
-                    agent = agent,
-                    queryParams = any(),
-                    parentContext = any(),
-                    invocationChain = any(),
-                    ancestorLockKeys = emptyList(),
+                    match {
+                        it.agent == agent &&
+                            it.ancestorLockKeys.isEmpty()
+                    },
                 )
             }
         }
@@ -484,7 +483,7 @@ class RunHandlersTest : ApiRouteTestBase() {
             val body = Json.decodeFromString<ErrorResponse>(response.bodyAsText())
             assertTrue(body.msg.contains("globalUsdPerMin"), "msg should name the breached limit")
             // Refused at the boundary — no process was launched.
-            verify(exactly = 0) { mockProcessFactory.create(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
             coVerify(exactly = 1) { mockCostMeter.checkCaps("billed_agent") }
         }
 
@@ -536,7 +535,7 @@ class RunHandlersTest : ApiRouteTestBase() {
             val body = Json.decodeFromString<ErrorResponse>(response.bodyAsText())
             assertTrue(body.msg.contains("globalUsdPerMin"), "msg should name the breached limit")
             // Refused at the boundary — no process was launched.
-            verify(exactly = 0) { mockProcessFactory.create(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
             coVerify(exactly = 1) { mockCostMeter.checkCaps("billed_codex_agent") }
         }
 
@@ -580,7 +579,7 @@ class RunHandlersTest : ApiRouteTestBase() {
 
             assertEquals(HttpStatusCode.TooManyRequests, response.status)
             // Refused at the boundary — no process was launched.
-            verify(exactly = 0) { mockProcessFactory.create(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
             coVerify(exactly = 1) { mockCostMeter.checkCaps("billed_codex_agent") }
         }
 
@@ -624,7 +623,7 @@ class RunHandlersTest : ApiRouteTestBase() {
 
             assertEquals(HttpStatusCode.TooManyRequests, response.status)
             // Refused at the boundary — no process was launched.
-            verify(exactly = 0) { mockProcessFactory.create(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
             coVerify(exactly = 1) { mockCostMeter.checkCaps("billed_codex_agent") }
         }
 
@@ -748,10 +747,10 @@ class RunHandlersTest : ApiRouteTestBase() {
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
                 mockProcessFactory.create(
-                    agent = agent,
-                    queryParams = mapOf("ID" to "42", "USER" to "alice", "TRACE" to "abc"),
-                    parentContext = any(),
-                    invocationChain = any(),
+                    match {
+                        it.agent == agent &&
+                            it.queryParams == mapOf("ID" to "42", "USER" to "alice", "TRACE" to "abc")
+                    },
                 )
             }
         }
@@ -814,7 +813,7 @@ class RunHandlersTest : ApiRouteTestBase() {
                 body.msg.contains("requires request body"),
                 "msg should explain that the agent requires a request body, got: ${body.msg}",
             )
-            verify(exactly = 0) { mockProcessFactory.create(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
         }
 
     // ========== handleRetry Tests ==========

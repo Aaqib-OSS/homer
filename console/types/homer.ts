@@ -73,17 +73,10 @@ export type PodPhase =
   | 'KEPT_FOR_DEBUG';
 
 // Pod Startup Failure
-export interface PodStartupFailure {
-  reason: string;
-  message: string;
-  events: string[];
-}
+export interface PodStartupFailure { reason: string; message: string; events: string[] }
 
 // Pod Termination (the pod was stopped by Kubernetes)
-export interface PodTermination {
-  reason: string;
-  message: string;
-}
+export interface PodTermination { reason: string; message: string }
 
 // Runner State (per-process)
 export interface RunnerState {
@@ -714,8 +707,9 @@ export interface LlmTurnEnd {
   resultText: string | null;
 }
 export interface LlmTransientError { type: 'transient_error'; message: string }
+export interface LlmPrompt { type: 'prompt'; text: string }
 
-export type LlmEvent = LlmSessionStart | LlmAssistantMessage | LlmToolCall | LlmToolResult | LlmTurnEnd | LlmTransientError;
+export type LlmEvent = LlmSessionStart | LlmAssistantMessage | LlmToolCall | LlmToolResult | LlmTurnEnd | LlmTransientError | LlmPrompt;
 
 /** Wire shape of an `llm.event` SSE frame. */
 export interface LlmStreamFrame { processId: number; cmdIndex: number; attemptIndex: number; event: LlmEvent }

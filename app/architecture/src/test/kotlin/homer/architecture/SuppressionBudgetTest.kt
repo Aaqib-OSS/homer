@@ -81,7 +81,7 @@ class SuppressionBudgetTest {
         const val SOURCE_FILE = "app/architecture/src/test/kotlin/homer/architecture/SuppressionBudgetTest.kt"
 
         // Counts on 2026-11-17; lower a budget when its count falls, never raise one to fit a new suppression.
-        const val JSCPD_IGNORE_BUDGET = 5
+        const val JSCPD_IGNORE_BUDGET = 1
         const val REPORT_ONLY_BUDGET = 0
     }
 }

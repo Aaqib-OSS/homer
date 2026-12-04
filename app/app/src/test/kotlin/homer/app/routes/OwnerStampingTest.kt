@@ -96,11 +96,11 @@ class OwnerStampingTest {
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
                 mockProcessFactory.create(
-                    agent = agent,
-                    queryParams = any(),
-                    parentContext = any(),
-                    invocationChain = listOf("echo"),
-                    owner = "ci",
+                    match {
+                        it.agent == agent &&
+                            it.invocationChain == listOf("echo") &&
+                            it.owner == "ci"
+                    },
                 )
             }
         }
@@ -143,11 +143,12 @@ class OwnerStampingTest {
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
                 mockProcessFactory.create(
-                    match<Agent> { it.name == "debug-agent" },
-                    emptyMap(),
-                    any(),
-                    commandIndices = listOf(0),
-                    owner = "dana",
+                    match {
+                        it.agent.name == "debug-agent" &&
+                            it.queryParams.isEmpty() &&
+                            it.commandIndices == listOf(0) &&
+                            it.owner == "dana"
+                    },
                 )
             }
         }
@@ -197,7 +198,13 @@ class OwnerStampingTest {
 
             assertEquals(HttpStatusCode.OK, response.status)
             verify(exactly = 1) {
-                mockProcessFactory.create(agent, emptyMap(), any(), owner = "bob")
+                mockProcessFactory.create(
+                    match {
+                        it.agent == agent &&
+                            it.queryParams.isEmpty() &&
+                            it.owner == "bob"
+                    },
+                )
             }
         }
 }

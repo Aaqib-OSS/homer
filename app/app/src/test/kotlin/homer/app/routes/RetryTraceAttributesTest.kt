@@ -225,16 +225,7 @@ class RetryTraceAttributesTest {
             // The same union also rides onto the new row, so the retried run's own
             // /processes/{id} response keeps masking the value it replayed.
             verify {
-                mockProcessFactory.create(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    extraSecretInputKeys = setOf("MR_IID"),
-                )
+                mockProcessFactory.create(match { it.extraSecretInputKeys == setOf("MR_IID") })
             }
         }
 
@@ -276,7 +267,7 @@ class RetryTraceAttributesTest {
 
             assertEquals(HttpStatusCode.OK, client.post("/api/v1/processes/42/retry").status)
 
-            verify { mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), parentProcessId = 7) }
+            verify { mockProcessFactory.create(match { it.parentProcessId == 7 }) }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
             assertEquals(7L, attributes.captured.get(AttributeKey.longKey("parent.process.id")))
@@ -320,7 +311,7 @@ class RetryTraceAttributesTest {
 
             assertEquals(HttpStatusCode.OK, client.post("/api/v1/processes/42/resume").status)
 
-            verify { mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), parentProcessId = 7) }
+            verify { mockProcessFactory.create(match { it.parentProcessId == 7 }) }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
             assertEquals(7L, attributes.captured.get(AttributeKey.longKey("parent.process.id")))
@@ -358,7 +349,7 @@ class RetryTraceAttributesTest {
 
             assertEquals(HttpStatusCode.OK, client.post("/api/v1/processes/42/retry").status)
 
-            verify { mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), parentProcessId = null) }
+            verify { mockProcessFactory.create(match { it.parentProcessId == null }) }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
             assertEquals(null, attributes.captured.get(AttributeKey.longKey("parent.process.id")))
@@ -415,7 +406,7 @@ class RetryTraceAttributesTest {
 
             assertEquals(HttpStatusCode.OK, client.post("/api/v1/processes/42/retry").status)
 
-            verify { mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), rootProcessId = 7) }
+            verify { mockProcessFactory.create(match { it.rootProcessId == 7 }) }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
             assertEquals(7L, attributes.captured.get(AttributeKey.longKey("root.process.id")))
@@ -469,7 +460,7 @@ class RetryTraceAttributesTest {
 
             assertEquals(HttpStatusCode.OK, client.post("/api/v1/processes/42/resume").status)
 
-            verify { mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), rootProcessId = 7) }
+            verify { mockProcessFactory.create(match { it.rootProcessId == 7 }) }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
             assertEquals(7L, attributes.captured.get(AttributeKey.longKey("root.process.id")))
@@ -523,7 +514,7 @@ class RetryTraceAttributesTest {
             // No root on the row either: the replay starts a flow of its own rather
             // than carrying an id its caller was never entitled to see.
             verify {
-                mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), rootProcessId = null)
+                mockProcessFactory.create(match { it.rootProcessId == null })
             }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
@@ -576,7 +567,7 @@ class RetryTraceAttributesTest {
             assertEquals(HttpStatusCode.OK, client.post("/api/v1/processes/42/resume").status)
 
             verify {
-                mockProcessFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), rootProcessId = null)
+                mockProcessFactory.create(match { it.rootProcessId == null })
             }
             val attributes = slot<Attributes>()
             verify { span.setAllAttributes(capture(attributes)) }
@@ -618,16 +609,10 @@ class RetryTraceAttributesTest {
             // No root on the row either: a replay of a flow's first run starts a flow.
             verify {
                 mockProcessFactory.create(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    parentProcessId = null,
-                    rootProcessId = null,
+                    match {
+                        it.parentProcessId == null &&
+                            it.rootProcessId == null
+                    },
                 )
             }
             val attributes = slot<Attributes>()
@@ -1027,7 +1012,7 @@ class RetryTraceAttributesTest {
             every { oversizedProcess.queryParams } returns mapOf("MR_IID" to secret)
             val processFactory = mockk<ProcessFactory>(relaxed = true)
             every {
-                processFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                processFactory.create(any())
             } returns oversizedProcess
 
             application {
@@ -1100,7 +1085,7 @@ class RetryTraceAttributesTest {
             every { oversizedProcess.queryParams } returns mapOf("MR_IID" to secret)
             val processFactory = mockk<ProcessFactory>(relaxed = true)
             every {
-                processFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                processFactory.create(any())
             } returns oversizedProcess
 
             application {

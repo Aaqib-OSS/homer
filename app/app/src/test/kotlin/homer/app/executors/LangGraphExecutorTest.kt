@@ -3,6 +3,7 @@ package homer.app.executors
 import homer.app.EnvConstants
 import homer.app.config.ExecutionConfig
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecRequest
 import homer.app.infra.LocalShellExecutor
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
@@ -74,29 +75,27 @@ class LangGraphExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command =
-                        listOf(
-                            "python3",
-                            "-m",
-                            "homer_langgraph",
-                            "run",
-                            "--module",
-                            "my_graphs.flow",
-                            "--input-env",
-                            "HMR_LG_INPUT",
-                        ),
-                    stdOut = mockStdOutPath,
-                    stdErr = mockStdErrPath,
-                    stdIn = null,
-                    env = any(),
-                    timeout = 60.seconds,
+                    match {
+                        it.command ==
+                            listOf(
+                                "python3",
+                                "-m",
+                                "homer_langgraph",
+                                "run",
+                                "--module",
+                                "my_graphs.flow",
+                                "--input-env",
+                                "HMR_LG_INPUT",
+                            ) && it.timeout == 60.seconds && it.stdIn == null && it.interruptGrace == null
+                    },
+                    match { it.stdOut == mockStdOutPath && it.stdErr == mockStdErrPath && it.stdOutFilter == null },
                 )
             }
         }
@@ -108,7 +107,7 @@ class LangGraphExecutorTest {
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 100
             every { mockFileOperations.readText(mockStdOutPath) } returns "graph printed s3cr3t oops"
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val secretWorkspace = mockk<Workspace>(relaxed = true)
@@ -128,14 +127,14 @@ class LangGraphExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
             every { mockAppConfig.resolveLangGraphStateDir(owner = "alice") } returns "$stateDir/alice"
 
-            val envSlot = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), capture(envSlot), any())
+                mockShellExecutor.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext.copy(owner = "alice"), mockSpan)
 
-            assertEquals("$stateDir/alice", envSlot.captured[EnvConstants.LG_STATE_DIR])
+            assertEquals("$stateDir/alice", request.captured.env[EnvConstants.LG_STATE_DIR])
         }
 
     @Test
@@ -146,14 +145,14 @@ class LangGraphExecutorTest {
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
-            val argvSlot = slot<List<String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                mockShellExecutor.cmd(capture(argvSlot), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext, mockSpan)
 
-            val argv = argvSlot.captured
+            val argv = request.captured.command
             assertEquals("HMR_LG_INPUT", argv[argv.indexOf("--input-env") + 1], "default inputEnv must be passed")
         }
 
@@ -165,14 +164,14 @@ class LangGraphExecutorTest {
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
-            val argvSlot = slot<List<String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                mockShellExecutor.cmd(capture(argvSlot), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext, mockSpan)
 
-            val argv = argvSlot.captured
+            val argv = request.captured.command
             assertEquals("GRAPH_INPUT", argv[argv.indexOf("--input-env") + 1], "custom inputEnv must be passed")
         }
 
@@ -185,29 +184,27 @@ class LangGraphExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command =
-                        listOf(
-                            "/usr/bin/python3.12",
-                            "-m",
-                            "homer_langgraph",
-                            "run",
-                            "--module",
-                            "g",
-                            "--input-env",
-                            "HMR_LG_INPUT",
-                        ),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = null,
-                    env = any(),
-                    timeout = any(),
+                    match {
+                        it.command ==
+                            listOf(
+                                "/usr/bin/python3.12",
+                                "-m",
+                                "homer_langgraph",
+                                "run",
+                                "--module",
+                                "g",
+                                "--input-env",
+                                "HMR_LG_INPUT",
+                            ) && it.stdIn == null
+                    },
+                    any(),
                 )
             }
         }
@@ -220,16 +217,16 @@ class LangGraphExecutorTest {
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
-            val envSlot = slot<Map<String, String>>()
+            val request = slot<ExecRequest>()
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), capture(envSlot), any())
+                mockShellExecutor.cmd(capture(request), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext, mockSpan)
 
-            assertEquals(stateDir, envSlot.captured["HOMER_LG_STATE_DIR"], "state dir must be injected")
-            assertEquals("value", envSlot.captured["TEST_ENV"], "workspace env must pass through")
-            assertEquals("thread-1", envSlot.captured["HMR_LG_THREAD"], "resume params in env must pass through")
+            assertEquals(stateDir, request.captured.env["HOMER_LG_STATE_DIR"], "state dir must be injected")
+            assertEquals("value", request.captured.env["TEST_ENV"], "workspace env must pass through")
+            assertEquals("thread-1", request.captured.env["HMR_LG_THREAD"], "resume params in env must pass through")
         }
 
     @Test
@@ -241,7 +238,7 @@ class LangGraphExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, executionContext, mockSpan)
@@ -263,7 +260,7 @@ class LangGraphExecutorTest {
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
 
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 3, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             val result = langGraphExecutor.execute(command, executionContext, mockSpan)
@@ -282,20 +279,15 @@ class LangGraphExecutorTest {
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
             every { mockFileOperations.readText(mockStdOutPath) } returns ""
             coEvery {
-                mockShellExecutor.cmd(any(), any(), any(), any(), any(), any(), any())
+                mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
 
             langGraphExecutor.execute(command, stopStepContext, mockSpan)
 
             coVerify {
                 mockShellExecutor.cmd(
-                    command = any(),
-                    stdOut = any(),
-                    stdErr = any(),
-                    stdIn = any(),
-                    env = any(),
-                    timeout = 5.seconds,
-                    interruptGrace = 30.seconds,
+                    match { it.timeout == 5.seconds && it.interruptGrace == 30.seconds },
+                    any(),
                 )
             }
         }

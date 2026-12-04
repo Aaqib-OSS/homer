@@ -5,6 +5,7 @@ import homer.app.infra.coRunCatching
 import homer.app.models.AnswerQuestionRequest
 import homer.app.models.ErrorResponse
 import homer.app.models.QuestionsListResponse
+import homer.app.models.RecordPageRequest
 import homer.app.services.QuestionsService
 import homer.app.toResponse
 import homer.app.toSummary
@@ -52,10 +53,7 @@ private fun Route.questionListRoute(deps: QuestionRouteDeps) {
                 questionsService.page(
                     status = status,
                     processId = processId,
-                    visibleOwner = principal,
-                    visibleAgents = visibleAgentNames(authorizer, agentsService, principal),
-                    offset = offset,
-                    limit = limit,
+                    request = RecordPageRequest(principal, visibleAgentNames(authorizer, agentsService, principal), offset, limit),
                 )
             val dispatches = dispatchService.findByQuestionIds(page.items.map { it.id })
             call.respond(

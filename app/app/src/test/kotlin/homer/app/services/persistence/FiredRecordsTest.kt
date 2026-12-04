@@ -1,5 +1,6 @@
 package homer.app.services.persistence
 
+import homer.app.models.RecordPageRequest
 import kotlinx.coroutines.test.runTest
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -125,11 +126,11 @@ class FiredRecordsTest {
             val mapped = mutableListOf<List<Int>>()
             val toIds = { rows: List<ResultRow> -> rows.map { it[Dispatches.id] }.also { mapped += it } }
 
-            val page = records.page(null, null, "alice", emptySet(), offset = 0, limit = 1, toRecords = toIds)
+            val page = records.page(null, null, RecordPageRequest("alice", emptySet(), offset = 0, limit = 1), toRecords = toIds)
             assertEquals(RecordPage(listOf(third), 2), page)
-            assertEquals(RecordPage(listOf(first), 1), records.page("DONE", null, "alice", emptySet(), 0, 10, toIds))
+            assertEquals(RecordPage(listOf(first), 1), records.page("DONE", null, RecordPageRequest("alice", emptySet(), 0, 10), toIds))
 
-            val pastTheEnd = records.page(null, null, null, null, offset = 3, limit = 10, toRecords = toIds)
+            val pastTheEnd = records.page(null, null, RecordPageRequest(null, null, offset = 3, limit = 10), toRecords = toIds)
             assertEquals(RecordPage(emptyList(), 3), pastTheEnd)
             assertEquals(2, mapped.size)
         }
@@ -141,7 +142,7 @@ class FiredRecordsTest {
             val agentRow = row("DONE", agent = "b")
             val toIds = { rows: List<ResultRow> -> rows.map { it[Dispatches.id] } }
 
-            assertEquals(RecordPage(listOf(agentRow), 1), records.page(null, null, null, setOf("b"), 0, 10, toIds))
-            assertEquals(RecordPage(emptyList(), 0), records.page(null, null, null, emptySet(), 0, 10, toIds))
+            assertEquals(RecordPage(listOf(agentRow), 1), records.page(null, null, RecordPageRequest(null, setOf("b"), 0, 10), toIds))
+            assertEquals(RecordPage(emptyList(), 0), records.page(null, null, RecordPageRequest(null, emptySet(), 0, 10), toIds))
         }
 }

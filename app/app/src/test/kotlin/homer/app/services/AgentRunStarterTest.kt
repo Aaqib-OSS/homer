@@ -275,14 +275,11 @@ class AgentRunStarterTest {
 
         verify {
             processFactory.create(
-                agent = agent,
-                queryParams = any(),
-                parentContext = any(),
-                invocationChain = listOf("child"),
-                ancestorLockKeys = any(),
-                owner = any(),
-                extraSecretInputKeys = any(),
-                parentProcessId = 7,
+                match {
+                    it.agent == agent &&
+                        it.invocationChain == listOf("child") &&
+                        it.parentProcessId == 7
+                },
             )
         }
         val attributes = slot<Attributes>()
@@ -326,15 +323,12 @@ class AgentRunStarterTest {
 
         verify {
             processFactory.create(
-                agent = agent,
-                queryParams = any(),
-                parentContext = any(),
-                invocationChain = listOf("child"),
-                ancestorLockKeys = any(),
-                owner = any(),
-                extraSecretInputKeys = any(),
-                parentProcessId = 7,
-                rootProcessId = 3,
+                match {
+                    it.agent == agent &&
+                        it.invocationChain == listOf("child") &&
+                        it.parentProcessId == 7 &&
+                        it.rootProcessId == 3
+                },
             )
         }
         val attributes = slot<Attributes>()
@@ -563,19 +557,7 @@ class AgentRunStarterTest {
             // The same rendered value goes to the row, so the pre-flight gate and the
             // authoritative check inside the INSERT cannot scope differently.
             verify {
-                processFactory.create(
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    any(),
-                    "mr-1",
-                )
+                processFactory.create(match { it.cooldownKey == "mr-1" })
             }
         }
 
@@ -632,7 +614,7 @@ class AgentRunStarterTest {
                 )
             }
             verify(exactly = 0) {
-                processFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                processFactory.create(any())
             }
             coVerify(exactly = 0) { processExecutor.execute(any(), any()) }
         }
@@ -669,7 +651,7 @@ class AgentRunStarterTest {
             assertTrue(e.message!!.contains("{{MR}}"), e.message!!)
             assertTrue(!e.message!!.contains("s3cr3t-value"), e.message!!)
             verify(exactly = 0) {
-                processFactory.create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                processFactory.create(any())
             }
             coVerify(exactly = 0) { processExecutor.execute(any(), any()) }
         }

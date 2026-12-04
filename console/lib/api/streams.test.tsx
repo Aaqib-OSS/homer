@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient } from '@tanstack/react-query';
 
 // Capture the handlers passed to openStream so the test can drive
 // log.chunk / log.end events synchronously.
@@ -14,6 +14,7 @@ vi.mock('./sse', () => ({
 
 import { useAgentReloadStream, useProcessLogStream, useProcessStatusStream, type LogStreamState } from './streams';
 import { queryKeys } from './queries';
+import { renderWithProviders } from '@/test/render';
 
 describe('useProcessStatusStream', () => {
   // Animation frames run only when a test calls nextFrame, so a test decides which
@@ -58,11 +59,7 @@ describe('useProcessStatusStream', () => {
     });
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
-    render(
-      <QueryClientProvider client={qc}>
-        <StatusHarness />
-      </QueryClientProvider>
-    );
+    renderWithProviders(<StatusHarness />, { client: qc });
     if (!captured) throw new Error('openStream not called');
 
     act(() => captured!.onEvent('process.status', { processId: 7 }));
@@ -82,11 +79,7 @@ describe('useProcessStatusStream', () => {
     });
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
-    const { unmount } = render(
-      <QueryClientProvider client={qc}>
-        <StatusHarness />
-      </QueryClientProvider>
-    );
+    const { unmount } = renderWithProviders(<StatusHarness />, { client: qc });
     if (!captured) throw new Error('openStream not called');
     const keys = () => invalidate.mock.calls.map((c) => c[0]?.queryKey);
     return {
@@ -208,11 +201,7 @@ describe('useProcessStatusStream', () => {
     qc.setQueryData(['flow-summary', 1], flow(11));
     qc.setQueryData(['flow-summary', 2], flow(21));
     qc.setQueryData(['flow-summary', 3], { processes: [], total: 0, offset: 0, limit: 100 });
-    render(
-      <QueryClientProvider client={qc}>
-        <StatusHarness />
-      </QueryClientProvider>
-    );
+    renderWithProviders(<StatusHarness />, { client: qc });
     const invalidated = (root: number) => qc.getQueryState(['flow-summary', root])?.isInvalidated;
 
     // A run the summary already lists.
@@ -235,11 +224,7 @@ describe('useProcessStatusStream', () => {
     // A summary the list mounted but whose first fetch has not resolved: it is in
     // the cache with no data, so the predicate must not dereference it.
     qc.getQueryCache().build(qc, { queryKey: queryKeys.flowSummary(9) });
-    render(
-      <QueryClientProvider client={qc}>
-        <StatusHarness />
-      </QueryClientProvider>
-    );
+    renderWithProviders(<StatusHarness />, { client: qc });
     if (!captured) throw new Error('openStream not called');
 
     act(() => captured!.onEvent('process.cmd', { processId: 11 }));
@@ -314,11 +299,7 @@ describe('useProcessStatusStream', () => {
 
   it('subscribes to the process status stream URL', () => {
     openStreamMock.mockReturnValue(() => {});
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <StatusHarness />
-      </QueryClientProvider>
-    );
+    renderWithProviders(<StatusHarness />);
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes');
   });
@@ -417,11 +398,7 @@ describe('useAgentReloadStream', () => {
     });
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, 'invalidateQueries');
-    render(
-      <QueryClientProvider client={qc}>
-        <ReloadHarness />
-      </QueryClientProvider>
-    );
+    renderWithProviders(<ReloadHarness />, { client: qc });
     if (!captured) throw new Error('openStream not called');
     return {
       emit: (name: string, data: unknown) => act(() => captured!.onEvent(name, data)),
@@ -462,11 +439,7 @@ describe('useAgentReloadStream', () => {
 
   it('subscribes to the agent reload stream URL', () => {
     openStreamMock.mockReturnValue(() => {});
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ReloadHarness />
-      </QueryClientProvider>
-    );
+    renderWithProviders(<ReloadHarness />);
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/agents');
   });

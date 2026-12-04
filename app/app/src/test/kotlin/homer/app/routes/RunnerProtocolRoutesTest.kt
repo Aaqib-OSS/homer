@@ -3,6 +3,8 @@ package homer.app.routes
 import homer.app.EnvConstants
 import homer.app.apiJson
 import homer.app.configureStatusPages
+import homer.app.infra.ExecOutput
+import homer.app.infra.ExecRequest
 import homer.app.infra.WorkspaceConfig
 import homer.app.models.RunnerConfig
 import homer.app.models.RunnerFilter
@@ -1036,7 +1038,15 @@ class RunnerProtocolRoutesTest {
             val out = tmp.resolve("cmd_0.out")
             val err = tmp.resolve("cmd_0.err")
             coroutineScope {
-                val cmd = async(Dispatchers.Default) { runCatching { session.shell.cmd(listOf("echo"), out, err, timeout = 30.seconds) } }
+                val cmd =
+                    async(Dispatchers.Default) {
+                        runCatching {
+                            session.shell.cmd(
+                                ExecRequest(command = listOf("echo"), timeout = 30.seconds),
+                                ExecOutput(stdOut = out, stdErr = err),
+                            )
+                        }
+                    }
                 delay(100)
                 val op =
                     apiJson.decodeFromString(
@@ -1173,7 +1183,13 @@ class RunnerProtocolRoutesTest {
             val out = tmp.resolve("cmd_0.out")
             val err = tmp.resolve("cmd_0.err")
             coroutineScope {
-                val cmd = async(Dispatchers.Default) { session.shell.cmd(listOf("echo"), out, err, timeout = 30.seconds) }
+                val cmd =
+                    async(Dispatchers.Default) {
+                        session.shell.cmd(
+                            ExecRequest(command = listOf("echo"), timeout = 30.seconds),
+                            ExecOutput(stdOut = out, stdErr = err),
+                        )
+                    }
                 delay(100)
                 val op = nextOp(sid) as RunnerOp.Cmd
 
@@ -1228,7 +1244,13 @@ class RunnerProtocolRoutesTest {
             val out = tmp.resolve("cmd_0.out")
             val err = tmp.resolve("cmd_0.err")
             coroutineScope {
-                val cmd = async(Dispatchers.Default) { session.shell.cmd(listOf("echo"), out, err, timeout = 30.seconds) }
+                val cmd =
+                    async(Dispatchers.Default) {
+                        session.shell.cmd(
+                            ExecRequest(command = listOf("echo"), timeout = 30.seconds),
+                            ExecOutput(stdOut = out, stdErr = err),
+                        )
+                    }
                 delay(100)
                 val op = nextOp(sid) as RunnerOp.Cmd
 
@@ -1405,7 +1427,13 @@ class RunnerProtocolRoutesTest {
             val out = tmp.resolve("cmd_0.out")
             val err = tmp.resolve("cmd_0.err")
             coroutineScope {
-                val cmd = async(Dispatchers.Default) { session.shell.cmd(listOf("echo"), out, err, timeout = 30.seconds) }
+                val cmd =
+                    async(Dispatchers.Default) {
+                        session.shell.cmd(
+                            ExecRequest(command = listOf("echo"), timeout = 30.seconds),
+                            ExecOutput(stdOut = out, stdErr = err),
+                        )
+                    }
                 delay(100)
                 val op = nextOp(sid) as RunnerOp.Cmd
                 now += 5_000
@@ -1452,7 +1480,15 @@ class RunnerProtocolRoutesTest {
             val out = tmp.resolve("cmd_0.out")
             val err = tmp.resolve("cmd_0.err")
             coroutineScope {
-                val cmd = async(Dispatchers.Default) { runCatching { session.shell.cmd(listOf("echo"), out, err, timeout = 30.seconds) } }
+                val cmd =
+                    async(Dispatchers.Default) {
+                        runCatching {
+                            session.shell.cmd(
+                                ExecRequest(command = listOf("echo"), timeout = 30.seconds),
+                                ExecOutput(stdOut = out, stdErr = err),
+                            )
+                        }
+                    }
                 delay(100)
                 val op = nextOp(sid) as RunnerOp.Cmd
 

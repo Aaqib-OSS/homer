@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ArtifactPickerDialog } from './artifact-picker-dialog';
 import { homerApi } from '@/lib/api/client';
 import type { ArtifactListing } from '@/types/homer';
+import { renderWithProviders } from '@/test/render';
 
 const NOW = 1_700_000_000;
 
@@ -13,13 +13,10 @@ function listing(files: ArtifactListing['files']): ArtifactListing {
 }
 
 function renderDialog(open = true) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onOpenChange = vi.fn();
   const onSelect = vi.fn();
-  render(
-    <QueryClientProvider client={client}>
-      <ArtifactPickerDialog processId={7} open={open} onOpenChange={onOpenChange} onSelect={onSelect} />
-    </QueryClientProvider>,
+  const { client } = renderWithProviders(
+    <ArtifactPickerDialog processId={7} open={open} onOpenChange={onOpenChange} onSelect={onSelect} />,
   );
   return { client, onOpenChange, onSelect };
 }

@@ -16,6 +16,7 @@ import homer.app.infra.LlmCostResolver
 import homer.app.infra.OtelTelemetryService
 import homer.app.infra.ProcessJobRegistry
 import homer.app.infra.ResultToEnvMapper
+import homer.app.infra.RunLineage
 import homer.app.infra.SecretRedactor
 import homer.app.infra.WhenEvaluator
 import homer.app.infra.Workspace
@@ -159,11 +160,9 @@ class DebugAgentRunner(
                 // them into secretEnvNames for every redactor built from this config.
                 sysEnvBackedGlobalEnvNames = appConfig.sysEnvBackedGlobalEnvNames,
             ).createWorkspaceConfig(
-                processId = 0,
-                agentEnv = agent.env,
-                lockKeyTemplate = agent.lockStrategy.key,
+                lineage = RunLineage(processId = 0),
+                agent = agent.copy(workspace = agent.workspace.copy(cleanAfterFinish = !keepWorkspace)),
                 queryParams = inputMap,
-                workspaceAgentConfig = agent.workspace.copy(cleanAfterFinish = !keepWorkspace),
                 // Same union as the run path (`Process.execute`): declared `secret: true` inputs and `@SYSENV:`-sourced
                 // env values are screened. CWE-532.
                 secretEnvNames = agent.secretEnvNames + agent.sysEnvBackedEnvNames,

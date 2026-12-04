@@ -454,12 +454,18 @@ the lock alone, so they carry no attributions.
 
 #### Apache License, Version 2.0
 
+- **@playwright/test** 1.65.1 — https://playwright.dev
+  - Copyright (c) Microsoft Corporation
 - **@swc/helpers** 0.5.23 — https://swc.rs
   - Copyright 2024 SWC contributors.
 - **baseline-browser-mapping** 2.11.28 — https://github.com/web-platform-dx/baseline-browser-mapping
 - **class-variance-authority** 0.7.1 — https://github.com/joe-bell/cva#readme
   - Copyright 2022 Joe Bell
 - **detect-libc** 2.1.2 — https://github.com/lovell/detect-libc
+- **playwright-core** 1.65.1 — https://playwright.dev
+  - Copyright (c) Microsoft Corporation
+- **playwright** 1.65.1 — https://playwright.dev
+  - Copyright (c) Microsoft Corporation
 
 #### CC-BY-4.0
 

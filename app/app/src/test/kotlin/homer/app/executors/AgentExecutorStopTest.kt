@@ -7,6 +7,7 @@ import homer.app.config.ExecutionConfig
 import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
 import homer.app.infra.SecretRedactor
 import homer.app.models.Agent
 import homer.app.models.Command
@@ -398,9 +399,13 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
                 )
             // The `when:` predicate evaluates false through the shell — and the evaluation itself
             // outlives the soft deadline, which is read again before the next step starts.
-            coEvery { mockShell.cmd(any(), any(), any(), any(), any(), any()) } answers {
+            coEvery { mockShell.cmd(any(), any()) } answers {
                 outliveUntil(soft)
-                TestFixtures.mockCommandResult(exitCode = 1, stdOut = arg(1), stdErr = arg(2))
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
             }
             val stops = mutableListOf<RunStop>()
             coEvery { mockProcessManager.setStop(any(), capture(stops)) } just Runs

@@ -7,11 +7,14 @@ import homer.app.configureServer
 import homer.app.fixtures.eventually
 import homer.app.fixtures.send
 import homer.app.infra.PasswordVerifier
+import homer.app.infra.RunLineage
 import homer.app.infra.SecretRedactor
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.models.Agent
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.LangfuseConfig
+import homer.app.models.LockStrategy
 import homer.app.models.McpServerConfig
 import homer.app.models.NewRunRecord
 import homer.app.models.OpenTelemetryExport
@@ -61,7 +64,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import ch.qos.logback.classic.Logger as LogbackLogger
-import homer.app.models.Workspace as WorkspaceAgentConfig
 import java.util.logging.Handler as JulHandler
 import java.util.logging.Level as JulLevel
 import java.util.logging.LogRecord as JulLogRecord
@@ -212,11 +214,9 @@ class SecretRedactionCanaryTest {
             // this is the proof that it is a live needle rather than a config line nothing read.
             val workspace =
                 app.get<WorkspaceConfigFactory>().createWorkspaceConfig(
-                    processId = canary.processId,
-                    agentEnv = emptyMap(),
-                    lockKeyTemplate = "lock",
+                    lineage = RunLineage(processId = canary.processId),
+                    agent = Agent(name = "canary", commands = emptyList(), lockStrategy = LockStrategy(key = "lock")),
                     queryParams = emptyMap(),
-                    workspaceAgentConfig = WorkspaceAgentConfig(),
                 )
             assertEquals(sysEnvCanary, workspace.env[SYSENV_KEY], "the SYSENV canary must reach the run's env")
             assertTrue(SYSENV_KEY in workspace.secretEnvNames, "an @SYSENV-backed global declares its value secret")

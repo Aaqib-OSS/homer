@@ -71,53 +71,92 @@ class LlmTelemetryService(
             logger.warn("Adapter flagged an LLM event as malformed (may indicate a CLI schema change); raw: {}", redactor.redact(it))
         }
         val spans = linkedMapOf<String, LlmSpanData>()
-        var completionStart = Instant.now()
-        var seen: SeenModel? = null
-        // Claude also emits model-less SessionStarts (a `system/hook_*` line before `init`, and one off the result line):
-        // only the first one with a model sets the parent metadata and logs, and a model-less one never blocks it.
-        var sessionStartSeen = false
         val turnEnds = stream.events.filterIsInstance<LlmEvent.TurnEnd>()
         val turnCosts = LlmTurnCosts.allocate(turnEnds, resolvedCostUsd)
-        var turnIndex = 0
         logger.info("Processing ${stream.events.size} LLM events for Langfuse")
+        var state = EventState()
         for (event in stream.events) {
-            completionStart = completionStart.plusSeconds(1)
-            when (event) {
-                is LlmEvent.SessionStart -> {
-                    sessionStartSeen = onSessionStart(event, sessionStartSeen, parentSpan)
-                    seen = seenFromSession(seen, event)
-                }
-
-                is LlmEvent.AssistantMessage -> {
-                    seen = onAssistantMessage(event, seen, spans, completionStart)
-                }
-
-                is LlmEvent.ToolCall -> {
-                    spans[event.id] = toolCallSpan(event, seen, completionStart)
-                    logger.info("Tool called: id={}, name={}", event.id, event.name)
-                }
-
-                is LlmEvent.ToolResult -> {
-                    spans[event.id]?.let { spans[event.id] = it.copy(output = event.output) }
-                }
-
-                is LlmEvent.TurnEnd -> {
-                    handleTurnEnd(event, seen, spans, parentSpan, prompt, completionStart, redactor, step, turnCosts[turnIndex++])
-                }
-
-                is LlmEvent.TransientError -> {
-                    parentSpan.addEvent("llm.transient_error")
-                    logger.warn("LLM transient error: {}", redactor.redact(event.message))
-                }
-            }
+            state = onEvent(event, state, spans, parentSpan, prompt, redactor, step, turnCosts)
         }
         parentSpan.setAttribute("telemetry.llm.ignored_events", stream.ignored)
         parentSpan.setAttribute("telemetry.llm.malformed_events", stream.malformed)
         // A resolved charge with no turn end to carry it still gets a generation.
         resolvedCostUsd?.takeIf { turnEnds.isEmpty() }?.let { unattributedCost ->
-            emitNoResultGeneration(step, prompt, seen, unattributedCost, parentSpan, redactor)
+            emitNoResultGeneration(step, prompt, state.seen, unattributedCost, parentSpan, redactor)
         }
         spanEmitter.emitGenerationSpans(spans, parentSpan, redactor)
+    }
+
+    /** The loop-local scalars one LLM event can change, carried through [onEvent]. */
+    private data class EventState(
+        val seen: SeenModel? = null,
+        // Claude also emits model-less SessionStarts (a `system/hook_*` line before `init`, and one off the result
+        // line): only the first one with a model sets the parent metadata and logs, and a model-less one never blocks it.
+        val sessionStartSeen: Boolean = false,
+        val completionStart: Instant = Instant.now(),
+        val turnIndex: Int = 0,
+    )
+
+    /** Spans and logs one [event]; one synthetic second per event keeps the spans' start order stable. */
+    private fun onEvent(
+        event: LlmEvent,
+        state: EventState,
+        spans: MutableMap<String, LlmSpanData>,
+        parentSpan: Span,
+        prompt: String,
+        redactor: SecretRedactor,
+        step: LlmStepInfo,
+        turnCosts: List<Double?>,
+    ): EventState {
+        val completionStart = state.completionStart.plusSeconds(1)
+        when (event) {
+            is LlmEvent.SessionStart -> {
+                val sessionStartSeen = onSessionStart(event, state.sessionStartSeen, parentSpan)
+                return state.copy(
+                    sessionStartSeen = sessionStartSeen,
+                    seen = seenFromSession(state.seen, event),
+                    completionStart = completionStart,
+                )
+            }
+
+            is LlmEvent.AssistantMessage -> {
+                return state.copy(
+                    seen = onAssistantMessage(event, state.seen, spans, completionStart),
+                    completionStart = completionStart,
+                )
+            }
+
+            is LlmEvent.ToolCall -> {
+                spans[event.id] = toolCallSpan(event, state.seen, completionStart)
+                logger.info("Tool called: id={}, name={}", event.id, event.name)
+            }
+
+            is LlmEvent.ToolResult -> {
+                applyToolResult(event, spans)
+            }
+
+            // The prompt is already the generation span's `langfuse.observation.input` (ADR-0070).
+            is LlmEvent.Prompt -> {}
+
+            is LlmEvent.TurnEnd -> {
+                handleTurnEnd(event, state.seen, spans, parentSpan, prompt, completionStart, redactor, step, turnCosts[state.turnIndex])
+                return state.copy(turnIndex = state.turnIndex + 1, completionStart = completionStart)
+            }
+
+            is LlmEvent.TransientError -> {
+                parentSpan.addEvent("llm.transient_error")
+                logger.warn("LLM transient error: {}", redactor.redact(event.message))
+            }
+        }
+        return state.copy(completionStart = completionStart)
+    }
+
+    /** A tool result's output lands on the span its call opened. */
+    private fun applyToolResult(
+        event: LlmEvent.ToolResult,
+        spans: MutableMap<String, LlmSpanData>,
+    ) {
+        spans[event.id]?.let { spans[event.id] = it.copy(output = event.output) }
     }
 
     /** The model seen so far, else the one [event] names — the first SessionStart with a model wins. */
