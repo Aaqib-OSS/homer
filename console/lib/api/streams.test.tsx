@@ -513,6 +513,18 @@ describe('useProcessLogStream', () => {
     expect(read().content.length).toBeLessThanOrEqual(MAX_LOG_BUFFER_CHARS);
   });
 
+  it('does not mark truncated when the buffer fills exactly to the cap', () => {
+    const { emit, read } = mountAndCapture();
+    const chunk = 'x'.repeat(MAX_LOG_CHUNK_CHARS); // 16 × 256 Ki = 4 Mi exactly
+    for (let i = 0; i < MAX_LOG_BUFFER_CHARS / chunk.length; i += 1) emit('log.chunk', { content: chunk });
+
+    nextFrame();
+
+    expect(read().content.length).toBe(MAX_LOG_BUFFER_CHARS);
+    expect(read().truncated).toBe(false);
+    expect(read().offset).toBe(MAX_LOG_BUFFER_CHARS);
+  });
+
   it('cuts a single chunk larger than the chunk cap to its tail and still counts its bytes', () => {
     const { emit, read } = mountAndCapture();
     const huge = 'x'.repeat(MAX_LOG_CHUNK_CHARS + 10);

@@ -342,8 +342,10 @@ cover: the raw `log.chunk` tail and the artifact body behind the output tabs (AD
   chunk at most `MAX_LOG_CHUNK_CHARS`, dropping the oldest past the cap at a line boundary — or, when the
   only boundary is the content's end, at a whole character — and sets a `truncated` flag the view renders
   as a "truncated — download for the full output" note. The `offset` still counts every byte, so the
-  `Last-Event-ID` resume contract is unchanged. Chunks accumulate and publish to React state at most once
-  per animation frame, re-tailing the buffer once per frame rather than once per event.
+  `Last-Event-ID` resume contract is unchanged. Chunks accumulate and publish to React state once per
+  animation frame, re-tailing the buffer per frame rather than per event; a push that would overflow the
+  buffer folds and publishes synchronously instead, so the cap holds even where no frame runs (hidden
+  tab), at the cost of several publishes per frame while a stream floods.
 - **Artifact view (CWE-400).** `fetchArtifactContent` reads at most `MAX_ARTIFACT_VIEW_BYTES` of the body
   incrementally, cancels the reader at the cap, and aborts past `ARTIFACT_VIEW_TIMEOUT_MS` with an error
   that states the limit only. The JSON tree parses at most `MAX_TREE_VIEW_CHARS` of what the raw view

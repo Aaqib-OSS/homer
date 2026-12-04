@@ -169,7 +169,11 @@ interface LogBuffer {
   dispose(): void;
 }
 
-/** Mutable log buffer published through `publish` at most once per animation frame. */
+/**
+ * Mutable log buffer published through `publish`: the normal path batches to once per
+ * animation frame, but a push that would overflow the buffer folds and publishes
+ * synchronously, so the cap holds even where no frame runs (a hidden tab).
+ */
 function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
   let content = '';
   let offset = 0;
@@ -217,7 +221,8 @@ function createLogBuffer(publish: (state: LogStreamState) => void): LogBuffer {
 
 /**
  * Tails `GET /stream/processes/:id/logs` for one command. The buffer keeps only a
- * capped tail; state publishes at most once per animation frame (CWE-400, ADR-0070).
+ * capped tail; state publishes once per animation frame, or synchronously as soon as a
+ * push would overflow the cap (CWE-400, ADR-0070).
  */
 export function useProcessLogStream({
   processId,
