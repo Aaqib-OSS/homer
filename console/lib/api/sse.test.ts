@@ -199,20 +199,30 @@ describe('openStream', () => {
   });
 
   it('reports open → retrying → dead as the retry budget is spent', () => {
-    const states: StreamState[] = [];
+    const changes: { state: StreamState; reconnectable: boolean }[] = [];
     let captured: CapturedOpts | undefined;
     fetchEventSourceMock.mockImplementation((_url, opts) => {
       captured = opts as CapturedOpts;
       return Promise.resolve();
     });
-    open('/api/v1/stream/processes', { onEvent: () => {}, onStateChange: (s) => states.push(s) });
+    open('/api/v1/stream/processes', {
+      onEvent: () => {},
+      onStateChange: (s, opts) => changes.push({ state: s, reconnectable: opts.reconnectable }),
+    });
 
-    expect(states).toEqual(['open']);
+    expect(changes).toEqual([{ state: 'open', reconnectable: true }]);
     const transient = new Error('boom');
     for (let i = 0; i < 10; i++) captured!.onerror(transient);
-    expect(states).toEqual(['open', 'retrying']);
+    expect(changes).toEqual([
+      { state: 'open', reconnectable: true },
+      { state: 'retrying', reconnectable: true },
+    ]);
     expect(() => captured!.onerror(transient)).toThrow();
-    expect(states).toEqual(['open', 'retrying', 'dead']);
+    expect(changes).toEqual([
+      { state: 'open', reconnectable: true },
+      { state: 'retrying', reconnectable: true },
+      { state: 'dead', reconnectable: true },
+    ]);
   });
 
   it('handles the rejected fetchEventSource promise instead of leaving it unhandled', async () => {
