@@ -74,32 +74,17 @@ private fun Route.processListRoute(deps: ProcessRouteDeps) {
 private fun Route.processStatusRoute(deps: ProcessRouteDeps) {
     with(deps) {
         get("/status/{processId}") {
-            val processId = call.parameters["processId"]?.toIntOrNull()
-
-            if (processId == null) {
-                throw QueryParamValidationException("Invalid process ID")
-            }
-
-            val processInfo = processManager.getProcessInfo(processId)
-            if (processInfo == null) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
-
+            val processId = call.processIdParameter("processId")
             val principal = call.principalName()
-            if (!authorizer.canSee(principal, processInfo.owner, processInfo.agentName)) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
+
+            val processInfo = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
 
             val openQuestions = questionsService.openCountByProcess()[processId] ?: 0
             // Same root-visibility gate as /status/all: a root the caller cannot open is dropped (CWE-200, ADR-0058).
             val rootVisible =
                 processInfo.rootProcessId
-                    ?.let { rootId ->
-                        val root = processManager.getProcessInfo(rootId)
-                        root != null && authorizer.canSee(principal, root.owner, root.agentName)
-                    } ?: true
+                    ?.let { rootId -> authorizedProcess(processManager, authorizer, principal, rootId, ProcessAccess.SEE) != null }
+                    ?: true
             val holderVisible = holderRunVisible(processInfo, principal)
             val latestCommandArtifacts =
                 if (processInfo.currentCommand != null) {
@@ -151,22 +136,8 @@ private suspend fun ProcessRouteDeps.holderRunVisible(
 private fun Route.processKillRoute(deps: ProcessRouteDeps) {
     with(deps) {
         delete("/kill/{processId}") {
-            val processId = call.parameters["processId"]?.toIntOrNull()
-
-            if (processId == null) {
-                throw QueryParamValidationException("Invalid process ID")
-            }
-
-            val info = processManager.getProcessInfo(processId)
-            if (info == null) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@delete
-            }
-
-            if (!authorizer.canControl(call.principalName(), info.owner, info.agentName)) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@delete
-            }
+            val processId = call.processIdParameter("processId")
+            authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.CONTROL) ?: return@delete
 
             processManager.killProcess(processId)
             call.respond(ProcessStatusResponse(status = processManager.getProcessStatus(processId).name))
@@ -180,17 +151,7 @@ private fun Route.artifactRoute(deps: ProcessRouteDeps) {
         get("/artifacts") {
             val (processId, validatedPath) = artifactQuery(call)
 
-            // Get process info
-            val processInfo = processManager.getProcessInfo(processId)
-            if (processInfo == null) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
-
-            if (!authorizer.canSee(call.principalName(), processInfo.owner, processInfo.agentName)) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
+            val processInfo = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
 
             // Resolve artifact path
             val artifactPath =
@@ -237,16 +198,7 @@ private fun Route.artifactListRoute(deps: ProcessRouteDeps) {
                 throw QueryParamValidationException("Invalid or missing processId parameter")
             }
 
-            val info = processManager.getProcessInfo(processId)
-            if (info == null) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
-
-            if (!authorizer.canSee(call.principalName(), info.owner, info.agentName)) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
+            authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
 
             artifactService.listArtifacts(processId).fold(
                 onSuccess = { listing -> call.respond(listing) },

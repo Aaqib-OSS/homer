@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Changed: every process route answers one fixed `404` body and one fixed `400` body** — A run the caller may not see now reads exactly like a run that does not exist, `Process not found`, and a non-numeric process id reads `Invalid process ID`; status codes are unchanged. See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer

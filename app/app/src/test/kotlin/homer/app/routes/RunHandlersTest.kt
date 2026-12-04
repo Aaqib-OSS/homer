@@ -1,5 +1,6 @@
 package homer.app.routes
 
+import homer.app.HomerHeaders
 import homer.app.apiJson
 import homer.app.configureStatusPages
 import homer.app.exceptions.CostCapExceededException
@@ -22,6 +23,7 @@ import homer.app.models.ProcessStatus
 import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.CostMeter
+import homer.app.services.ProcessManager
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -34,6 +36,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -53,9 +56,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleRetry] and [handleResume]
- * — mounted on a bare route over a real [AgentRunStarter]: input resolution and schema validation,
- * the invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
+ * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleRetry], [handleResume] and the
+ * parent-process header — mounted on a bare route over a real [AgentRunStarter]: input resolution, the
+ * invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
  */
 class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentExecution Tests (with the retry / resume cost-cap preflight) ==========
@@ -958,5 +961,41 @@ class RunHandlersTest : ApiRouteTestBase() {
                 }
 
             assertNotEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        }
+
+    // ========== the optional X-Homer-Parent-Process-Id header (ADR-0058) ==========
+
+    @Test
+    fun `the parent-process header resolves a visible parent and answers a missing one 422`() =
+        testApplication {
+            val parent = ProcessInfo(id = 7, status = ProcessStatus.FINISHED, agentName = "deploy", owner = "alice")
+            val processManager =
+                mockk<ProcessManager>(relaxed = true) {
+                    coEvery { getProcessInfo(7) } returns parent
+                    coEvery { getProcessInfo(999) } returns null
+                }
+            // Unsecured mode, as the rest of this class: every check passes, so the header is the only variable.
+            val authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false)
+            application {
+                install(ContentNegotiation) { json(apiJson) }
+                configureStatusPages()
+                routing {
+                    get("/probe") {
+                        val resolved = resolveParentProcessHeader(call, processManager, authorizer)
+                        call.respondText(resolved?.id?.toString() ?: "none")
+                    }
+                }
+            }
+
+            val visible = client.get("/probe") { header(HomerHeaders.PARENT_PROCESS_ID, "7") }
+            val absent = client.get("/probe") { header(HomerHeaders.PARENT_PROCESS_ID, "999") }
+            val malformed = client.get("/probe") { header(HomerHeaders.PARENT_PROCESS_ID, "abc") }
+            val unset = client.get("/probe")
+
+            assertEquals("7", visible.bodyAsText())
+            assertEquals(HttpStatusCode.UnprocessableEntity, absent.status)
+            assertContains(absent.bodyAsText(), "Parent process 999 not found")
+            assertEquals(HttpStatusCode.BadRequest, malformed.status)
+            assertEquals("none", unset.bodyAsText())
         }
 }

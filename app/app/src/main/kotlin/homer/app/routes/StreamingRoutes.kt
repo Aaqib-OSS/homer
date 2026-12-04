@@ -365,8 +365,8 @@ private suspend fun ApplicationCall.canSeeStreamedProcess(
     processManager: ProcessManager,
     authorizer: Authorizer,
 ): Boolean {
-    val info = processManager.getProcessInfo(processId)
-    if (info == null || !authorizer.canSee(principal<UserIdPrincipal>()?.name, info.owner, info.agentName)) {
+    val info = authorizedProcess(processManager, authorizer, principal<UserIdPrincipal>()?.name, processId, ProcessAccess.SEE)
+    if (info == null) {
         respond(HttpStatusCode.NotFound)
         return false
     }

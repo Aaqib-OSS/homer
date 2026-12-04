@@ -40,8 +40,8 @@ import kotlin.test.assertFailsWith
 
 /**
  * The `RunRoutes` endpoints: `POST /agent/{agentName}` and `POST /processes/{id}/retry` through the
- * real [apiV1Routes], including the shutdown drain's `503` (ADR-0102), and [langGraphThreadToResume],
- * the LangGraph preconditions of `POST /api/v1/processes/{id}/resume`.
+ * real [apiV1Routes], including the shutdown drain's `503` (ADR-0102), and the LangGraph state and
+ * preconditions of `GET /processes/{id}/langgraph` and `POST /processes/{id}/resume`.
  */
 class RunRoutesTest : ApiRouteTestBase() {
     private val source = ProcessInfo(id = 7, status = ProcessStatus.FAILED, agentName = "graph")
@@ -213,7 +213,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             val response = client.post("/api/v1/processes/not-a-number/retry")
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
-            assertEquals("Invalid process id", response.errorMsg())
+            assertEquals("Invalid process ID", response.errorMsg())
         }
 
     @Test
@@ -225,7 +225,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             val response = client.post("/api/v1/processes/999/retry")
 
             assertEquals(HttpStatusCode.NotFound, response.status)
-            assertEquals("Process 999 not found", response.errorMsg())
+            assertEquals("Process not found", response.errorMsg())
         }
 
     @Test
@@ -311,5 +311,21 @@ class RunRoutesTest : ApiRouteTestBase() {
                 )
             }
             coVerify { mockProcessExecutor.execute(fakeProcess, any()) }
+        }
+
+    // ========== GET /processes/{id}/langgraph Tests ==========
+
+    @Test
+    fun `GET langgraph answers a visible run whose agent still exists but has no run state 404`() =
+        testApplication {
+            coEvery { mockProcessManager.getProcessInfo(7) } returns source
+            every { mockAgentsService.agents } returns mapOf("graph" to langGraphAgent)
+            coEvery { service.status(source, langGraphAgent, false) } returns null
+            mountWithServiceMocks { every { langGraphRunStatusService } returns service }
+
+            val response = client.get("/api/v1/processes/7/langgraph")
+
+            assertEquals(HttpStatusCode.NotFound, response.status)
+            assertEquals("Process 7 has no LangGraph run state", response.errorMsg())
         }
 }
