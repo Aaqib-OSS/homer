@@ -126,7 +126,7 @@ class LlmHarnessExecutorTest {
         every { resolver.configured } returns false
         span = TestFixtures.mockSpan()
         coEvery { langfuse.compilePrompt(any(), any()) } answers { firstArg() }
-        coEvery { telemetry.process(any(), any(), any(), any(), any(), any()) } just Runs
+        coEvery { telemetry.process(any(), any(), any()) } just Runs
 
         context =
             ExecutionContext(
@@ -352,7 +352,7 @@ class LlmHarnessExecutorTest {
 
             newExecutor(FakeHarness(terminalExit = 7)).execute(claude(), context, span)
 
-            coVerify(exactly = 1) { telemetry.process(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { telemetry.process(any(), any(), any()) }
         }
 
     @Test
@@ -362,14 +362,14 @@ class LlmHarnessExecutorTest {
 
             executor.execute(claude(), context, span)
 
-            coVerify(exactly = 1) { telemetry.process(match { it.events.isNotEmpty() }, any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { telemetry.process(match { it.events.isNotEmpty() }, any(), any()) }
         }
 
     @Test
     fun `a cancellation during the telemetry hand-off propagates instead of returning the result`() =
         runTest {
             stubShellExit(1)
-            coEvery { telemetry.process(any(), any(), any(), any(), any(), any()) } throws CancellationException("killed")
+            coEvery { telemetry.process(any(), any(), any()) } throws CancellationException("killed")
 
             assertThrows<CancellationException> { executor.execute(claude(), context, span) }
 
@@ -380,7 +380,7 @@ class LlmHarnessExecutorTest {
     fun `a telemetry failure during the hand-off is recorded on the span and the result still returns`() =
         runTest {
             stubShellExit(0)
-            coEvery { telemetry.process(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("sink down")
+            coEvery { telemetry.process(any(), any(), any()) } throws IllegalStateException("sink down")
 
             assertEquals(0, executor.execute(claude(), context, span).exitCode)
 
@@ -397,7 +397,7 @@ class LlmHarnessExecutorTest {
             assertEquals(137, executor.execute(claude(), context, span).exitCode)
 
             coVerify(exactly = 1) {
-                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.SessionStart } }, any(), any(), any(), any(), any())
+                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.SessionStart } }, any(), any())
             }
             verify(exactly = 0) { span.setAttribute("telemetry.error", any<String>()) }
         }
@@ -412,7 +412,7 @@ class LlmHarnessExecutorTest {
             assertEquals(137, executor.execute(claude(), context, span).exitCode)
 
             coVerify(exactly = 1) {
-                telemetry.process(match { stream -> stream.malformed == 2L }, any(), any(), any(), any(), any())
+                telemetry.process(match { stream -> stream.malformed == 2L }, any(), any())
             }
         }
 
@@ -451,7 +451,7 @@ class LlmHarnessExecutorTest {
 
             assertEquals(1, result.exitCode)
             coVerify(exactly = 1) {
-                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.TurnEnd } }, any(), any(), any(), any(), any())
+                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.TurnEnd } }, any(), any())
             }
             verify(exactly = 0) { span.setAttribute("telemetry.error", any<String>()) }
         }
@@ -469,7 +469,7 @@ class LlmHarnessExecutorTest {
 
             assertEquals(9, result.exitCode)
             coVerify(exactly = 1) {
-                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.TurnEnd } }, any(), any(), any(), any(), any())
+                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.TurnEnd } }, any(), any())
             }
             verify(exactly = 0) { span.setAttribute("telemetry.error", any<String>()) }
         }
@@ -483,7 +483,7 @@ class LlmHarnessExecutorTest {
 
             assertEquals(0, result.exitCode)
             coVerify(exactly = 1) {
-                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.TurnEnd } }, any(), any(), any(), any(), any())
+                telemetry.process(match { stream -> stream.events.any { it is LlmEvent.TurnEnd } }, any(), any())
             }
             verify(exactly = 0) { span.setAttribute("telemetry.error", any<String>()) }
         }
@@ -679,7 +679,7 @@ class LlmHarnessExecutorTest {
             verify { span.setAttribute("llm.cost.source", "session") }
             verify { span.setAttribute("llm.session_id", "sess-9") }
             assertEquals(LlmAccounting("sess-9", 0.18, CostSource.SESSION, null, usage = LlmUsage()), result.llmAccounting)
-            coVerify { telemetry.process(any(), any(), any(), any(), any(), 0.18) }
+            coVerify { telemetry.process(any(), any(), 0.18) }
         }
 
     @Test
@@ -1025,7 +1025,7 @@ class LlmHarnessExecutorTest {
                 executor.execute(claude(), context.copy(processId = 7, agentName = "demo"), span)
             }
 
-            coVerify(exactly = 1) { telemetry.process(any(), any(), any(), any(), any(), 0.05) }
+            coVerify(exactly = 1) { telemetry.process(any(), any(), 0.05) }
         }
 
     @Test
@@ -1048,9 +1048,6 @@ class LlmHarnessExecutorTest {
             coVerify(exactly = 1) {
                 telemetry.process(
                     match { stream -> stream.events.isEmpty() && stream.malformed == 55_000L },
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                 )
@@ -1077,9 +1074,6 @@ class LlmHarnessExecutorTest {
                     match { stream -> stream.events.size == 50_000 && stream.malformed == 0L },
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             }
         }
@@ -1103,9 +1097,6 @@ class LlmHarnessExecutorTest {
             coVerify(exactly = 1) {
                 telemetry.process(
                     match { stream -> stream.events.isEmpty() && stream.malformed in 1..32_000_000L },
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                 )
@@ -1181,9 +1172,6 @@ class LlmHarnessExecutorTest {
                     match { stream -> stream.events.size == 50_000 },
                     any(),
                     any(),
-                    any(),
-                    any(),
-                    any(),
                 )
             }
             verify { span.setAttribute("telemetry.llm.handoff_truncated", true) }
@@ -1203,9 +1191,6 @@ class LlmHarnessExecutorTest {
             coVerify(exactly = 1) {
                 telemetry.process(
                     match { stream -> stream.events.isEmpty() && stream.malformed in 1..32_000_000L },
-                    any(),
-                    any(),
-                    any(),
                     any(),
                     any(),
                 )
@@ -1237,12 +1222,12 @@ class LlmHarnessExecutorTest {
             // runCurrent, not advanceUntilIdle: only the former drives backgroundScope's coroutines.
             run(processId = 7, agentName = "demo", exec = newExecutor(FakeHarness(), settlementScope = backgroundScope))
             runCurrent()
-            coVerify(exactly = 0) { telemetry.process(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { telemetry.process(any(), any(), any()) }
 
             lookup.complete(ResolvedCost(0.18, CostSource.SESSION))
             runCurrent()
 
-            coVerify(exactly = 1) { telemetry.process(any(), any(), any(), any(), any(), 0.18) }
+            coVerify(exactly = 1) { telemetry.process(any(), any(), 0.18) }
         }
 
     @Test
@@ -1363,7 +1348,7 @@ class LlmHarnessExecutorTest {
         runTest {
             stdOut.writeText("{\"t\":\"start\",\"sid\":\"sess-9\"}\n{\"t\":\"end\",\"ok\":true,\"cost\":0.42}")
             every { resolver.configured } returns true
-            coEvery { telemetry.process(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("sink down")
+            coEvery { telemetry.process(any(), any(), any()) } throws IllegalStateException("sink down")
             val settlementSpan = TestFixtures.mockSpan()
             every { telemetry.tracer } returns TestFixtures.mockTracer(settlementSpan)
 
@@ -1395,7 +1380,7 @@ class LlmHarnessExecutorTest {
             // and the telemetry hand-off keep the pending figure.
             coVerify(exactly = 1) { processManager.addCost(7, 0.18, CostSource.SESSION) }
             coVerify(exactly = 1) { costMeter.recordCost("demo", 0.18) }
-            coVerify(exactly = 1) { telemetry.process(any(), any(), any(), any(), any(), 0.42) }
+            coVerify(exactly = 1) { telemetry.process(any(), any(), 0.42) }
         }
 
     @Test
@@ -1414,12 +1399,12 @@ class LlmHarnessExecutorTest {
 
             // The surplus reported the pending figure inline, on the still-open command span, and
             // is marked shed; the permitted attempts are still waiting on the settlement.
-            coVerify(exactly = 4) { telemetry.process(any(), any(), any(), any(), any(), 0.42) }
+            coVerify(exactly = 4) { telemetry.process(any(), any(), 0.42) }
             verify(exactly = 4) { span.setAttribute("telemetry.llm.handoff_shed", true) }
 
             held.complete(ResolvedCost(0.18, CostSource.SESSION))
             runCurrent()
-            coVerify(exactly = SETTLEMENT_HANDOFFS) { telemetry.process(any(), any(), any(), any(), any(), 0.18) }
+            coVerify(exactly = SETTLEMENT_HANDOFFS) { telemetry.process(any(), any(), 0.18) }
         }
 
     @Test
@@ -1440,13 +1425,13 @@ class LlmHarnessExecutorTest {
             val exec = newExecutor(FakeHarness(), settlementScope = settling)
             run(processId = 7, agentName = "demo", exec = exec)
             runCurrent()
-            coVerify(exactly = 0) { telemetry.process(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { telemetry.process(any(), any(), any()) }
 
             advanceUntilIdle()
 
             // The hand-off reports the pending figure and marks the shed on the child span: the command span has
             // ended, and OpenTelemetry drops attribute writes after `end()`.
-            coVerify(exactly = 1) { telemetry.process(any(), any(), any(), any(), any(), 0.42) }
+            coVerify(exactly = 1) { telemetry.process(any(), any(), 0.42) }
             verify(exactly = 1) { settlementSpan.setAttribute("telemetry.llm.handoff_shed", true) }
             verify(exactly = 0) { span.setAttribute("telemetry.llm.handoff_shed", true) }
             settling.cancel()
@@ -1501,10 +1486,10 @@ class LlmHarnessExecutorTest {
             every { telemetry.tracer } returns TestFixtures.mockTracer(settlementSpan)
             val exec = newExecutor(FakeHarness(), settlementScope = settling)
 
-            coEvery { telemetry.process(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("sink down")
+            coEvery { telemetry.process(any(), any(), any()) } throws IllegalStateException("sink down")
             run(processId = 7, agentName = "demo", exec = exec)
             advanceUntilIdle()
-            coEvery { telemetry.process(any(), any(), any(), any(), any(), any()) } just Runs
+            coEvery { telemetry.process(any(), any(), any()) } just Runs
 
             // The permit is free again: a full batch of held settlements still hands off in the
             // background, so nothing shed.
@@ -1553,7 +1538,7 @@ class LlmHarnessExecutorTest {
             runCurrent()
 
             assertEquals(FALLBACK_REASON_SESSION_FIGURE_PENDING, results.last().llmAccounting?.fallbackReason)
-            coVerify(exactly = 1) { telemetry.process(any(), any(), any(), any(), any(), 0.42) }
+            coVerify(exactly = 1) { telemetry.process(any(), any(), 0.42) }
             verify(exactly = 1) { span.setAttribute("telemetry.llm.handoff_shed", true) }
 
             held.complete(ResolvedCost(0.18, CostSource.SESSION))
@@ -1661,7 +1646,7 @@ class LlmHarnessExecutorTest {
             verify { span.setAttribute("llm.cost.source", "none") }
             verify(exactly = 0) { span.setAttribute("llm.cost.parse_failed", any<Boolean>()) }
             // Nothing priced it, so telemetry gets no cost rather than a zero it would show as a free run.
-            coVerify { telemetry.process(any(), any(), any(), any(), any(), null) }
+            coVerify { telemetry.process(any(), any(), null) }
         }
 
     @Test
@@ -1672,7 +1657,7 @@ class LlmHarnessExecutorTest {
 
             run(processId = 7, agentName = "demo")
 
-            coVerify { telemetry.process(any(), any(), any(), any(), any(), 0.0) }
+            coVerify { telemetry.process(any(), any(), 0.0) }
         }
 
     @Test
@@ -1769,7 +1754,7 @@ class LlmHarnessExecutorTest {
         runTest {
             stdOut.writeText("{\"t\":\"junk\"}\n{\"t\":\"end\",\"ok\":true}\n")
             assertEquals(0, run().exitCode)
-            coVerify { telemetry.process(match { it.malformed == 1L }, any(), any(), any(), any(), any()) }
+            coVerify { telemetry.process(match { it.malformed == 1L }, any(), any()) }
         }
 
     // ========== artifacts ==========
@@ -2201,7 +2186,7 @@ class LlmHarnessExecutorTest {
             executor.execute(Command.Claude(prompt = LlmPrompt.Prompt("hello"), options = ClaudeCmdOptions()), context, span)
 
             assertEquals("hello compiled", request.captured.stdIn)
-            coVerify { telemetry.process(any(), "hello compiled", any(), any(), any(), any()) }
+            coVerify { telemetry.process(any(), match { it.prompt == "hello compiled" }, any()) }
         }
 
     @Test
@@ -2268,7 +2253,7 @@ class LlmHarnessExecutorTest {
                 span,
             )
 
-            coVerify { telemetry.process(any(), any(), any(), any(), LlmStepInfo(label = "implement", configuredModel = "opus"), any()) }
+            coVerify { telemetry.process(any(), match { it.step == LlmStepInfo(label = "implement", configuredModel = "opus") }, any()) }
         }
 
     // ========== stdout filter (ADR-0063) ==========
@@ -2440,6 +2425,38 @@ class LlmHarnessExecutorTest {
             assertEquals("1", predicateCalls.single().env[EnvConstants.LLM_EXIT_CODE])
             assertNull(llmCalls[1].env[EnvConstants.LLM_OUTCOME], "the outcome is predicate-only, never process env")
             verify { span.setAttribute("llm.escalation.tier", 1L) }
+        }
+
+    @Test
+    fun `an escalated tier's abort telemetry names that tier's model, not the declared one`() =
+        runTest {
+            var llmCalls = 0
+            coEvery {
+                context.shell.cmd(any(), any())
+            } answers {
+                val argv = firstArg<ExecRequest>().command
+                val output = secondArg<ExecOutput>()
+                when {
+                    argv.firstOrNull() == "bash" -> {
+                        TestFixtures.mockCommandResult(exitCode = 0, stdOut = output.stdOut, stdErr = output.stdErr)
+                    }
+
+                    llmCalls++ == 0 -> {
+                        output.stdOut.writeText(okEnd)
+                        TestFixtures.mockCommandResult(exitCode = 1, stdOut = output.stdOut, stdErr = output.stdErr)
+                    }
+
+                    else -> {
+                        throw OutputCapExceededException("Output cap exceeded: 100 bytes.")
+                    }
+                }
+            }
+
+            assertThrows<OutputCapExceededException> {
+                executor.execute(claudeWithTiers(tier("strong", "[ \"\$HMR_LLM_OUTCOME\" != success ]")), context, span)
+            }
+
+            coVerify(exactly = 1) { telemetry.process(any(), match { it.step.configuredModel == "strong" }, any()) }
         }
 
     @Test

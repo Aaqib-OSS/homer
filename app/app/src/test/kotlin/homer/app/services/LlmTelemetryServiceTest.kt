@@ -2,6 +2,7 @@ package homer.app.services
 
 import homer.app.executors.llm.ClaudeHarness
 import homer.app.executors.llm.LlmStepInfo
+import homer.app.executors.llm.LlmStepTrace
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
 import homer.app.infra.TranslatedStream
@@ -121,12 +122,16 @@ class LlmTelemetryServiceTest {
         step: LlmStepInfo = LlmStepInfo(),
         resolvedCostUsd: Double? = null,
         redactor: SecretRedactor = SecretRedactor.NONE,
-    ) = service.process(stream(*events), "prompt", mockParentSpan, redactor, step, resolvedCostUsd)
+    ) = service.process(
+        stream(*events),
+        LlmStepTrace("prompt", mockParentSpan, redactor = redactor, step = step),
+        resolvedCostUsd = resolvedCostUsd,
+    )
 
     @Test
     fun `empty output file logs warning and does not create any span`() =
         runBlocking {
-            service.process(stream(), "prompt", mockParentSpan)
+            service.process(stream(), LlmStepTrace("prompt", mockParentSpan))
 
             verify { mockLogger.warn("LLM output is empty, skipping telemetry") }
             verify(exactly = 0) { mockTracer.spanBuilder(any()) }
@@ -222,8 +227,7 @@ class LlmTelemetryServiceTest {
                         resultText = "ok",
                     ),
                 ),
-                "my-prompt",
-                mockParentSpan,
+                LlmStepTrace("my-prompt", mockParentSpan),
             )
 
             verify { mockTracer.spanBuilder("Result") }
@@ -345,9 +349,7 @@ class LlmTelemetryServiceTest {
                         resultText = "leaked s3cr3t-value here",
                     ),
                 ),
-                "prompt with s3cr3t-value",
-                mockParentSpan,
-                redactor,
+                LlmStepTrace("prompt with s3cr3t-value", mockParentSpan, redactor = redactor),
             )
 
             verify { resultSpan.setAttribute("langfuse.observation.input", "prompt with ***") }
@@ -386,9 +388,7 @@ class LlmTelemetryServiceTest {
                         resultText = "leaked $secret here",
                     ),
                 ),
-                "prompt",
-                mockParentSpan,
-                redactor,
+                LlmStepTrace("prompt", mockParentSpan, redactor = redactor),
             )
 
             verify { resultSpan.setAttribute("metadata", match<String> { it.contains("***") && !it.contains("line2") }) }
@@ -411,7 +411,7 @@ class LlmTelemetryServiceTest {
             val stream =
                 TranslatedStream(listOf(LlmEvent.AssistantMessage(null, null, "")), emptyList(), 0, 1, listOf("x s3cr3t y"))
 
-            service.process(stream, "prompt", mockParentSpan, redactor)
+            service.process(stream, LlmStepTrace("prompt", mockParentSpan, redactor = redactor))
 
             verify { mockLogger.warn(any<String>(), eq("x *** y")) }
             verify(exactly = 0) { mockLogger.warn(any<String>(), match<String> { "s3cr3t" in it }) }
@@ -463,8 +463,7 @@ class LlmTelemetryServiceTest {
 
             service.process(
                 stream(LlmEvent.ToolCall("t1", "MyTool", buildJsonObject {}, "m"), ignored = 1),
-                "prompt",
-                mockParentSpan,
+                LlmStepTrace("prompt", mockParentSpan),
             )
 
             verify { mockTracer.spanBuilder(match<String> { it.endsWith(". MyTool") }) }
@@ -477,11 +476,7 @@ class LlmTelemetryServiceTest {
         runBlocking {
             // A filler event with no side effects, so the stream is not truly empty (ignored
             // lines only, as in production, still leave `raw` non-empty).
-            service.process(
-                stream(LlmEvent.AssistantMessage(null, null, ""), ignored = 2),
-                "prompt",
-                mockParentSpan,
-            )
+            service.process(stream(LlmEvent.AssistantMessage(null, null, ""), ignored = 2), LlmStepTrace("prompt", mockParentSpan))
 
             verify { mockParentSpan.setAttribute("telemetry.llm.ignored_events", 2L) }
             verify { mockParentSpan.setAttribute("telemetry.llm.malformed_events", 0L) }
@@ -490,11 +485,7 @@ class LlmTelemetryServiceTest {
     @Test
     fun `malformed event payload increments telemetry_claude_malformed_events span attribute (audit P1 #15)`() =
         runBlocking {
-            service.process(
-                stream(LlmEvent.AssistantMessage(null, null, ""), malformed = 1),
-                "prompt",
-                mockParentSpan,
-            )
+            service.process(stream(LlmEvent.AssistantMessage(null, null, ""), malformed = 1), LlmStepTrace("prompt", mockParentSpan))
 
             verify { mockParentSpan.setAttribute("telemetry.llm.malformed_events", 1L) }
             verify { mockParentSpan.setAttribute("telemetry.llm.ignored_events", 0L) }
@@ -514,8 +505,7 @@ class LlmTelemetryServiceTest {
         runBlocking {
             service.process(
                 stream(LlmEvent.SessionStart("s", "m", emptyList()), ignored = 1, malformed = 1),
-                "prompt",
-                mockParentSpan,
+                LlmStepTrace("prompt", mockParentSpan),
             )
 
             verify { mockParentSpan.setAttribute("telemetry.llm.ignored_events", 1L) }
@@ -659,7 +649,7 @@ class LlmTelemetryServiceTest {
                     .readText()
             val translated = translateStream(parseNdjson(text), ClaudeHarness()::translate)
 
-            service.process(translated, "prompt", mockParentSpan, step = LlmStepInfo(label = "commit-message"))
+            service.process(translated, LlmStepTrace("prompt", mockParentSpan, step = LlmStepInfo(label = "commit-message")))
 
             verify { mockParentSpan.setAttribute("telemetry.llm.malformed_events", 0L) }
             verify { mockParentSpan.setAttribute("telemetry.llm.ignored_events", 0L) }
@@ -711,9 +701,7 @@ class LlmTelemetryServiceTest {
 
             service.process(
                 backgroundAgentStream(),
-                "prompt",
-                mockParentSpan,
-                step = LlmStepInfo(label = "implement"),
+                LlmStepTrace("prompt", mockParentSpan, step = LlmStepInfo(label = "implement")),
                 resolvedCostUsd = 0.12,
             )
 
@@ -731,7 +719,7 @@ class LlmTelemetryServiceTest {
             val costs = captureCostDetails(resultSpan)
             wireNamedSpan({ it == "implement" }, resultSpan)
 
-            service.process(backgroundAgentStream(), "prompt", mockParentSpan, step = LlmStepInfo(label = "implement"))
+            service.process(backgroundAgentStream(), LlmStepTrace("prompt", mockParentSpan, step = LlmStepInfo(label = "implement")))
 
             assertEquals(listOf(0.05582284999999999, 0.060736649999999996 - 0.05582284999999999), costs.map(::costTotal))
         }

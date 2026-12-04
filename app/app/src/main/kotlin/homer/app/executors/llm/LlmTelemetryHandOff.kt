@@ -1,12 +1,10 @@
 package homer.app.executors.llm
 
 import homer.app.SpanAttributes
-import homer.app.infra.SecretRedactor
 import homer.app.infra.TranslatedStream
 import homer.app.infra.coRunCatching
 import homer.app.models.Command
 import homer.app.models.LlmAccounting
-import io.opentelemetry.api.trace.Span
 import io.opentelemetry.context.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -37,19 +35,13 @@ internal class LlmTelemetryHandOff<C>(
     suspend fun emitAbortTelemetry(
         attemptOut: Path,
         accounting: LlmAccounting,
-        prompt: String,
-        command: C,
-        span: Span,
-        redactor: SecretRedactor,
+        trace: LlmStepTrace,
     ) {
         runCatching {
             withTimeout(ABORT_TELEMETRY_TIMEOUT_MS) {
                 telemetry.process(
-                    output.readLeniently(attemptOut, span),
-                    prompt,
-                    span,
-                    redactor,
-                    LlmStepInfo(label = command.label, configuredModel = command.model),
+                    output.readLeniently(attemptOut, trace.parentSpan),
+                    trace,
                     resolvedCostUsd = telemetryCostUsd(accounting),
                 )
             }
@@ -59,24 +51,21 @@ internal class LlmTelemetryHandOff<C>(
     }
 
     /**
-     * Hands [outcome]'s stream to telemetry, a failure recorded on [span] but a cancellation thrown. The stream is read
-     * inline, as attempts may share and truncate the stdout file; a [settlement] is awaited in the background (ADR-0089).
+     * Hands [outcome]'s stream to telemetry, a failure recorded on [trace]'s span but a cancellation thrown. The stream is
+     * read inline, as attempts may share and truncate the stdout file; a [settlement] is awaited in the background (ADR-0089).
      */
     suspend fun report(
         outcome: RetryOutcome.Returned,
         settlement: Deferred<LlmAccounting>?,
-        command: C,
-        compiledPrompt: String,
-        span: Span,
-        redactor: SecretRedactor,
+        trace: LlmStepTrace,
     ) {
+        val span = trace.parentSpan
         // A kill during the hand-off must stop the step, not let it finish as a success.
         coRunCatching {
             // A success carries its strict read. A failure's is lenient, so a killed CLI's partial last line costs only
             // that line, and reuses the terminal-stop read when there is one, so no stdout is parsed twice.
             val stream = outcome.stream ?: output.readLeniently(outcome.result.stdOut, span)
-            val step = LlmStepInfo(label = command.label, configuredModel = command.model)
-            handOff(settlement, outcome.result.llmAccounting, stream, compiledPrompt, span, redactor, step)
+            handOff(settlement, outcome.result.llmAccounting, stream, trace)
         }.onFailure { e ->
             span.setAttribute(SpanAttributes.TELEMETRY_ERROR, e.message ?: "Unknown error")
             span.recordException(e)
@@ -88,17 +77,15 @@ internal class LlmTelemetryHandOff<C>(
         settlement: Deferred<LlmAccounting>?,
         pending: LlmAccounting?,
         stream: TranslatedStream,
-        compiledPrompt: String,
-        span: Span,
-        redactor: SecretRedactor,
-        step: LlmStepInfo,
+        trace: LlmStepTrace,
     ) {
+        val span = trace.parentSpan
         if (settlement == null || !settlementHandOffs.tryAcquire()) { // CWE-770/CWE-400: shed, never queue a job (ADR-0047 rules 4-5).
             if (settlement != null) {
                 logger.warn("settlement hand-off shed at the concurrency bound ({})", MAX_CONCURRENT_SETTLEMENT_HANDOFFS)
                 span.setAttribute(SpanAttributes.TELEMETRY_LLM_HANDOFF_SHED, true)
             }
-            telemetry.process(stream, compiledPrompt, span, redactor, step, resolvedCostUsd = telemetryCostUsd(pending))
+            telemetry.process(stream, trace, resolvedCostUsd = telemetryCostUsd(pending))
             return
         }
         settlementScope
@@ -112,7 +99,7 @@ internal class LlmTelemetryHandOff<C>(
                     settlementSpan.setAttribute(SpanAttributes.TELEMETRY_LLM_HANDOFF_SHED, true)
                 }
                 settled?.let { accounting.annotateSettled(settlementSpan, it) }
-                runCatching { telemetry.process(stream, compiledPrompt, span, redactor, step, resolvedCostUsd = telemetryCostUsd(settled)) }
+                runCatching { telemetry.process(stream, trace, resolvedCostUsd = telemetryCostUsd(settled)) }
                     .onFailure {
                         logger.warn("telemetry hand-off failed after the cost settled ({})", it.message)
                         settlementSpan.setAttribute(SpanAttributes.TELEMETRY_ERROR, it.message ?: "Unknown error")
