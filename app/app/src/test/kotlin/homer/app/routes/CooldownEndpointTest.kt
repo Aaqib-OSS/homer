@@ -13,6 +13,7 @@ import homer.app.executors.RunMessageExpiry
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
+import homer.app.fixtures.replayRouteDeps
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.QuestionsWorkspaceSetup
 import homer.app.infra.WorkspaceConfigFactory
@@ -146,53 +147,44 @@ class CooldownEndpointTest {
 
     private fun Route.mountRetry(deps: Deps) =
         post("/api/v1/processes/{id}/retry") {
-            handleRetry(
-                serverId = "test-server",
-                call = call,
-                sourceProcess = deps.source,
-                agent = deps.agent,
-                authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+            replayRouteDeps(
+                DirectStartDeps(
+                    serverId = "test-server",
+                    agentInputResolver = AgentInputResolver(),
+                    telemetryService = TestFixtures.mockTelemetryService(),
+                    processFactory = deps.processFactory,
+                    processExecutor = deps.executor,
+                    maintenanceModeService = mockk(relaxed = true),
+                ),
                 processManager = deps.processManager,
-                processExecutor = deps.executor,
-                processFactory = deps.processFactory,
-                telemetryService = TestFixtures.mockTelemetryService(),
-                costMeter = mockk(relaxed = true),
-                agentInputResolver = AgentInputResolver(),
-                maintenanceGate = mockk(relaxed = true),
-            )
+            ).handleRetry(call, deps.source, deps.agent)
         }
 
     private fun Route.mountResume(deps: Deps) =
         post("/api/v1/processes/{id}/resume") {
-            handleResume(
-                serverId = "test-server",
-                call = call,
-                sourceProcess = deps.source,
-                agent = deps.agent,
-                threadId = "thread-1",
-                authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+            replayRouteDeps(
+                DirectStartDeps(
+                    serverId = "test-server",
+                    agentInputResolver = AgentInputResolver(),
+                    telemetryService = TestFixtures.mockTelemetryService(),
+                    processFactory = deps.processFactory,
+                    processExecutor = deps.executor,
+                    maintenanceModeService = mockk(relaxed = true),
+                ),
                 processManager = deps.processManager,
-                processExecutor = deps.executor,
-                processFactory = deps.processFactory,
-                telemetryService = TestFixtures.mockTelemetryService(),
-                costMeter = mockk(relaxed = true),
-                agentInputResolver = AgentInputResolver(),
-                maintenanceGate = mockk(relaxed = true),
-            )
+            ).handleResume(call, deps.source, deps.agent, "thread-1")
         }
 
     private fun Route.mountDebug(deps: Deps) =
         post("/api/v1/agents/{agentName}/debug") {
-            handleAgentDebug(
+            DirectStartDeps(
                 serverId = "test-server",
-                call = call,
-                agent = deps.agent,
                 agentInputResolver = AgentInputResolver(),
-                processExecutor = deps.executor,
-                processFactory = deps.processFactory,
                 telemetryService = TestFixtures.mockTelemetryService(),
-                maintenanceGate = mockk(relaxed = true),
-            )
+                processFactory = deps.processFactory,
+                processExecutor = deps.executor,
+                maintenanceModeService = mockk(relaxed = true),
+            ).handleAgentDebug(call, deps.agent)
         }
 
     private suspend fun ApplicationTestBuilder.postRetry() = client.post("/api/v1/processes/42/retry")

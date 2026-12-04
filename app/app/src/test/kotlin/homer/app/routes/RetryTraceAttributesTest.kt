@@ -9,6 +9,7 @@ import homer.app.executors.RunMessageExpiry
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
+import homer.app.fixtures.replayRouteDeps
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.LANGFUSE_TRACE_NAME
 import homer.app.infra.LANGFUSE_TRACE_TAGS
@@ -94,20 +95,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -150,20 +147,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -205,20 +198,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -262,20 +251,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -310,21 +295,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/resume") {
-                        handleResume(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            threadId = "thread-1",
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }
@@ -353,20 +333,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -413,20 +389,17 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             processManager = mockProcessManager,
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -470,21 +443,17 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/resume") {
-                        handleResume(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            threadId = "thread-1",
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             processManager = mockProcessManager,
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }
@@ -525,20 +494,17 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             authorizer = hiddenRootAuthorizer,
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -583,21 +549,17 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/resume") {
-                        handleResume(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            threadId = "thread-1",
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             authorizer = hiddenRootAuthorizer,
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }
@@ -628,20 +590,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -752,20 +710,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = retryAgent(),
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, retryAgent())
                     }
                 }
             }
@@ -797,21 +751,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/resume") {
-                        handleResume(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = retryAgent(),
-                            threadId = "thread-1",
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = TestFixtures.mockTelemetryService(span),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(span),
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleResume(call, sourceProcess, retryAgent(), "thread-1")
                     }
                 }
             }
@@ -836,16 +785,14 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/agents/{name}/debug") {
-                        handleAgentDebug(
+                        DirectStartDeps(
                             serverId = "test-server",
-                            call = call,
-                            agent = retryAgent(),
                             agentInputResolver = AgentInputResolver(),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
                             telemetryService = TestFixtures.mockTelemetryService(span),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                            processFactory = mockk<ProcessFactory>(relaxed = true),
+                            processExecutor = mockProcessExecutor,
+                            maintenanceModeService = mockk(relaxed = true),
+                        ).handleAgentDebug(call, retryAgent())
                     }
                 }
             }
@@ -876,16 +823,14 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/agents/{name}/debug") {
-                        handleAgentDebug(
+                        DirectStartDeps(
                             serverId = "test-server",
-                            call = call,
-                            agent = retryAgent(),
                             agentInputResolver = AgentInputResolver(),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
                             telemetryService = TestFixtures.mockTelemetryService(span),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                            processFactory = mockk<ProcessFactory>(relaxed = true),
+                            processExecutor = mockProcessExecutor,
+                            maintenanceModeService = mockk(relaxed = true),
+                        ).handleAgentDebug(call, retryAgent())
                     }
                 }
             }
@@ -923,20 +868,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = retryAgent(),
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = executorStartingAChildSpan(telemetry),
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = telemetry,
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = telemetry,
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = executorStartingAChildSpan(telemetry),
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, retryAgent())
                     }
                 }
             }
@@ -970,20 +911,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = retryAgent(),
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = executorStartingAChildSpan(telemetry),
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = telemetry,
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = telemetry,
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = executorStartingAChildSpan(telemetry),
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, retryAgent())
                     }
                 }
             }
@@ -1016,20 +953,16 @@ class RetryTraceAttributesTest {
                 install(ContentNegotiation) { json(apiJson) }
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = executorStartingAChildSpan(telemetry),
-                            processFactory = mockk<ProcessFactory>(relaxed = true),
-                            telemetryService = telemetry,
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = telemetry,
+                                processFactory = mockk<ProcessFactory>(relaxed = true),
+                                processExecutor = executorStartingAChildSpan(telemetry),
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -1087,20 +1020,17 @@ class RetryTraceAttributesTest {
                 configureStatusPages()
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(),
+                                processFactory = processFactory,
+                                processExecutor = processExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             processManager = processManager,
-                            processExecutor = processExecutor,
-                            processFactory = processFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -1163,21 +1093,17 @@ class RetryTraceAttributesTest {
                 configureStatusPages()
                 routing {
                     post("/api/v1/processes/{id}/resume") {
-                        handleResume(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            threadId = "thread-1",
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = TestFixtures.mockTelemetryService(),
+                                processFactory = processFactory,
+                                processExecutor = processExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             processManager = processManager,
-                            processExecutor = processExecutor,
-                            processFactory = processFactory,
-                            telemetryService = TestFixtures.mockTelemetryService(),
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }

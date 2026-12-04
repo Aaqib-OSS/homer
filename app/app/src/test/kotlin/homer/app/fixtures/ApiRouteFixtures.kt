@@ -8,11 +8,15 @@ import homer.app.models.AuthConfig
 import homer.app.models.Server
 import homer.app.models.TokenConfig
 import homer.app.routes.ApiDeps
+import homer.app.routes.DirectStartDeps
+import homer.app.routes.RunRouteDeps
 import homer.app.routes.apiV1Routes
 import homer.app.routes.callbackDeps
 import homer.app.routes.callbackRoutes
 import homer.app.services.Authorizer
+import homer.app.services.CostMeter
 import homer.app.services.DispatchService
+import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
@@ -149,3 +153,23 @@ internal fun Application.installGrantsApp(
         }
     }
 }
+
+/**
+ * The [RunRouteDeps] a retry or resume handler reads, grants off unless [authorizer] is given; the collaborators
+ * neither handler touches are relaxed mocks.
+ */
+internal fun replayRouteDeps(
+    directStart: DirectStartDeps,
+    processManager: ProcessManager = mockk(relaxed = true),
+    costMeter: CostMeter = mockk(relaxed = true),
+    authorizer: Authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+): RunRouteDeps =
+    RunRouteDeps(
+        authorizer = authorizer,
+        processManager = processManager,
+        agentsService = mockk(relaxed = true),
+        langGraphRunStatusService = mockk(relaxed = true),
+        agentRunStarter = mockk(relaxed = true),
+        costMeter = costMeter,
+        directStart = directStart,
+    )

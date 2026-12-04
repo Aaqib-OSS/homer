@@ -1,6 +1,8 @@
 package homer.app.routes
 
 import homer.app.HomerHeaders
+import homer.app.RunDisclosure
+import homer.app.RunLiveState
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.infra.ArtifactTooLargeException
 import homer.app.models.ErrorResponse
@@ -107,16 +109,22 @@ private fun Route.processStatusRoute(deps: ProcessRouteDeps) {
                 }
             call.respond(
                 processInfo.toResponse(
-                    openQuestions = openQuestions,
                     agent = agentsService.agents[processInfo.agentName],
                     langfuse = config.langfuse,
-                    rootVisible = rootVisible,
-                    currentCommandKind = latestCommandArtifacts?.second?.kind,
-                    currentCommandIndex = latestCommandArtifacts?.first,
-                    // The alias is admin-only (CWE-200, fail closed). See ADR-0077.
-                    aliasVisible = authorizer.isAdmin(principal),
                     runnerType = processInfo.runner?.let { runner -> runnerType(config, runner.alias) },
-                    holderVisible = holderVisible,
+                    live =
+                        RunLiveState(
+                            openQuestions = openQuestions,
+                            currentCommandKind = latestCommandArtifacts?.second?.kind,
+                            currentCommandIndex = latestCommandArtifacts?.first,
+                        ),
+                    disclosure =
+                        RunDisclosure(
+                            rootVisible = rootVisible,
+                            // The alias is admin-only (CWE-200, fail closed). See ADR-0077.
+                            aliasVisible = authorizer.isAdmin(principal),
+                            holderVisible = holderVisible,
+                        ),
                 ),
             )
         }
@@ -263,12 +271,15 @@ private fun ProcessRouteDeps.processListResponse(
         processes =
             result.processes.map {
                 it.toResponse(
-                    openQuestions = result.openQuestions[it.id] ?: 0,
                     agent = agentsService.agents[it.agentName],
                     langfuse = config.langfuse,
-                    rootVisible = it.rootProcessId?.let { rootId -> rootId in result.visibleRootIds } ?: true,
-                    aliasVisible = aliasVisible,
                     runnerType = it.runner?.let { runner -> runnerType(config, runner.alias) },
+                    live = RunLiveState(openQuestions = result.openQuestions[it.id] ?: 0),
+                    disclosure =
+                        RunDisclosure(
+                            rootVisible = it.rootProcessId?.let { rootId -> rootId in result.visibleRootIds } ?: true,
+                            aliasVisible = aliasVisible,
+                        ),
                 )
             },
         total = result.total,

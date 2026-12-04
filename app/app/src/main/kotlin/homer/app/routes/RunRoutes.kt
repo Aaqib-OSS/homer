@@ -39,20 +39,7 @@ private fun Route.runStartRoutes(deps: RunRouteDeps) {
                 replayableAgent(call, sourceProcess, RETRYABLE_STATUSES) {
                     "Cannot retry a non-terminal process (status: ${it.name})"
                 } ?: return@post
-            handleRetry(
-                serverId,
-                call,
-                sourceProcess,
-                agent,
-                authorizer,
-                processManager,
-                processExecutor,
-                processFactory,
-                telemetryService,
-                costMeter,
-                agentInputResolver,
-                maintenanceModeService,
-            )
+            handleRetry(call, sourceProcess, agent)
         }
     }
 }
@@ -83,21 +70,7 @@ private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
                     "Cannot resume a process in status ${it.name}"
                 } ?: return@post
             val threadId = langGraphThreadToResume(langGraphRunStatusService, sourceProcess.id, sourceProcess, agent)
-            handleResume(
-                serverId,
-                call,
-                sourceProcess,
-                agent,
-                threadId,
-                authorizer,
-                processManager,
-                processExecutor,
-                processFactory,
-                telemetryService,
-                costMeter,
-                agentInputResolver,
-                maintenanceModeService,
-            )
+            handleResume(call, sourceProcess, agent, threadId)
         }
     }
 }
@@ -148,14 +121,12 @@ private suspend fun RunRouteDeps.startAgentRun(
     call: ApplicationCall,
     agent: Agent,
 ) {
-    val (parentId, rootId) = resolveParentHeaderLinks(call, processManager, authorizer)
     handleAgentExecution(
         call,
         agent,
-        agentInputResolver,
+        directStart.agentInputResolver,
         agentRunStarter,
-        parentProcessId = parentId,
-        rootProcessId = rootId,
+        resolveParentHeaderLinks(call, processManager, authorizer),
     )
 }
 

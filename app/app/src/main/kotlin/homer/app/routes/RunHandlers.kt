@@ -4,12 +4,9 @@ import homer.app.EnvConstants
 import homer.app.HomerHeaders
 import homer.app.SpanAttributes
 import homer.app.exceptions.QueryParamValidationException
-import homer.app.executors.ProcessExecutor
-import homer.app.executors.ProcessFactory
 import homer.app.executors.RunSpec
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.ReservedEnvNames
-import homer.app.infra.TelemetryService
 import homer.app.infra.langfuseTraceTags
 import homer.app.infra.stampLangfuseTrace
 import homer.app.infra.startAgentRootSpan
@@ -22,8 +19,6 @@ import homer.app.models.ProcessInfo
 import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
-import homer.app.services.CostMeter
-import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
 import homer.app.services.gated
 import homer.app.services.renderCooldownKey
@@ -47,12 +42,9 @@ internal suspend fun handleAgentExecution(
     agent: Agent,
     agentInputResolver: AgentInputResolver,
     agentRunStarter: AgentRunStarter,
-    // Already validated against the caller's visibility by resolveParentProcessHeader;
+    // Validated against the caller's visibility by resolveParentHeaderLinks, the root being the parent's own;
     // a link is metadata only and never joins the chain or lock scope below. ADR-0058.
-    parentProcessId: Int? = null,
-    // The validated parent's own root (`parent.rootProcessId ?: parent.id`), so an external run joins the
-    // parent's flow; no new caller-settable input (ADR-0058).
-    rootProcessId: Int? = null,
+    links: FlowLinks = FlowLinks(),
 ) {
     // External callers always start a fresh chain with no inherited lock keys; the route trusts no
     // chain or lock headers (ADR-0030).
@@ -63,8 +55,8 @@ internal suspend fun handleAgentExecution(
                 invocationChain = emptyList(),
                 source = "http",
                 owner = call.principalName(),
-                parentProcessId = parentProcessId,
-                rootProcessId = rootProcessId,
+                parentProcessId = links.parentProcessId,
+                rootProcessId = links.rootProcessId,
                 resolveInputs = { agentInputResolver.resolve(call, agent) },
             ),
         )
@@ -119,8 +111,8 @@ internal suspend fun resolveParentHeaderLinks(
     call: ApplicationCall,
     processManager: ProcessManager,
     authorizer: Authorizer,
-): Pair<Int?, Int?> {
-    val parent = resolveParentProcessHeader(call, processManager, authorizer) ?: return null to null
+): FlowLinks {
+    val parent = resolveParentProcessHeader(call, processManager, authorizer) ?: return FlowLinks()
     // The parent is visible by construction, its root may not be: a hidden root is dropped, never replaced
     // by the parent id, so the run is stored rootless rather than mis-rooted (CWE-200, ADR-0058).
     val rootId =
@@ -129,18 +121,12 @@ internal suspend fun resolveParentHeaderLinks(
         } else {
             processManager.visibleRootProcessId(call.principalName(), authorizer, parent.rootProcessId)
         }
-    return parent.id to rootId
+    return FlowLinks(parentProcessId = parent.id, rootProcessId = rootId)
 }
 
-internal suspend fun handleAgentDebug(
-    serverId: String,
+internal suspend fun DirectStartDeps.handleAgentDebug(
     call: ApplicationCall,
     agent: Agent,
-    agentInputResolver: AgentInputResolver,
-    processExecutor: ProcessExecutor,
-    processFactory: ProcessFactory,
-    telemetryService: TelemetryService,
-    maintenanceGate: MaintenanceModeService,
 ) {
     val req =
         call.receiveOr400<DebugAgentRequest>(
@@ -156,7 +142,7 @@ internal suspend fun handleAgentDebug(
                 reservedOverrides.joinToString(", "),
         )
     }
-    respondStartedUnderRootSpan(call, telemetryService, agent, "agent_debug_request", maintenanceGate) { context, span ->
+    respondStartedUnderRootSpan(call, agent, "agent_debug_request") { context, span ->
         // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
         val mergedEnvAgent = agent.copy(env = agent.env + req.env)
         val debugAgent = mergedEnvAgent.withoutFailureBackoff()
@@ -184,7 +170,7 @@ internal suspend fun handleAgentDebug(
                 context,
             )
         result.processId to
-            startedRunAttributes(result.processId, serverId, agent.name, "debug") {
+            startedRunAttributes(result.processId, agent.name, "debug") {
                 put("debug.command_index", req.commandIndex.toLong())
             }
     }
@@ -210,21 +196,12 @@ private fun resolveDebugParams(
     )
 }
 
-internal suspend fun handleRetry(
-    serverId: String,
+internal suspend fun RunRouteDeps.handleRetry(
     call: ApplicationCall,
     sourceProcess: ProcessInfo,
     agent: Agent,
-    authorizer: Authorizer,
-    processManager: ProcessManager,
-    processExecutor: ProcessExecutor,
-    processFactory: ProcessFactory,
-    telemetryService: TelemetryService,
-    costMeter: CostMeter,
-    agentInputResolver: AgentInputResolver,
-    maintenanceGate: MaintenanceModeService,
-) {
-    respondStartedUnderRootSpan(call, telemetryService, agent, "agent_retry_request", maintenanceGate) { context, span ->
+) = with(directStart) {
+    respondStartedUnderRootSpan(call, agent, "agent_retry_request") { context, span ->
         // Re-validate the stored inputs against the CURRENT agent definition (a fresh
         // request would); retry must not replay values the current input policy rejects.
         val retryParams = agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams)
@@ -268,33 +245,22 @@ internal suspend fun handleRetry(
         result.processId to
             startedRunAttributes(
                 result.processId,
-                serverId,
                 agent.name,
                 "retry",
-                parentProcessId = sourceProcess.parentProcessId,
-                rootProcessId = retryRootProcessId,
+                FlowLinks(parentProcessId = sourceProcess.parentProcessId, rootProcessId = retryRootProcessId),
             ) {
                 put("retry.of_process_id", sourceProcess.id.toLong())
             }
     }
 }
 
-internal suspend fun handleResume(
-    serverId: String,
+internal suspend fun RunRouteDeps.handleResume(
     call: ApplicationCall,
     sourceProcess: ProcessInfo,
     agent: Agent,
     threadId: String,
-    authorizer: Authorizer,
-    processManager: ProcessManager,
-    processExecutor: ProcessExecutor,
-    processFactory: ProcessFactory,
-    telemetryService: TelemetryService,
-    costMeter: CostMeter,
-    agentInputResolver: AgentInputResolver,
-    maintenanceGate: MaintenanceModeService,
-) {
-    respondStartedUnderRootSpan(call, telemetryService, agent, "agent_resume_request", maintenanceGate) { context, span ->
+) = with(directStart) {
+    respondStartedUnderRootSpan(call, agent, "agent_resume_request") { context, span ->
         // Re-validated like retry, plus the recover markers; a stored HMR_LG_RESUME survives the reserved-name
         // passthrough and wins over recover, replaying a segment that crashed mid-resume (ADR-0044).
         val resumeParams =
@@ -340,11 +306,9 @@ internal suspend fun handleResume(
         result.processId to
             startedRunAttributes(
                 result.processId,
-                serverId,
                 agent.name,
                 "resume",
-                parentProcessId = sourceProcess.parentProcessId,
-                rootProcessId = resumeRootProcessId,
+                FlowLinks(parentProcessId = sourceProcess.parentProcessId, rootProcessId = resumeRootProcessId),
             ) {
                 put("resume.of_process_id", sourceProcess.id.toLong())
             }
@@ -355,13 +319,11 @@ internal suspend fun handleResume(
  * The root span's attributes of a run a retry, resume or debug path starts itself: identity, start mode, the
  * source run's parent and flow root, and [extra]. One shared shape, so a key typo cannot stop matching a trace query.
  */
-private fun startedRunAttributes(
+private fun DirectStartDeps.startedRunAttributes(
     processId: Int,
-    serverId: String,
     agentName: String,
     source: String,
-    parentProcessId: Int? = null,
-    rootProcessId: Int? = null,
+    links: FlowLinks = FlowLinks(),
     extra: AttributesBuilder.() -> Unit,
 ): Attributes =
     Attributes
@@ -370,29 +332,27 @@ private fun startedRunAttributes(
         .put(SpanAttributes.SERVER_ID, serverId)
         .put(SpanAttributes.AGENT_NAME, agentName)
         .put(SpanAttributes.REQUEST_SOURCE, source)
-        .apply { parentProcessId?.let { put(SpanAttributes.PARENT_PROCESS_ID, it.toLong()) } }
-        .apply { rootProcessId?.let { put(SpanAttributes.ROOT_PROCESS_ID, it.toLong()) } }
+        .apply { links.parentProcessId?.let { put(SpanAttributes.PARENT_PROCESS_ID, it.toLong()) } }
+        .apply { links.rootProcessId?.let { put(SpanAttributes.ROOT_PROCESS_ID, it.toLong()) } }
         .apply(extra)
         .build()
 
 /**
  * Starts a run under a fresh root span [spanName] and answers its process id. [start] stamps the Langfuse trace and
  * returns the process id with the span's remaining attributes; a failure marks the span ERROR and propagates.
- * Applies the tracing gate and [maintenanceGate]'s parking, as [AgentRunStarter.start] does (ADR-0050, ADR-0092).
+ * Applies the tracing gate and the maintenance gate's parking, as [AgentRunStarter.start] does (ADR-0050, ADR-0092).
  */
 @Suppress("SuspendFunSwallowedCancellation") // records the span error and rethrows
-private suspend fun respondStartedUnderRootSpan(
+private suspend fun DirectStartDeps.respondStartedUnderRootSpan(
     call: ApplicationCall,
-    telemetryService: TelemetryService,
     agent: Agent,
     spanName: String,
-    maintenanceGate: MaintenanceModeService,
     start: suspend (Context, Span) -> Pair<Int, Attributes>,
 ) {
     val span = telemetryService.tracer.startAgentRootSpan(agent, spanName)
     try {
         val (processId, attributes) =
-            maintenanceGate.gated(call.principalName()) { start(Context.current().with(span), span) }
+            maintenanceModeService.gated(call.principalName()) { start(Context.current().with(span), span) }
         span.setAllAttributes(attributes)
         span.setStatus(StatusCode.OK)
         call.respond(ExecuteResponse(processId = processId))

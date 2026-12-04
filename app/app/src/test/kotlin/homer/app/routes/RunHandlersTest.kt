@@ -7,6 +7,7 @@ import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.ApiRouteTestBase
+import homer.app.fixtures.replayRouteDeps
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.InputSchemaValidator
 import homer.app.models.Agent
@@ -559,20 +560,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                 configureStatusPages()
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = mockTelemetryService,
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = mockTelemetryService,
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             costMeter = mockCostMeter,
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleRetry(call, sourceProcess, agent)
                     }
                 }
             }
@@ -606,21 +604,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                 configureStatusPages()
                 routing {
                     post("/api/v1/processes/{id}/resume") {
-                        handleResume(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = agent,
-                            threadId = "thread-1",
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = mockTelemetryService,
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = AgentInputResolver(),
+                                telemetryService = mockTelemetryService,
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
                             costMeter = mockCostMeter,
-                            agentInputResolver = AgentInputResolver(),
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }
@@ -853,20 +847,16 @@ class RunHandlersTest : ApiRouteTestBase() {
                 configureStatusPages()
                 routing {
                     post("/api/v1/processes/{id}/retry") {
-                        handleRetry(
-                            serverId = "test-server",
-                            call = call,
-                            sourceProcess = sourceProcess,
-                            agent = reloadedAgent,
-                            authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                            processManager = mockk(relaxed = true),
-                            processExecutor = mockProcessExecutor,
-                            processFactory = mockProcessFactory,
-                            telemetryService = mockTelemetryService,
-                            costMeter = mockk(relaxed = true),
-                            agentInputResolver = agentInputResolver,
-                            maintenanceGate = mockk(relaxed = true),
-                        )
+                        replayRouteDeps(
+                            DirectStartDeps(
+                                serverId = "test-server",
+                                agentInputResolver = agentInputResolver,
+                                telemetryService = mockTelemetryService,
+                                processFactory = mockProcessFactory,
+                                processExecutor = mockProcessExecutor,
+                                maintenanceModeService = mockk(relaxed = true),
+                            ),
+                        ).handleRetry(call, sourceProcess, reloadedAgent)
                     }
                 }
             }
