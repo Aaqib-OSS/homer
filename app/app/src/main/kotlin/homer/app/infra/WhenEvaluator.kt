@@ -95,8 +95,8 @@ class WhenEvaluator(
     }
 
     private fun readErrSummary(errPath: Path): String {
-        // Only ever a short tail, so the read is bounded far below the run's output cap (ADR-0047 rule 4);
-        // a null read is the missing-file case as before.
+        // Bounded head window, so the kept tail is the window's (ADR-0047 amendment 2026-12-04); a null
+        // read is the missing-file case as before.
         val text = fileOperations.readTextBounded(errPath, MAX_ERR_READ_BYTES) ?: return ""
         val tail = if (text.length <= ERR_TAIL_BYTES) text else text.takeLast(ERR_TAIL_BYTES)
         return tail.trim()

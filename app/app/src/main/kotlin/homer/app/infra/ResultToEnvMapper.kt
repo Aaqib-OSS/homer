@@ -131,8 +131,9 @@ class ResultToEnvMapper internal constructor(
 }
 
 /**
- * Sits above the executors' output cap, so no file a run legitimately produced is refused; a linked,
- * non-regular or over-cap file fails like a missing one (CWE-400, CWE-59, ADR-0047 rules 2 and 4).
+ * Sits above the executors' output cap (`server.maxOutputBytes`, 10 MiB by default); raising that config
+ * past this fixed cap makes the mapper refuse what a run produced. A linked, non-regular or over-cap
+ * file fails like a missing one (CWE-400, CWE-59, ADR-0047 rules 2 and 4).
  */
 private const val MAX_RESULT_FILE_BYTES: Long = 64L * 1024 * 1024
 

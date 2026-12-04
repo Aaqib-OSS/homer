@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-21
 deciders: Lukáš Vlk
-amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03
+amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03, 2026-12-04
 ---
 # ADR-0047: Security is a design input, and these are the boundaries it defends
 
@@ -560,6 +560,19 @@ What the two must not do is drift on the mechanism itself: both clear the worker
 at start and on completion, so a match or evaluation that outlives its cancel cannot fail the next
 submission on that thread as a phantom timeout (AR-18). That parity is what review checks, not the
 pool plumbing.
+
+## Amendment (2026-12-04): the bounded reads read a head window, so a summary's tail comes from the window
+
+The reads the 2026-11-21 amendment put behind `LocalFileOperations.readTextBounded` read from the
+start of the file and stop at their cap. A caller that keeps the end of what it read —
+`WhenEvaluator.readErrSummary` keeps the last 200 characters of a command's `.err` for the eval-error
+message — therefore sees the tail of the **head window**: for a `.err` over the site's cap (64 KiB
+there) the summary comes from the window, not the file's tail, where the unbounded read it replaces
+looked. The alternative is a second bounded-read mode that seeks back before it opens, a new
+descriptor-checked path through `LocalFileOperations` for a diagnostic string. That is not worth a
+second mechanism: the summary is a diagnostic, the eval-error names the failing expression, and the
+log holds the stream. The cap is a fixed constant, not configuration, for the reason the 2026-11-26
+amendment gives.
 
 ## Pros and Cons of the Options
 

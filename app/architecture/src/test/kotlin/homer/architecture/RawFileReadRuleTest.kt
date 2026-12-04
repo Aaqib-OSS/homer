@@ -40,18 +40,20 @@ class RawFileReadRuleTest {
     }
 
     @Test
-    fun `readAllBytes and Files readString are flagged`() {
+    fun `every raw-read shape is flagged`() {
         val flagged =
             rawReadsOutsideAllowlist(
                 mapOf(
                     "/repo/app/src/main/kotlin/A.kt" to "val bytes = path.readAllBytes()\n",
                     "/repo/app/src/main/kotlin/B.kt" to "val text = Files.readString(path)\n",
                     "/repo/app/src/main/kotlin/C.kt" to "val more = stream.readBytes()\n",
+                    "/repo/app/src/main/kotlin/D.kt" to "val lines = path.readLines()\n",
+                    "/repo/app/src/main/kotlin/E.kt" to "val lines = Files.readAllLines(path)\n",
                 ),
                 emptyMap(),
             )
 
-        assertEquals(listOf("A.kt", "B.kt", "C.kt"), flagged.map { it.file })
+        assertEquals(listOf("A.kt", "B.kt", "C.kt", "D.kt", "E.kt"), flagged.map { it.file })
     }
 
     @Test
@@ -119,8 +121,8 @@ internal data class RawRead(
     val call: String,
 )
 
-/** A `readText(`/`readBytes(`/`readAllBytes(` call, or `Files.readString`; `readTextBounded(` does not match. */
-private val RAW_READ = Regex("""\b(readText|readBytes|readAllBytes)\s*\(|Files\s*\.\s*readString\b""")
+/** A `readText(`/`readLines(`/`readBytes(`/`readAllBytes(` call, or `Files.readString`/`Files.readAllLines`; `readTextBounded(` does not match. */
+private val RAW_READ = Regex("""\b(readText|readLines|readBytes|readAllBytes)\s*\(|Files\s*\.\s*(readString|readAllLines)\b""")
 
 /**
  * Raw reads in [sources] (path → source) outside [allowlist] (file name → one-line reason), plus an
