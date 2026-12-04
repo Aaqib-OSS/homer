@@ -92,8 +92,66 @@ ships with at least one test. Prioritise:
 - Hook behaviour using `renderHook` from `@testing-library/react`.
 - User flows with `userEvent` — click, type, assert.
 
-Mock the API client (`lib/api/client.ts`) rather than hitting the real
-backend in tests — inject via React Query provider in component tests.
+No test reaches a real backend. Shared helpers live in [`test/`](test/).
+
+### Two layers
+
+**Component tests** (`*.test.tsx`) replace the query layer: they
+`vi.mock('@/lib/api/queries')` (or `@/lib/api/client`) and hand each hook
+the state the case is about. They are fast and pin one component's
+rendering and wiring, but the request path, headers and response mapping
+never run in them.
+
+**Integration tests** (`*.integration.test.tsx`, next to the page) run a
+page through the real hooks and the real `homerApi` client and fake only
+HTTP, at the `fetch` boundary. Each main page has some: the process list,
+the process detail and the agents page. They assert what the page renders
+and which requests it sent (method, path, query, headers, body). The pieces:
+
+- [`test/fake-api.ts`](test/fake-api.ts) — `fakeApi(routes)` stubs the
+  global `fetch` for one test with a router keyed `'<METHOD> <path>'`. A
+  route answers a JSON body (200), a `Reply(status, body)`, `HANG` (never
+  answers, so the client timeout aborts it), or a function of the request.
+  It records every request (`requests`, `sent(method, path)`) and answers
+  each one no route matched with a 404, listing it in `unhandled`. It is
+  hand-rolled rather than MSW: the client calls only `fetch`, and about 80
+  lines cover it without a new dependency (root `CLAUDE.md` §2).
+- [`test/signed-in-api.ts`](test/signed-in-api.ts) — `signedInApi(routes)`:
+  `fakeApi` for a caller holding the test bearer token, with
+  `GET /api/v1/auth/me` answering an admin unless `routes` answers it, and
+  a check that fails the test when `unhandled` is not empty.
+- [`test/runtime-config.ts`](test/runtime-config.ts) — `injectBearerConfig()`
+  turns bearer auth on the way the root layout does, through
+  `window.__HOMER_CONFIG__`; `API_ORIGIN` and `TEST_TOKEN` are the values
+  the suites assert on.
+- [`test/navigation.ts`](test/navigation.ts) — a `next/navigation`
+  stand-in installed with
+  `vi.mock('next/navigation', () => import('@/test/navigation'))`.
+  `openAt(href)` sets the URL; `router.push` / `router.replace` move it, so
+  a click that writes the URL re-renders the page and refetches.
+- [`test/render.tsx`](test/render.tsx) — `renderWithProviders(ui, { client, auth })`
+  renders under a no-retry `QueryClient`, and with `auth: true` under the
+  real `AuthProvider`. Component tests that need only the providers use it
+  too.
+- [`test/fixtures.ts`](test/fixtures.ts) — typed sample DTOs from
+  `types/homer.ts`. The single-object ones (`processInfo`, `execution`,
+  `agentInfo`, `admin`, `health`) take overrides; the list wrappers
+  (`agentsList`, `questionsList`, `runMessages`) take their items, and
+  `processList` its items plus overrides of the page fields.
+
+A new integration suite starts with these two lines, then calls
+`signedInApi`, `openAt` and `renderWithProviders(<Page />, { auth: true })`
+in each test, so the `Authorization` header and the `/auth/me` probe run
+too:
+
+```ts
+await vi.hoisted(async () => (await import('@/test/runtime-config')).injectBearerConfig());
+vi.mock('next/navigation', () => import('@/test/navigation'));
+```
+
+They stay in each file because Vitest hoists `vi.hoisted` and `vi.mock`
+only above the imports of the file that calls them, and the config has to
+be in place before `lib/config/app-config` first loads.
 
 ### Property-based tests
 

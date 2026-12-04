@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
 import { useAuthExpiredHandler } from './use-auth-expired-handler';
 import type { AuthStatus } from './auth-context';
 import { notifyAuthExpired } from './auth-expired-bus';
@@ -10,6 +10,7 @@ import {
   tokenKeyFor,
   upsertInstance,
 } from '@/lib/instances/store';
+import { renderWithProviders } from '@/test/render';
 
 const ACTIVE_TOKEN_KEY = tokenKeyFor(DEFAULT_INSTANCE_ID);
 
@@ -45,11 +46,7 @@ function HarnessProbe({
 }
 
 function renderHarness(client: QueryClient = new QueryClient(), status: AuthStatus = 'loading') {
-  return render(
-    <QueryClientProvider client={client}>
-      <HarnessProbe status={status} />
-    </QueryClientProvider>,
-  );
+  return renderWithProviders(<HarnessProbe status={status} />, { client });
 }
 
 describe('useAuthExpiredHandler', () => {
@@ -116,19 +113,10 @@ describe('useAuthExpiredHandler', () => {
   });
 
   it('keeps the expired marker after the auth context has flipped to anon', () => {
-    const client = new QueryClient();
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <HarnessProbe status="authed" />
-      </QueryClientProvider>,
-    );
+    const { rerender } = renderHarness(new QueryClient(), 'authed');
     // AuthProvider's own listener flips the override to 'anon' on the same
     // event, so a status read at event time would already say "no session".
-    rerender(
-      <QueryClientProvider client={client}>
-        <HarnessProbe status="anon" />
-      </QueryClientProvider>,
-    );
+    rerender(<HarnessProbe status="anon" />);
     act(() => notifyAuthExpired('http-401'));
     expect(replace).toHaveBeenCalledWith('/login?next=%2Fprocesses&expired=1');
   });
@@ -171,14 +159,12 @@ describe('useAuthExpiredHandler', () => {
 
   it('returns a ref that starts false and flips true once the expiry is handled', () => {
     let handledRef: ReturnType<typeof useAuthExpiredHandler> | undefined;
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <HarnessProbe
-          onRef={(ref) => {
-            handledRef = ref;
-          }}
-        />
-      </QueryClientProvider>,
+    renderWithProviders(
+      <HarnessProbe
+        onRef={(ref) => {
+          handledRef = ref;
+        }}
+      />,
     );
     expect(handledRef?.current).toBe(false);
     act(() => notifyAuthExpired('http-401'));
@@ -188,14 +174,12 @@ describe('useAuthExpiredHandler', () => {
   it('leaves the returned ref false when already on /login (latch not consumed)', () => {
     usePathname.mockReturnValue('/login');
     let handledRef: ReturnType<typeof useAuthExpiredHandler> | undefined;
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <HarnessProbe
-          onRef={(ref) => {
-            handledRef = ref;
-          }}
-        />
-      </QueryClientProvider>,
+    renderWithProviders(
+      <HarnessProbe
+        onRef={(ref) => {
+          handledRef = ref;
+        }}
+      />,
     );
     act(() => notifyAuthExpired('http-401'));
     expect(handledRef?.current).toBe(false);
