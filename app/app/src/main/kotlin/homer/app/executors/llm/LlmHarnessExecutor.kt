@@ -10,6 +10,7 @@ import homer.app.executors.secretRedactor
 import homer.app.executors.timeoutFor
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
+import homer.app.infra.FileOperations
 import homer.app.infra.LangfuseClient
 import homer.app.infra.LlmCostResolver
 import homer.app.infra.SecretRedactor
@@ -46,11 +47,12 @@ class LlmHarnessExecutor<C>(
     costRecorder: CostRecorder,
     /** Where a session lookup settles after the attempt returned; outlives the run (ADR-0089). */
     settlementScope: CoroutineScope,
+    fileOperations: FileOperations,
     llmCostResolver: LlmCostResolver = LlmCostResolver.DISABLED,
     private val random: Random = Random.Default,
 ) : CommandExecutor<C> where C : Command, C : Command.LlmCommand {
     private val logger = LoggerFactory.getLogger("homer.app.executors.llm.${harness.id}")
-    private val escalation = TierEscalation(harness, logger)
+    private val escalation = TierEscalation(harness, logger, fileOperations)
     private val output = LlmAttemptOutput(harness, logger)
     private val accounting =
         LlmAttemptAccounting(LlmAttemptPricing(harness, llmCostResolver, logger), stepRecords, costRecorder, settlementScope, logger)

@@ -3,6 +3,7 @@ package homer.app.executors
 import homer.app.EnvConstants
 import homer.app.SpanAttributes
 import homer.app.exceptions.CommandExecutionException
+import homer.app.infra.FileOperations
 import homer.app.infra.ResultToEnvMapper
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
@@ -90,11 +91,13 @@ internal suspend fun evaluateWhen(
     command: Command,
     session: RunnerSession,
     index: Int,
+    fileOperations: FileOperations,
 ): WhenEvaluator.Result? {
     val clause = command.whenClause ?: return null
     return WhenEvaluator(
         shell = session.shell,
         artifactsDir = workspace.config.artifacts,
+        fileOperations = fileOperations,
     ).evaluate(clause, workspace.config.env, index)
 }
 
@@ -193,9 +196,10 @@ internal fun recordResultEnv(
     result: CommandResult,
     redactor: SecretRedactor,
     span: Span,
+    fileOperations: FileOperations,
 ): Map<String, String> {
     val envFromResult =
-        ResultToEnvMapper(result).mapToEnv(
+        ResultToEnvMapper(result, fileOperations).mapToEnv(
             command.resultEnvParam,
         )
     span.setAttribute(

@@ -1,6 +1,8 @@
 package homer.app.services
 
 import homer.app.infra.AgentDirs
+import homer.app.infra.FileOperations
+import homer.app.infra.LocalFileOperations
 import org.slf4j.Logger
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
@@ -22,6 +24,7 @@ open class AgentFilesService(
     private val agentsService: AgentsService,
     logger: Logger,
     private val maxConfigFileBytes: Long = DEFAULT_MAX_CONFIG_FILE_BYTES,
+    private val fileOperations: FileOperations = LocalFileOperations(),
 ) {
     private val paths = AgentFilePathResolver(agentsService)
     private val definitionGate = AgentDefinitionWriteGate(logger, agentsService.sysEnvAllowlist)
@@ -125,15 +128,19 @@ open class AgentFilesService(
         if (!target.exists()) return FileOpResult.NotFound("File not found: $relPath")
         if (target.isDirectory()) return FileOpResult.BadRequest("Refusing to read a directory: $relPath")
 
-        val size = Files.size(target)
+        // NOFOLLOW size pre-check: it only picks the "too large" message; the bound itself is enforced on
+        // the opened descriptor, so a linked or grown file is refused too (ADR-0047 rules 2 and 4).
+        val size = fileOperations.fileSize(target)
         if (size > maxConfigFileBytes) {
             return FileOpResult.BadRequest("File too large to read inline: ${size}B (cap ${maxConfigFileBytes}B)")
         }
-        val bytes = Files.readAllBytes(target)
-        if (looksBinary(bytes)) {
+        val text =
+            fileOperations.readTextBounded(target, maxConfigFileBytes)
+                ?: return FileOpResult.BadRequest("Refusing to read a linked, non-regular or oversized file: $relPath")
+        if (looksBinary(text)) {
             return FileOpResult.BadRequest("Refusing to read binary file: $relPath")
         }
-        return FileOpResult.Ok(bytes.toString(Charsets.UTF_8))
+        return FileOpResult.Ok(text)
     }
 
     fun write(
@@ -305,10 +312,7 @@ open class AgentFilesService(
 
     private fun resolveErrorToFileOp(result: ResolveResult): FileOpResult<Nothing> = (result as ResolveError).result
 
-    private fun looksBinary(bytes: ByteArray): Boolean {
-        val sample = bytes.take(BINARY_SNIFF_BYTES)
-        return sample.any { it == 0.toByte() }
-    }
+    private fun looksBinary(text: String): Boolean = text.take(BINARY_SNIFF_BYTES).any { it == '\u0000' }
 
     companion object {
         private const val DEFAULT_MAX_CONFIG_FILE_BYTES: Long = 1L * 1024 * 1024
