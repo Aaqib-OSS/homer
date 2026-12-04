@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer
