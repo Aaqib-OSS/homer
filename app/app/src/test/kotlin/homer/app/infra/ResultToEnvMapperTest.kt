@@ -12,10 +12,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import ch.qos.logback.classic.Logger as LogbackLogger
@@ -50,7 +53,7 @@ class ResultToEnvMapperTest {
         Files.writeString(stdErrFile, "some error")
         val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOutFile, stdErr = stdErrFile)
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(emptyList())
 
         assertTrue(env.isEmpty(), "Should return empty map when no parameters")
@@ -73,7 +76,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -95,7 +98,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -119,7 +122,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertEquals("ship\n", env["SHIP_ANSWER"], "a Pass transformer must not trim captured stdout")
     }
@@ -136,7 +139,7 @@ class ResultToEnvMapperTest {
                 ResultEnvParam(src = SrcType.STD_ERR, envName = "ERR", transformer = ResultTransformer.Pass),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals("stdout content", env["OUT"])
@@ -158,7 +161,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -180,7 +183,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -202,7 +205,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -227,7 +230,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -250,7 +253,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -273,7 +276,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         // Should not include the variable if path doesn't exist
@@ -295,7 +298,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertEquals(emptyMap(), env)
     }
@@ -312,7 +315,7 @@ class ResultToEnvMapperTest {
         Files.writeString(stdOutFile, stdout)
         Files.writeString(stdErrFile, "")
         val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOutFile, stdErr = stdErrFile)
-        return ResultToEnvMapper(result).mapToEnv(
+        return ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(
             listOf(
                 ResultEnvParam(
                     src = SrcType.STD_OUT,
@@ -432,7 +435,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertEquals("""{"content":"hi"}""", env["MESSAGE"])
     }
@@ -468,7 +471,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertEquals("[0.42]", env["CLAUDE_COST"])
         assertEquals("""["done"]""", env["CLAUDE_RESULT"])
@@ -489,7 +492,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertEquals(1, env.size)
         assertEquals("done", env["CLAUDE_RESULT"])
@@ -511,7 +514,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertEquals("done", env["CLAUDE_RESULT"])
     }
@@ -531,7 +534,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         // An empty filter match yields "[]" rather than being absent — the path
         // itself is valid, it just matched nothing.
@@ -555,7 +558,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -577,7 +580,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(1, env.size)
@@ -599,7 +602,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         // Should not include the variable if regex doesn't match
@@ -623,7 +626,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertFalse(env.containsKey("SLOW"), "a shed regex match must omit the value")
     }
@@ -643,7 +646,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertFalse(env.containsKey("BAD_PATTERN"))
     }
@@ -670,7 +673,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val env = ResultToEnvMapper(result).mapToEnv(params)
+        val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
         assertFalse(env.containsKey("BAD_PATTERN"))
         assertEquals("1.2.3", env["VERSION"], "an uncompilable pattern must not skip a later regex param")
@@ -707,7 +710,7 @@ class ResultToEnvMapperTest {
                     ),
                 )
 
-            val env = ResultToEnvMapper(result).mapToEnv(params)
+            val env = ResultToEnvMapper(result, LocalFileOperations()).mapToEnv(params)
 
             assertFalse(env.containsKey("SLOW_A"), "the shed regex param is omitted")
             assertFalse(env.containsKey("SLOW_B"), "the later regex param is skipped, not evaluated")
@@ -837,7 +840,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(3, env.size)
@@ -871,7 +874,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env = mapper.mapToEnv(params)
 
         assertEquals(3, env.size)
@@ -905,7 +908,7 @@ class ResultToEnvMapperTest {
                 ),
             )
 
-        val mapper = ResultToEnvMapper(result)
+        val mapper = ResultToEnvMapper(result, LocalFileOperations())
         val env =
             try {
                 mapper.mapToEnv(params)
@@ -917,6 +920,42 @@ class ResultToEnvMapperTest {
         // Only the Pass transformer should succeed
         assertTrue(env.containsKey("GOOD") || env.isEmpty())
         assertFalse(env.containsKey("BAD_REGEX"))
+    }
+
+    // ========== Bounded Read Tests ==========
+
+    /** A mapper over [result] reading through the real [LocalFileOperations]. */
+    private fun mapperOver(result: CommandResult): ResultToEnvMapper = ResultToEnvMapper(result, LocalFileOperations())
+
+    private val passFromStdOut =
+        listOf(ResultEnvParam(src = SrcType.STD_OUT, envName = "OUTPUT", transformer = ResultTransformer.Pass))
+
+    // A run-writable stdout file is read only through the bounded read: past the cap it fails like a missing
+    // file, and the refusal names the path and the cap but never the contents (CWE-400, ADR-0047 rules 2 and 4).
+    @Test
+    fun `mapToEnv refuses a stdout file past the cap, naming the path and the cap but not the contents`() {
+        RandomAccessFile(stdOutFile.toFile(), "rw").use { it.setLength(64L * 1024 * 1024 + 1) }
+        val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOutFile, stdErr = stdErrFile)
+
+        val e = assertFailsWith<IOException> { mapperOver(result).mapToEnv(passFromStdOut) }
+
+        val message = e.message.orEmpty()
+        assertTrue(message.contains(stdOutFile.toString()), "the refusal must name the path: $message")
+        assertTrue(message.contains("67108864"), "the refusal must name the cap: $message")
+    }
+
+    // CWE-59: a linked stdout is refused like an over-cap one, and the link's target is never read.
+    @Test
+    fun `mapToEnv refuses a symlinked stdout without reading its target`() {
+        val target = tempDir.resolve("elsewhere.txt").also { Files.writeString(it, "leaked stdout") }
+        Files.createSymbolicLink(stdOutFile, target)
+        val result = TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOutFile, stdErr = stdErrFile)
+
+        val e = assertFailsWith<IOException> { mapperOver(result).mapToEnv(passFromStdOut) }
+
+        val message = e.message.orEmpty()
+        assertTrue(message.contains(stdOutFile.toString()), "the refusal must name the path: $message")
+        assertFalse(message.contains("leaked"), "the refusal must not carry the target's contents: $message")
     }
 
     private companion object {

@@ -72,7 +72,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "my_graphs.flow", python = "python3", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -105,7 +105,7 @@ class LangGraphExecutorTest {
         runTest {
             val command = Command.LangGraph(module = "my_graphs.flow", python = "python3", timeout = 60)
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 100
-            every { mockFileOperations.readText(mockStdOutPath) } returns "graph printed s3cr3t oops"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "graph printed s3cr3t oops"
             coEvery {
                 mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
@@ -124,7 +124,7 @@ class LangGraphExecutorTest {
         runTest {
             val command = Command.LangGraph(module = "g", timeout = 60)
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
             every { mockAppConfig.resolveLangGraphStateDir(owner = "alice") } returns "$stateDir/alice"
 
             val request = slot<ExecRequest>()
@@ -143,7 +143,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "g", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             val request = slot<ExecRequest>()
             coEvery {
@@ -162,7 +162,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "g", inputEnv = "GRAPH_INPUT", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             val request = slot<ExecRequest>()
             coEvery {
@@ -181,7 +181,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "g", python = "/usr/bin/python3.12", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -215,7 +215,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "g", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             val request = slot<ExecRequest>()
             coEvery {
@@ -235,7 +235,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "my_graphs.flow", python = "python3", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -257,7 +257,7 @@ class LangGraphExecutorTest {
             val command = Command.LangGraph(module = "g", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -277,7 +277,7 @@ class LangGraphExecutorTest {
             val stopStepContext = executionContext.copy(timeoutOverrideSeconds = 5, interruptGrace = 30.seconds)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
             coEvery {
                 mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)

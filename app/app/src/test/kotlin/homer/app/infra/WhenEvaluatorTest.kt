@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 
 class WhenEvaluatorTest {
     private val artifacts: Path = Files.createTempDirectory("when-eval-test")
+    private val fileOperations = LocalFileOperations()
 
     private fun result(
         exit: Int,
@@ -30,7 +31,7 @@ class WhenEvaluatorTest {
     fun `null clause returns Run without invoking shell`() =
         runTest {
             val shell = mockk<ShellExecutor>()
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r = evaluator.evaluate(null, emptyMap(), 0)
             assertEquals(WhenEvaluator.Result.Run, r)
             coVerify(exactly = 0) { shell.cmd(any(), any()) }
@@ -51,7 +52,7 @@ class WhenEvaluatorTest {
                 result(exitCodes[calls++], out, err)
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ALL, listOf("e1", "e2", "e3")),
@@ -76,7 +77,7 @@ class WhenEvaluatorTest {
                 result(exitCodes[calls++], secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
-            val r = WhenEvaluator(shell, artifacts).evaluate(When(When.Operator.ALL, listOf("e1", "e2")), emptyMap(), 0)
+            val r = WhenEvaluator(shell, artifacts, fileOperations).evaluate(When(When.Operator.ALL, listOf("e1", "e2")), emptyMap(), 0)
 
             assertEquals(WhenEvaluator.Result.Skip("when.all expression #2 false: e2"), r)
         }
@@ -94,10 +95,49 @@ class WhenEvaluatorTest {
                 result(2, secondArg<ExecOutput>().stdOut, err)
             }
 
-            val r = WhenEvaluator(shell, artifacts).evaluate(When(When.Operator.ALL, listOf("e1")), emptyMap(), 0)
+            val r = WhenEvaluator(shell, artifacts, fileOperations).evaluate(When(When.Operator.ALL, listOf("e1")), emptyMap(), 0)
 
             assertTrue(r is WhenEvaluator.Result.EvalError)
             assertEquals("b".repeat(200), r.stderrSummary)
+        }
+
+    @Test
+    fun `an stderr file past the summary cap reads as an empty summary`() =
+        runTest {
+            val shell = mockk<ShellExecutor>()
+            coEvery {
+                shell.cmd(any(), any())
+            } answers {
+                val err = secondArg<ExecOutput>().stdErr
+                err.writeText("s".repeat(64 * 1024 + 1))
+                result(2, secondArg<ExecOutput>().stdOut, err)
+            }
+
+            val r = WhenEvaluator(shell, artifacts, fileOperations).evaluate(When(When.Operator.ALL, listOf("e1")), emptyMap(), 0)
+
+            assertTrue(r is WhenEvaluator.Result.EvalError)
+            assertEquals("", r.stderrSummary)
+        }
+
+    @Test
+    fun `a symlinked stderr reads as an empty summary, never its target`() =
+        runTest {
+            val target = Files.createTempFile("when-eval-target", ".txt")
+            Files.writeString(target, "syntax error from the link target")
+            val shell = mockk<ShellExecutor>()
+            coEvery {
+                shell.cmd(any(), any())
+            } answers {
+                val err = secondArg<ExecOutput>().stdErr
+                Files.deleteIfExists(err)
+                Files.createSymbolicLink(err, target)
+                result(2, secondArg<ExecOutput>().stdOut, err)
+            }
+
+            val r = WhenEvaluator(shell, artifacts, fileOperations).evaluate(When(When.Operator.ALL, listOf("e1")), emptyMap(), 0)
+
+            assertTrue(r is WhenEvaluator.Result.EvalError)
+            assertEquals("", r.stderrSummary)
         }
 
     @Test
@@ -114,7 +154,7 @@ class WhenEvaluatorTest {
                 result(exitCodes[calls++], out, err)
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ANY, listOf("e1", "e2", "e3")),
@@ -136,7 +176,7 @@ class WhenEvaluatorTest {
                 result(0, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ALL, listOf("e1", "e2")),
@@ -156,7 +196,7 @@ class WhenEvaluatorTest {
                 result(1, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ANY, listOf("e1", "e2")),
@@ -178,7 +218,7 @@ class WhenEvaluatorTest {
                 result(2, secondArg<ExecOutput>().stdOut, err)
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ALL, listOf("e1", "e2")),
@@ -199,7 +239,7 @@ class WhenEvaluatorTest {
             coEvery { shell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 5s.")
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ALL, listOf("e1")),
@@ -223,7 +263,7 @@ class WhenEvaluatorTest {
             coEvery { shell.cmd(any(), any()) } throws
                 CancellationException("Timeout reached. 5s.")
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             val r =
                 evaluator.evaluate(
                     When(When.Operator.ALL, listOf("e1", "e2", "e3")),
@@ -247,7 +287,7 @@ class WhenEvaluatorTest {
                 throw CancellationException("Command cancelled while waiting for completion")
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             job =
                 launch {
                     try {
@@ -276,7 +316,7 @@ class WhenEvaluatorTest {
             }
 
             val env = mapOf("FOO" to "bar", "BAZ" to "qux")
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             evaluator.evaluate(When(When.Operator.ALL, listOf("e")), env, 0)
 
             assertEquals(env, request.captured.env)
@@ -293,7 +333,7 @@ class WhenEvaluatorTest {
                 result(0, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
             }
 
-            val evaluator = WhenEvaluator(shell, artifacts)
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations)
             evaluator.evaluate(When(When.Operator.ALL, listOf("a", "b")), emptyMap(), 3)
 
             assertEquals(artifacts.resolve("when_3_0.out"), outputs[0].stdOut)

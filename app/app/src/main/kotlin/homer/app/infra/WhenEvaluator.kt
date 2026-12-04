@@ -4,9 +4,7 @@ import homer.app.models.When
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
-import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.readText
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -17,6 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 class WhenEvaluator(
     private val shell: ShellExecutor,
     private val artifactsDir: Path,
+    private val fileOperations: FileOperations,
 ) {
     sealed class Result {
         data object Run : Result()
@@ -95,21 +94,19 @@ class WhenEvaluator(
         }
     }
 
-    private fun readErrSummary(errPath: Path): String =
-        try {
-            if (Files.exists(errPath)) {
-                val text = errPath.readText()
-                val tail = if (text.length <= ERR_TAIL_BYTES) text else text.takeLast(ERR_TAIL_BYTES)
-                tail.trim()
-            } else {
-                ""
-            }
-        } catch (_: java.io.IOException) {
-            ""
-        }
+    private fun readErrSummary(errPath: Path): String {
+        // Only ever a short tail, so the read is bounded far below the run's output cap (ADR-0047 rule 4);
+        // a null read is the missing-file case as before.
+        val text = fileOperations.readTextBounded(errPath, MAX_ERR_READ_BYTES) ?: return ""
+        val tail = if (text.length <= ERR_TAIL_BYTES) text else text.takeLast(ERR_TAIL_BYTES)
+        return tail.trim()
+    }
 
     companion object {
         private val EVAL_TIMEOUT = 5.seconds
         private const val ERR_TAIL_BYTES = 200
+
+        /** Well above the 200-byte tail the summary keeps, so no legitimate `.err` is refused. */
+        private const val MAX_ERR_READ_BYTES: Long = 64L * 1024
     }
 }

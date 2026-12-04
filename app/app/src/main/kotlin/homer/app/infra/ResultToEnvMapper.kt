@@ -9,7 +9,8 @@ import homer.app.models.SrcType
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import org.slf4j.LoggerFactory
-import kotlin.io.path.readText
+import java.io.IOException
+import java.nio.file.Path
 import kotlin.reflect.KClass
 
 class ResultToEnvMapper internal constructor(
@@ -18,7 +19,11 @@ class ResultToEnvMapper internal constructor(
     readStdErr: () -> String,
     private val boundedJsonPath: BoundedJsonPath = BoundedJsonPath.shared,
 ) {
-    constructor(result: CommandResult) : this(result.exitCode, { result.stdOut.readText() }, { result.stdErr.readText() })
+    constructor(result: CommandResult, fileOperations: FileOperations) : this(
+        result.exitCode,
+        { result.stdOut.boundedRead(fileOperations) },
+        { result.stdErr.boundedRead(fileOperations) },
+    )
 
     // LazyThreadSafetyMode.NONE: one mapper per CommandResult, mapToEnv called once
     // from a single coroutine. Don't share a mapper across threads.
@@ -124,3 +129,14 @@ class ResultToEnvMapper internal constructor(
         private val logger = LoggerFactory.getLogger(ResultToEnvMapper::class.java)
     }
 }
+
+/**
+ * Sits above the executors' output cap, so no file a run legitimately produced is refused; a linked,
+ * non-regular or over-cap file fails like a missing one (CWE-400, CWE-59, ADR-0047 rules 2 and 4).
+ */
+private const val MAX_RESULT_FILE_BYTES: Long = 64L * 1024 * 1024
+
+/** The file's text, or an [IOException] naming the path and the cap — never its contents. */
+private fun Path.boundedRead(fileOperations: FileOperations): String =
+    fileOperations.readTextBounded(this, MAX_RESULT_FILE_BYTES)
+        ?: throw IOException("Refusing to read $this: not a regular single-link file of at most $MAX_RESULT_FILE_BYTES bytes")
