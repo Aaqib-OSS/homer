@@ -644,6 +644,27 @@ describe('HomerApiClient — auth headers and error mapping', () => {
     }
   });
 
+  // The artifact text fetch shares the request path, so a server that never
+  // answers must time out like any other call instead of hanging the view.
+  it('aborts an artifact text fetch that outlives the client timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock().mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+              reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            );
+          }),
+      );
+      const pending = homerApi.fetchArtifactContent(1, 'out.txt').catch((e) => e);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await pending).toMatchObject({ message: 'Request timeout', failure: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('maps a network failure to a HomerApiError carrying its message', async () => {
     fetchMock().mockRejectedValue(new TypeError('Failed to fetch'));
     const err = await homerApi.listAgentFiles('a').catch((e) => e);
@@ -832,10 +853,17 @@ describe('HomerApiClient — session expiry and token gating', () => {
   it('fetchArtifactContent rejects a failed response with its status', async () => {
     respond(404);
     await expect(homerApi.fetchArtifactContent(1, 'o.txt')).rejects.toMatchObject({
-      message: 'Failed to fetch artifact: Status',
+      message: 'API request failed: Status',
       status: 404,
       statusText: 'Status',
     });
+  });
+
+  it('keeps the bearer token out of the artifact fetch error', async () => {
+    useBearer('tok-secret');
+    respond(401);
+    const err = await homerApi.fetchArtifactContent(1, 'o.txt').catch((e) => e);
+    expect(err.message).not.toContain('tok-secret');
   });
 
   it('sends no Authorization header when auth is disabled, even with a bearer token', async () => {
@@ -921,6 +949,13 @@ describe('HomerApiClient — artifacts', () => {
   it.each(reads)('%s treats any value other than "true" as incomplete', async (_, call) => {
     respondWith({ 'X-File-Complete': 'false' });
     expect((await call()).isComplete).toBe(false);
+  });
+
+  it('keeps an artifact path with & and / in one URLSearchParams value', async () => {
+    respondWith({});
+    await homerApi.fetchArtifactContent(7, 'a&b/c d.txt');
+    const url = new URL(fetchMock().mock.calls[0][0], 'http://x');
+    expect(url.searchParams.getAll('path')).toEqual(['a&b/c d.txt']);
   });
 
   it('downloadArtifact returns the blob and fetchArtifactContent the text', async () => {

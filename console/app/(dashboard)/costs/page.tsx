@@ -15,6 +15,7 @@ import { CostUsageBar } from '@/components/costs/cost-usage-bar';
 import { MonthlyCostsCard } from '@/components/costs/monthly-costs-card';
 import { TotalCostsCard } from '@/components/costs/total-costs-card';
 import { CostByTagCard } from '@/components/costs/cost-by-tag-card';
+import { ApiErrorAlert } from '@/components/layout/api-error-alert';
 import { formatCost } from '@/lib/utils/format';
 import type { CostsResponse } from '@/types/homer';
 
@@ -46,13 +47,7 @@ export default function CostsPage() {
         </div>
       )}
 
-      {error && (
-        <div className="rounded-lg border border-destructive bg-destructive/10 p-4">
-          <p className="text-sm text-destructive">
-            Failed to load costs: {error.message}
-          </p>
-        </div>
-      )}
+      {error && <ApiErrorAlert title="Failed to load costs" error={error} />}
 
       {data && <LiveSpendCards data={data} />}
 

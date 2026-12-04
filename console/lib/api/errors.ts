@@ -16,18 +16,24 @@ function describeNoStatus(failure: TransportFailure | undefined): string {
   return `The Homer API at ${url} did not answer correctly — it may be down, blocked by CORS (check corsAllowedOrigins), or returning an invalid response.`;
 }
 
+/** The sentence a 401/403 rejection reads as, shared so page and action alerts word it alike. */
+export const API_REJECTED =
+  'The API rejected the request — sign in, or check the console/backend auth configuration.';
+
+/** What a failure that never went through the API client reads as: its own message, or nothing useful. */
+function describeUnknown(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return 'Unknown error';
+}
+
 /**
  * One sentence telling the operator why an API query failed, so a page shows
  * the cause instead of waiting forever.
  */
 export function describeApiError(error: unknown, notFound = 'Not found.'): string {
-  if (!(error instanceof HomerApiError)) {
-    return error instanceof Error ? error.message : 'Unknown error';
-  }
+  if (!(error instanceof HomerApiError)) return describeUnknown(error);
   if (error.status === undefined) return describeNoStatus(error.failure);
-  if (error.status === 401 || error.status === 403) {
-    return 'The API rejected the request — sign in, or check the console/backend auth configuration.';
-  }
+  if (error.status === 401 || error.status === 403) return API_REJECTED;
   if (error.status === 404) return notFound;
   return `The API request failed with HTTP ${error.status}${error.statusText ? ` ${error.statusText}` : ''}.`;
 }

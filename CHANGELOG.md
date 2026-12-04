@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Console
+
+- **Changed: a failed API call shows a worded alert on every page** — The process list and detail, agents, schedules, costs and runners, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of showing the raw error message.
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer

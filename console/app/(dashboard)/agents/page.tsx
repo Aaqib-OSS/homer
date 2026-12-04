@@ -10,6 +10,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Search, RefreshCw, X, Plus } from 'lucide-react';
 import { AgentCard } from '@/components/agents/agent-card';
 import { AgentLoadErrorsSection } from '@/components/agents/agent-load-errors-panel';
+import { ApiErrorAlert } from '@/components/layout/api-error-alert';
+import { describeApiError } from '@/lib/api/errors';
 import { RunAgentDialog } from '@/components/agents/run-agent-dialog';
 import { NewAgentDialog } from '@/components/agents/new-agent-dialog';
 import type { AgentInfo, AgentReloadResult } from '@/types/homer';
@@ -155,7 +157,7 @@ function ReloadButton({ isReloading, onClick }: { isReloading: boolean; onClick:
   );
 }
 
-function AgentsLoadState({ isLoading, error }: { isLoading: boolean; error: Error | null }) {
+function AgentsLoadState({ isLoading, error }: { isLoading: boolean; error: unknown }) {
   return (
     <>
       {isLoading && (
@@ -164,13 +166,7 @@ function AgentsLoadState({ isLoading, error }: { isLoading: boolean; error: Erro
         </div>
       )}
 
-      {error && (
-        <div className="rounded-lg border border-destructive bg-destructive/10 p-4">
-          <p className="text-sm text-destructive">
-            Failed to load agents: {error.message}
-          </p>
-        </div>
-      )}
+      {!!error && <ApiErrorAlert title="Failed to load agents" error={error} />}
     </>
   );
 }
@@ -203,10 +199,10 @@ function AgentGrid({
   );
 }
 
-function ReloadErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+function ReloadErrorBanner({ error, onDismiss }: { error: unknown; onDismiss: () => void }) {
   return (
     <div className="rounded-lg border border-destructive bg-destructive/10 p-4 flex items-start justify-between gap-2">
-      <p className="text-sm text-destructive">Reload failed: {message}</p>
+      <p className="text-sm text-destructive">Reload failed: {describeApiError(error)}</p>
       <button onClick={onDismiss} className="text-destructive hover:opacity-70 shrink-0">
         <X className="h-4 w-4" />
       </button>
@@ -232,7 +228,7 @@ function AgentSearch({ value, onChange }: { value: string; onChange: (value: str
 // new scan, so [scanToken] tells the load-error panel that a fresh set of errors is worth showing.
 function useAgentReload() {
   const [reloadResult, setReloadResult] = useState<AgentReloadResult | null>(null);
-  const [reloadError, setReloadError] = useState<string | null>(null);
+  const [reloadError, setReloadError] = useState<unknown>(null);
   const [scanToken, setScanToken] = useState(0);
   const { mutate: reloadAgents, isPending: isReloading } = useReloadAgents();
 
@@ -242,7 +238,7 @@ function useAgentReload() {
     setScanToken((token) => token + 1);
     reloadAgents(undefined, {
       onSuccess: (result) => setReloadResult(result),
-      onError: (err) => setReloadError(err.message),
+      onError: (err) => setReloadError(err),
     });
   }
 
@@ -278,7 +274,7 @@ export default function AgentsPage() {
 
       <GroupTabs groups={groups} activeGroup={activeGroup} onSelect={selectGroup} />
 
-      {reloadError && <ReloadErrorBanner message={reloadError} onDismiss={() => setReloadError(null)} />}
+      {!!reloadError && <ReloadErrorBanner error={reloadError} onDismiss={() => setReloadError(null)} />}
 
       <AgentLoadErrorsSection isAdmin={isAdmin} scanToken={scanToken} />
 

@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
+import { API_REJECTED } from '@/lib/api/errors';
 import { parseProcessId } from '@/lib/utils/process';
 import ProcessDetailPage from './page';
 import type { ProcessInfo } from '@/types/homer';
@@ -47,25 +48,32 @@ vi.mock('@/components/processes/flow-section', () => ({
   },
 }));
 
+// The kill / retry / resume mutations the shared run-actions hook reads, so a test
+// can put any of them in a failed state.
+const mutations = vi.hoisted(() => ({
+  kill: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
+  retry: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
+  resume: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
+}));
+
 vi.mock('@/lib/api/queries', () => ({
   useProcess: useProcessMock,
   useProcesses: useProcessesMock,
-  useKillProcess: () => ({ mutateAsync: vi.fn() }),
-  useRetryProcess: () => ({
-    mutateAsync: vi.fn(),
-    isPending: false,
-    isError: false,
-    error: null,
-  }),
-  useResumeProcess: () => ({
-    mutateAsync: vi.fn(),
-    isPending: false,
-    isError: false,
-    error: null,
-  }),
+  useKillProcess: () => mutations.kill,
+  useRetryProcess: () => mutations.retry,
+  useResumeProcess: () => mutations.resume,
   useProcessLangGraph: () => ({ data: null }),
   useDownloadArtifact: () => ({ mutateAsync: downloadMock, isPending: false }),
 }));
+
+beforeEach(() => {
+  for (const mutation of Object.values(mutations)) {
+    mutation.mutateAsync.mockReset();
+    mutation.isPending = false;
+    mutation.isError = false;
+    mutation.error = null;
+  }
+});
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -387,6 +395,37 @@ describe('ProcessDetailPage execution ordering', () => {
     });
   });
 
+  describe('refused run actions', () => {
+    beforeEach(() => {
+      useProcessMock.mockReturnValue({ data: runningProcess });
+    });
+
+    // A run the caller may not kill and one it cannot see read alike (ADR-0038).
+    it.each([
+      ['Kill', 'kill'],
+      ['Retry', 'retry'],
+      ['Resume', 'resume'],
+    ] as const)('shows a refused %s as an alert naming the action', (action, key) => {
+      mutations[key].isError = true;
+      mutations[key].error = new HomerApiError('x', { status: 403, statusText: 'Forbidden' });
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(`${action} failed: ${API_REJECTED}`);
+    });
+
+    it('keeps the API error message, URL and token out of the alert', () => {
+      mutations.retry.isError = true;
+      mutations.retry.error = new HomerApiError('boom at /api/v1/retry/7?token=tok-secret', {
+        status: 500,
+        statusText: 'Internal Server Error',
+      });
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Retry failed: The API request failed with HTTP 500 Internal Server Error.');
+      expect(alert.textContent).not.toContain('tok-secret');
+    });
+  });
 });
 
 describe('ProcessDetailPage artifact download', () => {

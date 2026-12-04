@@ -97,7 +97,6 @@ describe('appConfig.themes.entries', () => {
         auth: { enabled: false, mode: 'cookie', allowBearer: false, tokenKey: 'homer_auth_token' },
         polling: {},
         pagination: {},
-        ui: { defaultTheme: 'dark' },
         plugins: { entries: [] },
       },
     }));
@@ -120,6 +119,35 @@ describe('appConfig.themes.entries', () => {
     vi.doMock('@/config/default.json', () => ({ default: { plugins: { entries: [] } } }));
     try {
       expect((await import('./app-config')).appConfig.themes.entries).toEqual([]);
+    } finally {
+      vi.doUnmock('@/config/default.json');
+    }
+  });
+
+  // An operator's copy predates the keys the console dropped, so it still carries
+  // them; only the keys the resolver reads may reach the config it hands out.
+  it('loads a default config still carrying keys the console no longer reads', async () => {
+    vi.resetModules();
+    vi.doMock('@/config/default.json', () => ({
+      default: {
+        api: { baseUrl: 'http://localhost:8080', timeout: 30000, allowedOrigins: [] },
+        auth: { enabled: false, mode: 'cookie', allowBearer: false, tokenKey: 'homer_auth_token' },
+        polling: {
+          agentsCacheTime: 45_000,
+          processListInterval: 30_000,
+          processDetailActiveInterval: 5_000,
+          processDetailInactiveInterval: 30_000,
+        },
+        pagination: { defaultLimit: 20, maxLimit: 100 },
+        ui: { defaultTheme: 'dark' },
+        plugins: { entries: [] },
+      },
+    }));
+    try {
+      const config = (await import('./app-config')).appConfig;
+      expect(config.polling.agentsCacheTime).toBe(45_000);
+      expect(config.pagination.defaultLimit).toBe(20);
+      expect(config.themes.entries).toEqual([]);
     } finally {
       vi.doUnmock('@/config/default.json');
     }
