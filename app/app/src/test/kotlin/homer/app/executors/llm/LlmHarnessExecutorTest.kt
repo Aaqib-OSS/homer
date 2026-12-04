@@ -2428,6 +2428,38 @@ class LlmHarnessExecutorTest {
         }
 
     @Test
+    fun `an escalated tier's abort telemetry names that tier's model, not the declared one`() =
+        runTest {
+            var llmCalls = 0
+            coEvery {
+                context.shell.cmd(any(), any())
+            } answers {
+                val argv = firstArg<ExecRequest>().command
+                val output = secondArg<ExecOutput>()
+                when {
+                    argv.firstOrNull() == "bash" -> {
+                        TestFixtures.mockCommandResult(exitCode = 0, stdOut = output.stdOut, stdErr = output.stdErr)
+                    }
+
+                    llmCalls++ == 0 -> {
+                        output.stdOut.writeText(okEnd)
+                        TestFixtures.mockCommandResult(exitCode = 1, stdOut = output.stdOut, stdErr = output.stdErr)
+                    }
+
+                    else -> {
+                        throw OutputCapExceededException("Output cap exceeded: 100 bytes.")
+                    }
+                }
+            }
+
+            assertThrows<OutputCapExceededException> {
+                executor.execute(claudeWithTiers(tier("strong", "[ \"\$HMR_LLM_OUTCOME\" != success ]")), context, span)
+            }
+
+            coVerify(exactly = 1) { telemetry.process(any(), match { it.step.configuredModel == "strong" }, any()) }
+        }
+
+    @Test
     fun `a false predicate returns the tier's own result`() =
         runTest {
             val llmCalls = mutableListOf<Call>()
