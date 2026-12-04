@@ -4,7 +4,7 @@
 
 ### Console
 
-- **Changed: a failed API call shows a worded alert on every page** — The process list and detail, agents, schedules, costs and runners, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of showing the raw error message.
+- **Changed: a failed page load and a refused run action show a worded alert** — Each dashboard page's own load query (the process list and detail, the Questions inbox, agents, schedules, costs and runners) and a refused Kill, Retry or Resume now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
 
 ## [1.47.0] - 2026-12-04
 
