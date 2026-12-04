@@ -59,6 +59,8 @@ class DebugAgentRunner(
     private val cmdIndex: Int?,
     private val logger: Logger,
 ) {
+    private val fileOperations = DebugFileOperations().also { DescriptorOpen.logStatus(logger) }
+
     private val dummyLangfuseConfig =
         LangfuseConfig(
             serverUrl = "http://localhost",
@@ -116,7 +118,6 @@ class DebugAgentRunner(
     private fun debugExecutorFactory(): CommandExecutorFactory {
         val telemetryService = OtelTelemetryService(dummyLangfuseConfig, OpenTelemetryExport.LOG)
         val llmTelemetryService = LlmTelemetryService(telemetryService, logger)
-        val fileOperations = DebugFileOperations().also { DescriptorOpen.logStatus(logger) }
         val langfuseClient = DebugLangfuseClient()
         val skipRunAgentExecutor = SkipRunAgentExecutor()
         val skipLangGraphExecutor = SkipLangGraphExecutor()
@@ -265,6 +266,7 @@ class DebugAgentRunner(
             WhenEvaluator(
                 shell = workspace.shellExecutor,
                 artifactsDir = workspace.config.artifacts,
+                fileOperations = fileOperations,
             ).evaluate(cmd.whenClause, workspace.config.env, i)
         return when (
             val action =
@@ -318,7 +320,7 @@ class DebugAgentRunner(
         println("[CMD $i] exit=${finalResult.exitCode}  duration=${durationSec}s")
 
         // Apply resultEnvParam; the raw values still reach the workspace, only the printed line is screened (CWE-532).
-        val envFromResult = ResultToEnvMapper(finalResult).mapToEnv(cmd.resultEnvParam)
+        val envFromResult = ResultToEnvMapper(finalResult, fileOperations).mapToEnv(cmd.resultEnvParam)
         val redactor = SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames)
         envFromResult.forEach { (key, value) ->
             println("[ENV ] $key=${redactor.redact(value)}")

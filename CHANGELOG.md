@@ -5,6 +5,9 @@
 ### Console
 
 - **Fixed: very large logs and artifacts now show a truncated tail** — The live log view keeps only a bounded tail of the most recent output, the artifact view the first bytes of the file (and gives up if the read stalls past 30 s), and both say so, while the download still returns the full file (CWE-400). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+### Homer
+
+- **Security: reads of run-written stderr summaries and result files are bounded** — A run's stderr summary, result files and agent-directory files go through the descriptor-checked bounded read, so a linked or over-cap file is refused instead of loading unbounded bytes onto the server heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 
 ## [1.47.0] - 2026-12-04
 

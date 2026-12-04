@@ -25,7 +25,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.readText
 
 /**
  * Default implementation of FileOperations
@@ -45,8 +44,6 @@ class LocalFileOperations internal constructor(
     override fun fileSize(path: Path): Long =
         // NOFOLLOW: report a link's own size, never its target's. See ADR-0047.
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).size()
-
-    override fun readText(path: Path): String = path.readText()
 
     override fun readTextBounded(
         path: Path,

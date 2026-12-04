@@ -67,7 +67,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = scriptContent, shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 100
-            every { mockFileOperations.readText(mockStdOutPath) } returns "Hello from script"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "Hello from script"
 
             coEvery {
                 mockShellExecutor.cmd(
@@ -97,7 +97,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = scriptContent, timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 10
-            every { mockFileOperations.readText(mockStdOutPath) } returns "test"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "test"
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -125,7 +125,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = scriptContent, shell = "zsh", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 10
-            every { mockFileOperations.readText(mockStdOutPath) } returns "test"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "test"
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -148,7 +148,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = scriptContent, shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 10
-            every { mockFileOperations.readText(mockStdOutPath) } returns "output"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "output"
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -171,7 +171,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = scriptContent, shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 10
-            every { mockFileOperations.readText(mockStdOutPath) } returns "hello world"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "hello world"
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -189,7 +189,7 @@ class ScriptExecutorTest {
             val outputContent = "test output"
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns outputContent.length.toLong()
-            every { mockFileOperations.readText(mockStdOutPath) } returns outputContent
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns outputContent
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -206,12 +206,12 @@ class ScriptExecutorTest {
         }
 
     @Test
-    fun `execute should truncate output if too large`() =
+    fun `execute should report an output past the cap as a file pointer`() =
         runTest {
             val command = Command.Script(content = "echo test", shell = "bash", timeout = 60)
 
-            every { mockFileOperations.fileSize(mockStdOutPath) } returns 10000
-            every { mockFileOperations.readText(mockStdOutPath) } returns "x".repeat(10000)
+            // The real read returns null past the cap, so the span gets the path, never the text.
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns null
             every { mockStdOutPath.toString() } returns "/tmp/cmd_0.out"
 
             coEvery {
@@ -239,7 +239,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = "sleep 5", shell = "bash", timeout = 20)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -261,7 +261,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = "exit 0", shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -285,7 +285,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = scriptContent, shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 30
-            every { mockFileOperations.readText(mockStdOutPath) } returns "Line 1\nLine 2\nLine 3"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "Line 1\nLine 2\nLine 3"
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -307,7 +307,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = "echo test", shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 10
-            every { mockFileOperations.readText(mockStdOutPath) } returns "test"
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns "test"
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -329,7 +329,7 @@ class ScriptExecutorTest {
             val command = Command.Script(content = "", shell = "bash", timeout = 60)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
 
             coEvery {
                 mockShellExecutor.cmd(any(), any())
@@ -355,7 +355,7 @@ class ScriptExecutorTest {
             val stopStepContext = executionContext.copy(timeoutOverrideSeconds = 5, interruptGrace = 30.seconds)
 
             every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
-            every { mockFileOperations.readText(mockStdOutPath) } returns ""
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
             coEvery {
                 mockShellExecutor.cmd(any(), any())
             } returns TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
