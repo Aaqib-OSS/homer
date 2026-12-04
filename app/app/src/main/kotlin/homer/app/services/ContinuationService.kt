@@ -19,6 +19,7 @@ import homer.app.models.CreateRunRequest
 import homer.app.models.CreateRunResponse
 import homer.app.models.DispatchConfig
 import homer.app.models.ProcessStatus
+import homer.app.models.RecordPageRequest
 import homer.app.models.ResultEnvParam
 import homer.app.services.persistence.ContinuationRepository
 import homer.app.services.persistence.RecordPage
@@ -339,11 +340,8 @@ internal class ContinuationService(
     suspend fun page(
         status: ContinuationStatus?,
         agentName: String?,
-        visibleOwner: String?,
-        visibleAgents: Set<String>?,
-        offset: Int,
-        limit: Int,
-    ): RecordPage<Continuation> = repository.page(status, agentName, visibleOwner, visibleAgents, offset, limit)
+        request: RecordPageRequest,
+    ): RecordPage<Continuation> = repository.page(status, agentName, request)
 
     suspend fun cancel(id: Int) {
         val existing = repository.get(id) ?: throw ContinuationNotFoundException(id)

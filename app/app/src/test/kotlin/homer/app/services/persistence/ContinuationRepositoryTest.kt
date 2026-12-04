@@ -1,6 +1,7 @@
 package homer.app.services.persistence
 
 import homer.app.fixtures.SqlStatementRecorder
+import homer.app.models.RecordPageRequest
 import homer.app.models.ResultEnvParam
 import homer.app.models.ResultTransformer
 import homer.app.models.SrcType
@@ -252,8 +253,8 @@ class ContinuationRepositoryTest {
             repo.claim(id)
             assertEquals(1, repo.list(ContinuationStatus.DISPATCHING).size)
             assertEquals(0, repo.list(ContinuationStatus.PENDING).size)
-            assertEquals(1, repo.page(null, "handler", null, null, 0, 100).items.size)
-            assertEquals(0, repo.page(null, "other", null, null, 0, 100).items.size)
+            assertEquals(1, repo.page(null, "handler", RecordPageRequest(null, null, 0, 100)).items.size)
+            assertEquals(0, repo.page(null, "other", RecordPageRequest(null, null, 0, 100)).items.size)
         }
 
     // --- transient-failure retry ---
@@ -411,7 +412,7 @@ class ContinuationRepositoryTest {
 
             assertEquals(5, repo.pruneSettled(cutoff = 1_000, batchSize = 2))
 
-            assertEquals(listOf(keep), repo.page(null, null, null, null, 0, 100).items.map { it.id })
+            assertEquals(listOf(keep), repo.page(null, null, RecordPageRequest(null, null, 0, 100)).items.map { it.id })
             DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
                 c.createStatement().use { st ->
                     st.executeQuery("SELECT COUNT(*) FROM continuation_watches").use {
@@ -446,7 +447,7 @@ class ContinuationRepositoryTest {
             val ids = (1..4).map { seed(ContinuationStatus.PENDING, createdAt = it.toLong()) }
             val join = seedJoin(ContinuationStatus.PENDING, createdAt = 5)
 
-            val first = repo.page(null, null, null, null, offset = 0, limit = 2)
+            val first = repo.page(null, null, RecordPageRequest(null, null, offset = 0, limit = 2))
             assertEquals(listOf(join, ids.last()), first.items.map { it.id })
             assertEquals(
                 2,
@@ -455,7 +456,7 @@ class ContinuationRepositoryTest {
                     .watches.size,
             )
             assertEquals(5, first.total)
-            val past = repo.page(null, null, null, null, offset = 9, limit = 2)
+            val past = repo.page(null, null, RecordPageRequest(null, null, offset = 9, limit = 2))
             assertTrue(past.items.isEmpty())
             assertEquals(5, past.total)
         }
@@ -475,7 +476,7 @@ class ContinuationRepositoryTest {
                 )
             val join = repo.createJoin(joinContinuation(), watches, maxPending = 10)!!
 
-            val page = repo.page(null, null, null, null, offset = 0, limit = 10)
+            val page = repo.page(null, null, RecordPageRequest(null, null, offset = 0, limit = 10))
 
             val joinResult = page.items.first { it.id == join }
             val singleResult = page.items.first { it.id == single }
@@ -498,7 +499,7 @@ class ContinuationRepositoryTest {
             }
             SqlStatementRecorder.reset()
 
-            val page = repo.page(null, null, null, null, offset = 0, limit = 10)
+            val page = repo.page(null, null, RecordPageRequest(null, null, offset = 0, limit = 10))
 
             assertEquals(5, page.items.size)
             assertTrue(page.items.all { it.watches.size == 2 })
@@ -531,7 +532,7 @@ class ContinuationRepositoryTest {
             repo.create(continuation(2), maxPending = 10)
             SqlStatementRecorder.reset()
 
-            repo.page(null, null, null, null, offset = 0, limit = 10)
+            repo.page(null, null, RecordPageRequest(null, null, offset = 0, limit = 10))
 
             assertTrue(SqlStatementRecorder.statements().none { "FROM continuation_watches" in it })
         }
@@ -543,7 +544,7 @@ class ContinuationRepositoryTest {
             val failed = seed(ContinuationStatus.FAILED, createdAt = 1, agentName = "a")
             seed(ContinuationStatus.FAILED, createdAt = 1, agentName = "b")
 
-            val page = repo.page(ContinuationStatus.FAILED, "a", null, null, offset = 0, limit = 10)
+            val page = repo.page(ContinuationStatus.FAILED, "a", RecordPageRequest(null, null, offset = 0, limit = 10))
 
             assertEquals(listOf(failed), page.items.map { it.id })
             assertEquals(1, page.total)
@@ -557,13 +558,28 @@ class ContinuationRepositoryTest {
             // Newest, and invisible to alice: a leak would put it first on the page or in the total.
             seed(ContinuationStatus.PENDING, createdAt = 3, agentName = "other", owner = "mallory")
 
-            val page = repo.page(null, null, visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 0, limit = 1)
+            val page =
+                repo.page(
+                    null,
+                    null,
+                    RecordPageRequest(visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 0, limit = 1),
+                )
 
             assertEquals(listOf(granted), page.items.map { it.id })
             assertEquals(2, page.total)
-            val rest = repo.page(null, null, visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 1, limit = 1)
+            val rest =
+                repo.page(
+                    null,
+                    null,
+                    RecordPageRequest(visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 1, limit = 1),
+                )
             assertEquals(listOf(own), rest.items.map { it.id })
-            val stranger = repo.page(null, null, visibleOwner = "eve", visibleAgents = emptySet(), offset = 0, limit = 10)
+            val stranger =
+                repo.page(
+                    null,
+                    null,
+                    RecordPageRequest(visibleOwner = "eve", visibleAgents = emptySet(), offset = 0, limit = 10),
+                )
             assertTrue(stranger.items.isEmpty())
             assertEquals(0, stranger.total)
         }

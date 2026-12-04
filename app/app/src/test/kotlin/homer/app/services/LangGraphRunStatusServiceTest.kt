@@ -20,6 +20,7 @@ import homer.app.models.LangGraphSubProgress
 import homer.app.models.NewRunRecord
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
+import homer.app.models.RecordPageRequest
 import homer.app.models.SubRunProgress
 import homer.app.services.persistence.ContinuationRepository
 import io.kotest.property.Arb
@@ -1722,7 +1723,7 @@ class LangGraphRunStatusServiceTest {
     private suspend fun SubsDb.subsTheOldWay(interrupts: Map<String, List<String>>): Map<String, List<LangGraphSubProgress>> {
         val byInterrupt =
             continuations
-                .page(null, null, null, null, 0, 1000)
+                .page(null, null, RecordPageRequest(null, null, 0, 1000))
                 .items
                 .sortedBy { it.id } // the old full list read in id order; a page is newest first
                 .filter { it.params[EnvConstants.LG_THREAD] == "t1" }

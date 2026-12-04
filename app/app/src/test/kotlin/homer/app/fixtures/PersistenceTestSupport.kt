@@ -4,6 +4,7 @@ import homer.app.infra.AgentInputResolver
 import homer.app.infra.ProcessJobRegistry
 import homer.app.models.DispatchConfig
 import homer.app.models.QuestionsConfig
+import homer.app.models.RecordPageRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.Authorizer
@@ -180,4 +181,5 @@ object PersistenceTestSupport {
 suspend fun QuestionsService.all(
     status: QuestionsService.QuestionStatus? = null,
     processId: Int? = null,
-): List<QuestionsService.Question> = page(status, processId, visibleOwner = null, visibleAgents = null, offset = 0, limit = 1000).items
+): List<QuestionsService.Question> =
+    page(status, processId, RecordPageRequest(visibleOwner = null, visibleAgents = null, offset = 0, limit = 1000)).items

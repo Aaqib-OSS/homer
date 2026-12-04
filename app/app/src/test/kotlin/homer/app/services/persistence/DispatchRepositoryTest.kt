@@ -1,5 +1,6 @@
 package homer.app.services.persistence
 
+import homer.app.models.RecordPageRequest
 import homer.app.services.Dispatch
 import homer.app.services.DispatchKind
 import homer.app.services.DispatchStatus
@@ -315,7 +316,7 @@ class DispatchRepositoryTest {
 
             assertNull(QuestionsRepository(db).get("m1"))
             assertNull(QuestionsRepository(db).get("m2"))
-            assertEquals(1, repo.page(null, null, null, null, 0, 100).total)
+            assertEquals(1, repo.page(null, null, RecordPageRequest(null, null, 0, 100)).total)
         }
 
     @Test
@@ -328,7 +329,7 @@ class DispatchRepositoryTest {
             assertEquals(GroupCreateOutcome.OpenQuestionCapReached, createGroup(listOf("m3"), maxOpenPerProcess = 2))
 
             assertNull(QuestionsRepository(db).get("m3"))
-            assertEquals(1, repo.page(null, null, null, null, 0, 100).total)
+            assertEquals(1, repo.page(null, null, RecordPageRequest(null, null, 0, 100)).total)
         }
 
     @Test
@@ -512,7 +513,7 @@ class DispatchRepositoryTest {
 
             assertEquals(5, repo.pruneSettled(cutoff = 1_000, batchSize = 2))
 
-            assertEquals(listOf(keep), repo.page(null, null, null, null, 0, 100).items.map { it.id })
+            assertEquals(listOf(keep), repo.page(null, null, RecordPageRequest(null, null, 0, 100)).items.map { it.id })
         }
 
     @Test
@@ -538,12 +539,12 @@ class DispatchRepositoryTest {
         runTest {
             val ids = (1..5).map { seed("q$it", DispatchStatus.PENDING, createdAt = it.toLong()) }
 
-            val first = repo.page(null, null, null, null, offset = 0, limit = 2)
+            val first = repo.page(null, null, RecordPageRequest(null, null, offset = 0, limit = 2))
             assertEquals(ids.reversed().take(2), first.items.map { it.id })
             assertEquals(5, first.total)
-            val last = repo.page(null, null, null, null, offset = 4, limit = 2)
+            val last = repo.page(null, null, RecordPageRequest(null, null, offset = 4, limit = 2))
             assertEquals(listOf(ids.first()), last.items.map { it.id })
-            val past = repo.page(null, null, null, null, offset = 9, limit = 2)
+            val past = repo.page(null, null, RecordPageRequest(null, null, offset = 9, limit = 2))
             assertTrue(past.items.isEmpty())
             assertEquals(5, past.total)
         }
@@ -555,7 +556,7 @@ class DispatchRepositoryTest {
             val failed = seed("q2", DispatchStatus.FAILED, createdAt = 1, agentName = "a")
             seed("q3", DispatchStatus.FAILED, createdAt = 1, agentName = "b")
 
-            val page = repo.page(DispatchStatus.FAILED, "a", null, null, offset = 0, limit = 10)
+            val page = repo.page(DispatchStatus.FAILED, "a", RecordPageRequest(null, null, offset = 0, limit = 10))
 
             assertEquals(listOf(failed), page.items.map { it.id })
             assertEquals(1, page.total)
@@ -569,14 +570,29 @@ class DispatchRepositoryTest {
             // Newest, and invisible to alice: a leak would put it first on the page or in the total.
             seed("q3", DispatchStatus.PENDING, createdAt = 3, agentName = "other", owner = "mallory")
 
-            val page = repo.page(null, null, visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 0, limit = 1)
+            val page =
+                repo.page(
+                    null,
+                    null,
+                    RecordPageRequest(visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 0, limit = 1),
+                )
 
             assertEquals(listOf(granted), page.items.map { it.id })
             assertEquals(2, page.total)
-            val rest = repo.page(null, null, visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 1, limit = 1)
+            val rest =
+                repo.page(
+                    null,
+                    null,
+                    RecordPageRequest(visibleOwner = "alice", visibleAgents = setOf("deploy"), offset = 1, limit = 1),
+                )
             assertEquals(listOf(own), rest.items.map { it.id })
             // No grant and no ownership: nothing, and a zero total.
-            val stranger = repo.page(null, null, visibleOwner = "eve", visibleAgents = emptySet(), offset = 0, limit = 10)
+            val stranger =
+                repo.page(
+                    null,
+                    null,
+                    RecordPageRequest(visibleOwner = "eve", visibleAgents = emptySet(), offset = 0, limit = 10),
+                )
             assertTrue(stranger.items.isEmpty())
             assertEquals(0, stranger.total)
         }

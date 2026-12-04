@@ -58,7 +58,7 @@ suspend fun ProcessRepository.getAllProcesses(listQuery: ProcessListQuery): Proc
         // matches unredacted values (CWE-203, ADR-0060).
         val screenTags = listQuery.screenTags
         if (dedupedTags.isNotEmpty() && screenTags != null) {
-            return@read screenedPageTx(query, order, dedupedTags, screenTags, offset, limit, canSeeRoot)
+            return@read screenedPageTx(query, order, dedupedTags, screenTags, listQuery)
         }
         // Planned on the v23 indexes; a new predicate here needs one too (DatabaseMigrationTest pins the plans).
         val total = query.count().toInt()
@@ -135,17 +135,15 @@ private fun withAccessFilter(
 }
 
 /**
- * The tag-screened page: [query]'s candidates, newest or oldest first by [order], screened per row
- * by [screenTags] before paging, so its total counts only rows whose tags survive redaction.
+ * The tag-screened page of [listQuery]: [query]'s candidates, newest or oldest first by [order], screened per
+ * row by [screenTags] before paging, so its total counts only rows whose tags survive redaction.
  */
 private fun ProcessRepository.screenedPageTx(
     query: Query,
     order: Pair<Column<Int>, SortOrder>,
     dedupedTags: List<String>,
     screenTags: (ProcessInfo) -> List<String>,
-    offset: Int,
-    limit: Int,
-    canSeeRoot: ((owner: String?, agentName: String) -> Boolean)?,
+    listQuery: ProcessListQuery,
 ): ProcessListResult {
     // Bounded in SQL, not only by `limit`, so the candidate set is never fetched whole before the
     // screen; tags arrive in one batched IN read, never per row (CWE-400, ADR-0060).
@@ -156,8 +154,8 @@ private fun ProcessRepository.screenedPageTx(
             .toList()
     val ordered = rows.toProcessInfosTx(jobRegistry).filter { info -> dedupedTags.all { it in screenTags(info) } }.toList()
     val screenedTotal = ordered.size
-    val page = ordered.drop(offset).take(limit)
-    return pageResultTx(page, screenedTotal, canSeeRoot)
+    val page = ordered.drop(listQuery.offset).take(listQuery.limit)
+    return pageResultTx(page, screenedTotal, listQuery.canSeeRoot)
 }
 
 /**
