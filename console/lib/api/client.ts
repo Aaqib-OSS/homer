@@ -129,6 +129,17 @@ export const MAX_ARTIFACT_VIEW_BYTES = 2 * 1024 * 1024;
 // bounds its own body read and aborts rather than wait forever (ADR-0047 rule 5).
 export const ARTIFACT_VIEW_TIMEOUT_MS = 30_000;
 
+/** The one failed-response path: read the body, fire the expiry bus, throw the wrapped error. */
+async function failOnError(response: Response, endpoint: string): Promise<never> {
+  const body = await readErrorBody(response);
+  notifyIfSessionExpired(response.status, endpoint);
+  throw new HomerApiError(`API request failed: ${response.statusText}`, {
+    status: response.status,
+    statusText: response.statusText,
+    body,
+  });
+}
+
 class HomerApiClient {
   private timeout: number;
 
@@ -177,15 +188,7 @@ class HomerApiClient {
       options,
       defaultHeaders: { 'Content-Type': 'application/json' },
       read: async (response) => {
-        if (!response.ok) {
-          const body = await readErrorBody(response);
-          notifyIfSessionExpired(response.status, endpoint);
-          throw new HomerApiError(`API request failed: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-            body,
-          });
-        }
+        if (!response.ok) await failOnError(response, endpoint);
 
         if (response.status === 204) {
           return undefined as T;
@@ -204,18 +207,26 @@ class HomerApiClient {
       options,
       defaultHeaders: {},
       read: async (response) => {
-        if (!response.ok) {
-          if (response.status === 401 && appConfig.auth.enabled) {
-            notifyAuthExpired('http-401');
-          }
-          throw new HomerApiError(`API request failed: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-          });
-        }
+        if (!response.ok) await failOnError(response, endpoint);
 
         const blob = await response.blob();
         return { blob, headers: response.headers };
+      },
+    });
+  }
+
+  /** Like {@link requestBlob}, for a body read as text; the response's headers come with it. */
+  private async requestText(
+    endpoint: string,
+    options: RequestInit = {}
+  ): Promise<{ text: string; headers: Headers }> {
+    return this.send(endpoint, {
+      options,
+      defaultHeaders: {},
+      read: async (response) => {
+        if (!response.ok) await failOnError(response, endpoint);
+
+        return { text: await response.text(), headers: response.headers };
       },
     });
   }
@@ -544,19 +555,17 @@ class HomerApiClient {
     const headers = { [CSRF_HEADER]: '1', ...this.authorizationHeader() };
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), ARTIFACT_VIEW_TIMEOUT_MS);
+    // The client timeout bounds the response headers; the view's own timeout then
+    // bounds the body read, which `send` leaves unbounded (ADR-0047 rule 5).
+    let timeoutId = setTimeout(() => controller.abort(), this.timeout);
     let responded = false;
     try {
       const response = await fetch(url, { headers, credentials: this.credentials(), signal: controller.signal });
       responded = true;
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => controller.abort(), ARTIFACT_VIEW_TIMEOUT_MS);
 
-      if (!response.ok) {
-        notifyIfSessionExpired(response.status, '/api/v1/artifacts');
-        throw new HomerApiError(`Failed to fetch artifact: ${response.statusText}`, {
-          status: response.status,
-          statusText: response.statusText,
-        });
-      }
+      if (!response.ok) await failOnError(response, '/api/v1/artifacts');
 
       const { content, truncated } = await readCappedBody(response, MAX_ARTIFACT_VIEW_BYTES);
       return {

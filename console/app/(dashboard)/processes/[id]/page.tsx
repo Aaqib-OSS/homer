@@ -2,16 +2,11 @@
 
 import { use } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   useProcess,
   useProcesses,
-  useKillProcess,
   useDownloadArtifact,
-  useRetryProcess,
-  useResumeProcess,
 } from '@/lib/api/queries';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/processes/status-badge';
 import { TagChips } from '@/components/processes/tag-chips';
@@ -20,14 +15,6 @@ import { ExternalLink } from 'lucide-react';
 import { formatCost } from '@/lib/utils/format';
 import { costSourceLabel, costSourceTitle } from '@/lib/utils/cost-source';
 import { parseProcessId } from '@/lib/utils/process';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { useCallback, useState } from 'react';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { ArtifactPickerDialog } from '@/components/processes/artifact-picker-dialog';
@@ -40,10 +27,12 @@ import { FailureReason } from '@/components/processes/failure-reason';
 import { ProcessActions } from '@/components/processes/process-actions';
 import { FlowSection } from '@/components/processes/flow-section';
 import { ActionErrorAlert } from '@/components/processes/action-error-alert';
+import { KillProcessDialog } from '@/components/processes/kill-process-dialog';
 import { ApiErrorAlert } from '@/components/layout/api-error-alert';
 import { StatusTimelineCard } from '@/components/processes/status-timeline-card';
 import { ChildRunsCard } from '@/components/processes/child-runs-card';
 import { useNow } from '@/lib/hooks/use-now';
+import { useRunActions } from '@/lib/hooks/use-run-actions';
 import { useProcessLangGraphView } from '@/lib/hooks/use-process-lang-graph-view';
 import type { LangGraphRunStatus, ProcessInfo, ProcessListResponse } from '@/types/homer';
 
@@ -137,41 +126,6 @@ function RelatedRuns({
   ) : (
     <ChildRunsCard parentProcessId={process.id} runs={runs} />
   );
-}
-
-// Kill (behind its confirmation dialog), Retry and Resume; Retry and Resume
-// open the run they start.
-function useRunActions(processId: number) {
-  const router = useRouter();
-  const killProcess = useKillProcess();
-  const retryProcess = useRetryProcess();
-  const resumeProcess = useResumeProcess();
-  const [killDialogOpen, setKillDialogOpen] = useState(false);
-
-  const handleKill = async () => {
-    await killProcess.mutateAsync(processId);
-    setKillDialogOpen(false);
-  };
-
-  const handleRetry = async () => {
-    try {
-      const { processId: newId } = await retryProcess.mutateAsync(processId);
-      router.push(`/processes/${newId}`);
-    } catch (err) {
-      console.error('Retry failed:', err);
-    }
-  };
-
-  const handleResume = async () => {
-    try {
-      const { processId: newId } = await resumeProcess.mutateAsync(processId);
-      router.push(`/processes/${newId}`);
-    } catch (err) {
-      console.error('Resume failed:', err);
-    }
-  };
-
-  return { retryProcess, resumeProcess, killDialogOpen, setKillDialogOpen, handleKill, handleRetry, handleResume };
 }
 
 type RunActions = ReturnType<typeof useRunActions>;
@@ -276,15 +230,27 @@ function ProcessHeader({
         <ProcessActions
           process={process}
           onDownloadArtifactClick={onDownloadClick}
-          onRetryClick={actions.handleRetry}
-          onKillClick={() => actions.setKillDialogOpen(true)}
+          onRetryClick={() => actions.retry(process.id)}
+          onKillClick={() => actions.requestKill(process.id)}
           retryPending={actions.retryProcess.isPending}
           canResume={canResume}
-          onResumeClick={actions.handleResume}
+          onResumeClick={() => actions.resume(process.id)}
           resumePending={actions.resumeProcess.isPending}
         />
       </div>
     </div>
+  );
+}
+
+/** Why a refused Retry, Resume or Kill reads as an alert, and the kill confirmation behind it. */
+function RunActionAlerts({ actions }: { actions: RunActions }) {
+  return (
+    <>
+      <ActionErrorAlert action="Retry" isError={actions.retryProcess.isError} error={actions.retryProcess.error} />
+      <ActionErrorAlert action="Resume" isError={actions.resumeProcess.isError} error={actions.resumeProcess.error} />
+      <ActionErrorAlert action="Kill" isError={actions.killProcess.isError} error={actions.killProcess.error} />
+      <KillProcessDialog {...actions.killDialogProps} />
+    </>
   );
 }
 
@@ -386,39 +352,6 @@ function ProcessPlaceholder({
   );
 }
 
-function KillProcessDialog({
-  processId,
-  open,
-  onOpenChange,
-  onConfirm,
-}: {
-  processId: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby="kill-process-detail-desc">
-        <DialogHeader>
-          <DialogTitle>Confirm Kill Process</DialogTitle>
-          <DialogDescription id="kill-process-detail-desc">
-            Are you sure you want to kill process {processId}? This action cannot be undone.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button variant="destructive" onClick={onConfirm}>
-            Kill Process
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export default function ProcessDetailPage({
   params,
 }: {
@@ -428,7 +361,7 @@ export default function ProcessDetailPage({
   // Hooks stay unconditional (Rules of Hooks); an unusable id reads as 0 and only gates the queries.
   const processId = parseProcessId(resolvedParams.id) ?? 0;
   const { data: process, error } = useProcess(processId, processId > 0);
-  const actions = useRunActions(processId);
+  const actions = useRunActions();
   const download = useArtifactDownload(processId);
   const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
   const { expansion, lg, toggleLiveWorkflow } = useExecutionsView(processId, process);
@@ -457,9 +390,7 @@ export default function ProcessDetailPage({
 
       <RunMessagePanel process={process} />
 
-      <ActionErrorAlert action="Retry" isError={actions.retryProcess.isError} error={actions.retryProcess.error} />
-
-      <ActionErrorAlert action="Resume" isError={actions.resumeProcess.isError} error={actions.resumeProcess.error} />
+      <RunActionAlerts actions={actions} />
 
       <StatusTimelineCard history={process.history} purgeAt={process.purgeAt} />
 
@@ -473,13 +404,6 @@ export default function ProcessDetailPage({
         download={download}
         lg={lg}
         onToggleLiveWorkflow={toggleLiveWorkflow}
-      />
-
-      <KillProcessDialog
-        processId={processId}
-        open={actions.killDialogOpen}
-        onOpenChange={actions.setKillDialogOpen}
-        onConfirm={actions.handleKill}
       />
 
       <ArtifactPickerDialog

@@ -17,7 +17,7 @@ A modern, self-hosted web application for monitoring and managing Homer processe
 - **Version badge**: A fixed badge in the bottom-right corner of every dashboard page showing the console's build version next to the backend's reported Homer version. The console version comes from the `CONSOLE_VERSION` build arg (baked into `NEXT_PUBLIC_CONSOLE_VERSION` at image build time — see [`DEPLOYMENT.md` § Build the Image](DEPLOYMENT.md#build-the-image)); the Homer version comes from the heartbeat.
 - **Collapsible sidebar**: A toggle at the bottom of the sidebar collapses it to icons only (the name stays as a tooltip and `aria-label`) so the page gets more room; the choice is saved in `localStorage` and restored on the next visit. The Questions and Continuations badges stay visible on the icon when collapsed.
 - **Responsive Design**: Works on desktop, tablet, and mobile devices
-- **Resilient Error Handling**: A render error in one dashboard page shows a recoverable error card in the content area while the header and sidebar stay usable; a last-resort boundary catches anything that would otherwise blank the whole app. When the API query a page renders from fails (the process list and detail, the Questions inbox), the page shows an alert naming the cause instead of loading forever or showing an empty list: the API rejected the request (sign in, or check the auth configuration); the API could not be reached (down, or its `corsAllowedOrigins` does not allow this console's origin), did not answer in time, or sent a response the console cannot read; the process was not found; or the HTTP status of any other failure.
+- **Resilient Error Handling**: A render error in one dashboard page shows a recoverable error card in the content area while the header and sidebar stay usable; a last-resort boundary catches anything that would otherwise blank the whole app. When the API query a page renders from fails (the process list and detail, the Questions inbox, agents, schedules, costs and runners), the page shows an alert naming the cause instead of loading forever or showing an empty list: the API rejected the request (sign in, or check the auth configuration); the API could not be reached (down, or its `corsAllowedOrigins` does not allow this console's origin), did not answer in time, or sent a response the console cannot read; the process was not found; or the HTTP status of any other failure. A refused Kill, Retry or Resume shows the same wording beside the run or the list, so a run the caller may not touch reads like one it cannot see and no raw message — URL, token or response body — ever reaches the page.
 
 ## Accessibility
 
@@ -104,17 +104,10 @@ Default settings are defined in `config/default.json`:
     "tokenKey": "homer_auth_token"
   },
   "polling": {
-    "processListInterval": 5000,
-    "processDetailActiveInterval": 2000,
-    "processDetailInactiveInterval": 10000,
     "agentsCacheTime": 300000
   },
   "pagination": {
-    "defaultLimit": 50,
-    "maxLimit": 100
-  },
-  "ui": {
-    "defaultTheme": "dark"
+    "defaultLimit": 50
   },
   "plugins": {
     "entries": []
@@ -135,9 +128,10 @@ login mode; `tokenKey`, the `localStorage` key prefix for bearer tokens),
 agents list and agent file listings), `pagination.defaultLimit` (page size for
 process lists), `plugins.entries` (fed by `CONSOLE_PLUGINS`),
 `themes.entries` (fed by `CONSOLE_THEMES`) and `themes.modes` (fed by
-`CONSOLE_THEME_MODES`). The other `polling.*` fields, `pagination.maxLimit`,
-and `ui.defaultTheme` are unused (the theme default is `dark`, or `System` when
-a light/dark pair is configured).
+`CONSOLE_THEME_MODES`). Those are the only keys the console reads: a copy of
+this file that still carries an older key (the removed `polling` intervals,
+`pagination.maxLimit` or the whole `ui` object) loads, and the key is ignored.
+The theme default is `dark`, or `System` when a light/dark pair is configured.
 
 ## User Guide
 
@@ -461,12 +455,19 @@ full content either way.
 2. Confirm the action in the dialog
 3. The process status will update automatically
 
+The same confirmation dialog serves the process list and the process
+detail page, naming the run it is about to kill. A refused kill shows a
+**Kill failed** alert on the page or above the list — a run you may not
+kill and one you cannot see read alike, and the raw API message never
+appears.
+
 ### Retrying Processes
 
 A **Retry** button is available on the process list and on the process
 detail page for any process in a `FINISHED`, `FAILED`, or `KILLED` state.
 It calls `POST /api/v1/processes/{id}/retry` and navigates to the newly
-created process.
+created process. A refused retry shows a **Retry failed** alert the same
+way a refused kill does; the same holds for **Resume**.
 
 ### Runner details
 
