@@ -8,6 +8,11 @@ import { activeBaseUrl, activeMode } from '@/lib/instances/store';
 import { CSRF_HEADER, homerApi } from './client';
 import { notifyAuthExpired } from '@/lib/auth/auth-expired-bus';
 
+/**
+ * Lifecycle of one `openStream` stream. A 401 folds into `dead` as a terminal
+ * outcome: `onStateChange` then reports `reconnectable: false`, because the
+ * auth-expired flow owns the recovery.
+ */
 export type StreamState = 'open' | 'retrying' | 'dead';
 
 export interface StreamHandle {
@@ -19,7 +24,7 @@ export interface SseHandlers {
   onEvent: (name: string, data: unknown, id?: string) => void;
   onError?: (err: unknown) => void;
   onOpen?: () => void;
-  onStateChange?: (state: StreamState) => void;
+  onStateChange?: (state: StreamState, opts: { reconnectable: boolean }) => void;
 }
 
 // Retries back off up to MAX_ATTEMPTS, then give up: the library default retries
@@ -126,7 +131,7 @@ export function openStream(path: string, handlers: SseHandlers): StreamHandle {
   const publish = (next: StreamState) => {
     if (state === next) return;
     state = next;
-    handlers.onStateChange?.(next);
+    handlers.onStateChange?.(next, { reconnectable: !ctx.fatal });
   };
 
   const ctx: StreamContext = {
@@ -167,7 +172,7 @@ export function openStream(path: string, handlers: SseHandlers): StreamHandle {
 
   const unarm = armLifecycle(reconnect);
   lastOpenAt = Date.now();
-  handlers.onStateChange?.('open');
+  handlers.onStateChange?.('open', { reconnectable: true });
   connect();
 
   return {

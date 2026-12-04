@@ -2,10 +2,11 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 // Mock fetch-event-source before importing sse.ts; vi.hoisted defines the mock
 // functions before vi.mock's hoisted call.
-const { fetchEventSourceMock, notifyAuthExpiredMock, authHeaderMock } = vi.hoisted(() => ({
+const { fetchEventSourceMock, notifyAuthExpiredMock, authHeaderMock, activeModeMock } = vi.hoisted(() => ({
   fetchEventSourceMock: vi.fn(),
   notifyAuthExpiredMock: vi.fn(),
   authHeaderMock: vi.fn(() => ({ Authorization: 'Bearer fake-bearer' })),
+  activeModeMock: vi.fn(() => 'cookie' as 'cookie' | 'bearer'),
 }));
 
 vi.mock('@microsoft/fetch-event-source', () => ({
@@ -29,6 +30,11 @@ vi.mock('@/lib/auth/auth-expired-bus', () => ({
   notifyAuthExpired: (...args: unknown[]) => notifyAuthExpiredMock(...args),
 }));
 
+vi.mock('@/lib/instances/store', () => ({
+  activeBaseUrl: () => 'http://test',
+  activeMode: () => activeModeMock(),
+}));
+
 import { openStream, type SseHandlers, type StreamHandle, type StreamState } from './sse';
 
 // Every stream a test opens is closed after it, so a leaked re-arm listener cannot
@@ -47,6 +53,7 @@ interface CapturedOpts {
   onerror: (err: unknown) => number | void;
   onmessage: (msg: { event: string; data: string; id: string }) => void;
   headers: Record<string, string>;
+  credentials: RequestCredentials | undefined;
   signal: AbortSignal;
 }
 
@@ -62,6 +69,7 @@ describe('openStream', () => {
     fetchEventSourceMock.mockReset();
     notifyAuthExpiredMock.mockReset();
     authHeaderMock.mockReset().mockReturnValue({ Authorization: 'Bearer fake-bearer' });
+    activeModeMock.mockReset().mockReturnValue('cookie');
   });
 
   afterEach(() => {
@@ -147,6 +155,34 @@ describe('openStream', () => {
     expect(notifyAuthExpiredMock).not.toHaveBeenCalled();
   });
 
+  it('a failed onopen (500 or wrong content type) never reports open', async () => {
+    const onOpen = vi.fn();
+    const states: StreamState[] = [];
+    let captured: CapturedOpts | undefined;
+    fetchEventSourceMock.mockImplementation((_url, opts) => {
+      captured = opts as CapturedOpts;
+      return Promise.resolve();
+    });
+    open('/api/v1/stream/processes', { onEvent: () => {}, onOpen, onStateChange: (s) => states.push(s) });
+
+    // The library routes a throwing onopen into onerror, then rejects the promise.
+    // Unlike a 401, a failed open retries: onerror answers with a backoff delay.
+    for (const res of [
+      new Response(null, { status: 500, statusText: 'Internal Server Error' }),
+      new Response(null, { status: 200, headers: { 'content-type': 'text/html' } }),
+    ]) {
+      const err = await captured!.onopen(res).catch((e: unknown) => e);
+      expect(typeof captured!.onerror(err)).toBe('number');
+    }
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // Both failures spend retry attempts: the stream rides out as retrying, then dead.
+    const transient = new Error('boom');
+    for (let i = 0; i < 8; i++) captured!.onerror(transient);
+    expect(() => captured!.onerror(transient)).toThrow();
+    expect(states).toEqual(['open', 'retrying', 'dead']);
+  });
+
   it('parses JSON event data and falls back to the raw string', () => {
     const onEvent = vi.fn();
     let captured: CapturedOpts | undefined;
@@ -219,6 +255,34 @@ describe('openStream', () => {
     }
   });
 
+  it('a successful open after a reconnect returns the stream to open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const opts: CapturedOpts[] = [];
+      const onOpen = vi.fn();
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      const states: StreamState[] = [];
+      const handle = open('/api/v1/stream/processes', { onEvent: () => {}, onOpen, onStateChange: (s) => states.push(s) });
+      driveToDead(opts[0]);
+
+      vi.setSystemTime(Date.now() + 5000);
+      handle.reconnect();
+      const okRes = new Response(null, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+      await opts[1].onopen(okRes);
+
+      expect(states.at(-1)).toBe('open');
+      expect(onOpen).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sheds a Reconnect click storm: only the first of twenty opens a connection', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -283,6 +347,50 @@ describe('openStream', () => {
     }
   });
 
+  it('online re-arms a dead stream outside the minimum interval while the tab is visible', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+
+      vi.setSystemTime(Date.now() + 60_000);
+      window.dispatchEvent(new Event('online'));
+
+      expect(fetchEventSourceMock).toHaveBeenCalledTimes(2);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a hidden tab does not re-arm on visibilitychange', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+
+      vi.setSystemTime(Date.now() + 60_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('a re-armed stream that fails again ends dead after the budget, with no auto-loop', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -343,8 +451,11 @@ describe('openStream', () => {
         opts.push(o as CapturedOpts);
         return Promise.resolve();
       });
-      const states: StreamState[] = [];
-      const handle = open('/api/v1/stream/processes', { onEvent: () => {}, onStateChange: (s) => states.push(s) });
+      const changes: { state: StreamState; reconnectable: boolean }[] = [];
+      const handle = open('/api/v1/stream/processes', {
+        onEvent: () => {},
+        onStateChange: (s, opts) => changes.push({ state: s, reconnectable: opts.reconnectable }),
+      });
 
       const res401 = new Response(null, { status: 401, statusText: 'Unauthorized' });
       // The library routes a throwing onopen into onerror, then rejects the promise.
@@ -352,7 +463,10 @@ describe('openStream', () => {
       expect(() => opts[0].onerror(fatal)).toThrow();
 
       expect(notifyAuthExpiredMock).toHaveBeenCalledWith('sse-401');
-      expect(states).toEqual(['open', 'dead']);
+      expect(changes).toEqual([
+        { state: 'open', reconnectable: true },
+        { state: 'dead', reconnectable: false },
+      ]);
 
       vi.setSystemTime(Date.now() + 60_000);
       handle.reconnect();
@@ -406,6 +520,30 @@ describe('openStream', () => {
       expect(opts[1].headers['Authorization']).toBe('Bearer rotated');
       expect(opts[1].headers['X-Homer-CSRF']).toBe('1');
       expect(opts[1].headers['last-event-id']).toBe('5');
+      // Cookie mode survives the rebuild of the whole opts object on re-open.
+      expect(opts[0].credentials).toBe('include');
+      expect(opts[1].credentials).toBe('include');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends no credentials in bearer mode, on the first open or a reconnect', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      activeModeMock.mockReturnValue('bearer');
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      const handle = open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+      vi.setSystemTime(Date.now() + 5000);
+      handle.reconnect();
+
+      expect(opts[0].credentials).toBeUndefined();
+      expect(opts[1].credentials).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

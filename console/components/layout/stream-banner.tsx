@@ -9,9 +9,12 @@ import type { StreamState } from '@/lib/api/sse';
  */
 export function StreamBanner({
   state,
+  reconnectable = true,
   onReconnect,
 }: {
   state: StreamState;
+  /** False when the stream died of a 401: the button would be a permanent no-op. */
+  reconnectable?: boolean;
   onReconnect: () => void;
 }) {
   if (state === 'open') return null;
@@ -32,7 +35,7 @@ export function StreamBanner({
           ? 'Live updates have stopped — the view may be out of date.'
           : 'Reconnecting to live updates…'}
       </span>
-      {dead && (
+      {dead && reconnectable && (
         <button
           type="button"
           onClick={onReconnect}

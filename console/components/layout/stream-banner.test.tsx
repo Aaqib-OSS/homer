@@ -25,6 +25,14 @@ describe('StreamBanner', () => {
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
   });
 
+  it('shows the stopped text without Reconnect when the dead stream is not reconnectable (401)', () => {
+    render(<StreamBanner state="dead" reconnectable={false} onReconnect={() => {}} />);
+
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent('Live updates have stopped');
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
+  });
+
   it('calls onReconnect when Reconnect is clicked', async () => {
     const onReconnect = vi.fn();
     render(<StreamBanner state="dead" onReconnect={onReconnect} />);

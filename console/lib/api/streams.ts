@@ -36,7 +36,14 @@ const MESSAGE_EVENTS: ReadonlySet<string> = new Set(['message.queued', 'message.
 
 export interface ProcessStatusStream {
   state: StreamState;
+  /** False once the stream died of a 401: Reconnect is a permanent no-op there. */
+  reconnectable?: boolean;
   reconnect: () => void;
+}
+
+interface ProcessStatusState {
+  state: StreamState;
+  reconnectable: boolean;
 }
 
 export function useProcessStatusStream(): ProcessStatusStream {
@@ -44,7 +51,7 @@ export function useProcessStatusStream(): ProcessStatusStream {
   // Re-subscribe when the active instance changes so the stream reconnects to
   // the new backend rather than tailing the old one.
   const activeInstanceId = useActiveInstanceId();
-  const [state, setState] = useState<StreamState>('open');
+  const [status, setStatus] = useState<ProcessStatusState>({ state: 'open', reconnectable: true });
   const handleRef = useRef<StreamHandle | null>(null);
 
   useEffect(() => {
@@ -73,7 +80,7 @@ export function useProcessStatusStream(): ProcessStatusStream {
     };
 
     const handle = openStream('/api/v1/stream/processes', {
-      onStateChange: setState,
+      onStateChange: (state, opts) => setStatus({ state, reconnectable: opts.reconnectable }),
       onEvent(name, data) {
         if (PROCESS_EVENTS.has(name)) {
           const processId = (data as Partial<ProcessStatusFrame | ProcessCmdFrame>)?.processId;
@@ -107,7 +114,7 @@ export function useProcessStatusStream(): ProcessStatusStream {
 
   const reconnect = useCallback(() => handleRef.current?.reconnect(), []);
 
-  return { state, reconnect };
+  return { state: status.state, reconnectable: status.reconnectable, reconnect };
 }
 
 export function useAgentReloadStream() {

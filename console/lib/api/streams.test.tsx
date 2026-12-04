@@ -325,18 +325,41 @@ describe('useProcessStatusStream', () => {
   }
 
   it('exposes the stream state reported through onStateChange', () => {
-    let captured: { onStateChange?: (s: StreamState) => void } | undefined;
-    openStreamMock.mockImplementation((_p: string, h: { onStateChange?: (s: StreamState) => void }) => {
-      captured = h;
-      return { close: () => {}, reconnect: () => {} };
-    });
+    let captured:
+      | { onStateChange?: (s: StreamState, opts: { reconnectable: boolean }) => void }
+      | undefined;
+    openStreamMock.mockImplementation(
+      (_p: string, h: { onStateChange?: (s: StreamState, opts: { reconnectable: boolean }) => void }) => {
+        captured = h;
+        return { close: () => {}, reconnect: () => {} };
+      },
+    );
     const { result } = renderStatusHook();
 
     expect(result.current.state).toBe('open');
-    act(() => captured!.onStateChange?.('retrying'));
+    act(() => captured!.onStateChange?.('retrying', { reconnectable: true }));
     expect(result.current.state).toBe('retrying');
-    act(() => captured!.onStateChange?.('dead'));
+    act(() => captured!.onStateChange?.('dead', { reconnectable: true }));
     expect(result.current.state).toBe('dead');
+    expect(result.current.reconnectable).toBe(true);
+  });
+
+  it('exposes a 401-dead stream as not reconnectable, so the banner drops the button', () => {
+    let captured:
+      | { onStateChange?: (s: StreamState, opts: { reconnectable: boolean }) => void }
+      | undefined;
+    openStreamMock.mockImplementation(
+      (_p: string, h: { onStateChange?: (s: StreamState, opts: { reconnectable: boolean }) => void }) => {
+        captured = h;
+        return { close: () => {}, reconnect: () => {} };
+      },
+    );
+    const { result } = renderStatusHook();
+
+    act(() => captured!.onStateChange?.('dead', { reconnectable: false }));
+
+    expect(result.current.state).toBe('dead');
+    expect(result.current.reconnectable).toBe(false);
   });
 
   it('reconnect delegates to the current stream handle', () => {
@@ -351,11 +374,13 @@ describe('useProcessStatusStream', () => {
 
   it('re-subscribes and reports open again when the active instance changes', () => {
     const emits: ((s: StreamState) => void)[] = [];
-    openStreamMock.mockImplementation((_p: string, h: { onStateChange?: (s: StreamState) => void }) => {
-      emits.push((s) => h.onStateChange?.(s));
-      h.onStateChange?.('open');
-      return { close: () => {}, reconnect: () => {} };
-    });
+    openStreamMock.mockImplementation(
+      (_p: string, h: { onStateChange?: (s: StreamState, opts: { reconnectable: boolean }) => void }) => {
+        emits.push((s) => h.onStateChange?.(s, { reconnectable: true }));
+        h.onStateChange?.('open', { reconnectable: true });
+        return { close: () => {}, reconnect: () => {} };
+      },
+    );
     const { result, rerender } = renderStatusHook();
     act(() => emits[0]('dead'));
     expect(result.current.state).toBe('dead');

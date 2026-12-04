@@ -36,7 +36,7 @@ export default function DashboardLayout({
     }
   }, [status, router, pathname, expiredHandled]);
 
-  const { state: streamState, reconnect: reconnectStream } = useProcessStatusStream();
+  const { state: streamState, reconnectable, reconnect: reconnectStream } = useProcessStatusStream();
   useAgentReloadStream();
   useMarkInAppNavigation();
 
@@ -56,7 +56,7 @@ export default function DashboardLayout({
     <PluginsProvider>
       <div className="flex min-h-screen flex-col">
         <MaintenanceBanner />
-        <StreamBanner state={streamState} onReconnect={reconnectStream} />
+        <StreamBanner state={streamState} reconnectable={reconnectable} onReconnect={reconnectStream} />
         <Header />
         <div className="flex flex-1">
           <Sidebar />

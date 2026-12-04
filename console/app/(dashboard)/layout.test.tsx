@@ -87,6 +87,13 @@ describe('DashboardLayout', () => {
     expect(screen.getByText(/Live updates have stopped/)).toBeInTheDocument();
   });
 
+  it('hides the Reconnect button when the dead stream is not reconnectable (401)', () => {
+    streams.useProcessStatusStream.mockReturnValue({ state: 'dead', reconnectable: false, reconnect: vi.fn() });
+    renderLayout();
+    expect(screen.getByText(/Live updates have stopped/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
+  });
+
   it('shows no stream banner while the stream is open', () => {
     renderLayout();
     expect(screen.queryByText(/Live updates have stopped/)).not.toBeInTheDocument();

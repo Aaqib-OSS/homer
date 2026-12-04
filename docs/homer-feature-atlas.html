@@ -3385,8 +3385,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
           <h3>Live process monitoring <span class="where">console</span></h3>
           <p>Status, current command and log tail arrive over SSE, with the process list and detail repolling every 30 s
             as a fallback until the run (or every run listed) is terminal — an empty list keeps polling; a dropped event
-            self-heals on the next fetch. If the stream gives up after its retry budget, a banner on every dashboard page
-            says live updates have stopped and offers Reconnect, and the stream re-arms itself when the tab becomes
+            self-heals on the next fetch. While the stream is failing but not yet dead, a banner on every dashboard page
+            shows a "Reconnecting to live updates" notice without a Reconnect action; if it gives up after its retry
+            budget, the banner says live updates have stopped and offers Reconnect (a stream stopped by an expired
+            session ends there without the button), and the stream re-arms itself when the tab becomes
             visible or the browser comes back online. Each flow summary in the list keeps its own 30 s poll even after its runs have
             all finished, so a run a continuation adds to the flow still shows up. <code>/</code> opens <code>/processes</code>, and a
             corner badge shows the console and backend versions.</p>
