@@ -928,7 +928,7 @@ curl -X POST "http://localhost:8080/api/v1/processes/12345/retry" \
 400 Bad Request — non-integer `id`:
 
 ```json
-{ "err": 1, "msg": "Invalid process id" }
+{ "err": 1, "msg": "Invalid process ID" }
 ```
 
 400 Bad Request — a stored input no longer satisfies the agent's current definition (for example a newly required input, or a value the current validation rejects):
@@ -946,7 +946,7 @@ curl -X POST "http://localhost:8080/api/v1/processes/12345/retry" \
 404 Not Found — unknown source process, or one the caller cannot retry (see **Authorization** below):
 
 ```json
-{ "err": 1, "msg": "Process 12345 not found" }
+{ "err": 1, "msg": "Process not found" }
 ```
 
 409 Conflict — source process is not `FINISHED`, `FAILED` or `KILLED` (still running, or `UNKNOWN`):
