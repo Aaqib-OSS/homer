@@ -56,6 +56,8 @@ internal val executionModule =
         }
 
         single {
+            // The logger category names the pre-inline class on purpose: renaming it would silently
+            // drop what operators filter `app.log` by. See ADR-0117.
             LockManager(get<ProcessManager>(), get { parametersOf("homer.app.executors.DefaultLockManager") })
         }
 

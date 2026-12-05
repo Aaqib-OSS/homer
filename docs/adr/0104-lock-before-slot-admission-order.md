@@ -274,16 +274,16 @@ alternative is two runs under one key.
 ### Confirmation (2026-11-23 amendment)
 
 - `KILL_OLD_RUN_CURRENT` keeps a single holder between `acquireLock` and `killDisplaced`, and the
-  key names the replacement only after the deferred kill (`DefaultLockManagerTest`);
+  key names the replacement only after the deferred kill (`LockManagerTest`);
 - a third KILL run on one key supersedes the pending replacement and targets the live holder, and a
-  superseded pending run is refused by `killDisplaced` and kills nobody (`DefaultLockManagerTest`);
+  superseded pending run is refused by `killDisplaced` and kills nobody (`LockManagerTest`);
 - `releaseLock` by the victim during a pending handover promotes no `WAIT` waiter, and by a refused
-  pending run leaves the victim holding and the key grantable next (`DefaultLockManagerTest`);
+  pending run leaves the victim holding and the key grantable next (`LockManagerTest`);
 - a superseded replacement, and a victim releasing after the handover — even after its replacement
   finished — release without a warning, and a holder that released before the handover is not
-  remembered (`DefaultLockManagerTest`);
+  remembered (`LockManagerTest`);
 - a stale or foreign id in `killDisplaced` or `releaseLock` removes and installs nothing, and a
-  mixed `WAIT`/`KILL` sequence on one key keeps at most one holder (`DefaultLockManagerTest`);
+  mixed `WAIT`/`KILL` sequence on one key keeps at most one holder (`LockManagerTest`);
 - three `KILL_OLD_RUN_CURRENT` runs on one key never execute concurrently: the middle run fails
   without a kill, the last reaches `WORKING` only after the first is killed, and the observed
   concurrency never exceeds one (`ProcessTest`, named for CWE-667).
