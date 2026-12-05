@@ -16,14 +16,16 @@ internal fun Route.runMessageRoutes(deps: RunMessageDeps) {
             val processId = call.processIdParameter("processId")
             val principal = call.principalName()
             // Authorize before the body is read or the service is called (ADR-0047 rule 3): a denial is the unknown-id 404.
-            authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.CONTROL) ?: return@post
+            authorizedProcess(processManager, authorizer, principal, processId, ProcessAccess.CONTROL)
+                ?: return@post call.respondProcessNotFound()
             val request = call.receiveOr400<SendRunMessageRequest>("Invalid JSON body: expected { text }")
             call.respond(HttpStatusCode.Accepted, runMessagesService.send(processId, principal, request.text).toResponse())
         }
 
         get("/status/{processId}/messages") {
             val processId = call.processIdParameter("processId")
-            authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
+            authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+                ?: return@get call.respondProcessNotFound()
             call.respond(RunMessagesListResponse(runMessagesService.list(processId).map { it.toResponse() }))
         }
     }

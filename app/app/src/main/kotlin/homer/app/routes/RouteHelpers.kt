@@ -64,17 +64,12 @@ internal suspend fun authorizedProcess(
     return info.takeIf { granted }
 }
 
-/** [authorizedProcess], answering the one [PROCESS_NOT_FOUND] `404` when it is null (ADR-0047 rule 3). */
-internal suspend fun authorizedProcessOr404(
-    call: ApplicationCall,
-    processManager: ProcessManager,
-    authorizer: Authorizer,
-    id: Int,
-    access: ProcessAccess,
-): ProcessInfo? {
-    val info = authorizedProcess(processManager, authorizer, call.principalName(), id, access)
-    if (info == null) call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = PROCESS_NOT_FOUND))
-    return info
+/**
+ * The one [PROCESS_NOT_FOUND] `404` a route answers for a null [authorizedProcess], so a missing and
+ * a denied run read the same (ADR-0047 rule 3).
+ */
+internal suspend fun ApplicationCall.respondProcessNotFound() {
+    respond(HttpStatusCode.NotFound, ErrorResponse(msg = PROCESS_NOT_FOUND))
 }
 
 /** Answers a failed `checkArtifactSize`: 413 naming both sizes when too large, else 500. */

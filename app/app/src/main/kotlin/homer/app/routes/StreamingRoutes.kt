@@ -155,7 +155,8 @@ private fun Route.processLogsStreamRoute(
 
         if (processId == null || stream == null) throw BodylessBadRequestException()
 
-        if (!call.canSeeStreamedProcess(processId, processManager, authorizer)) return@get
+        authorizedProcess(processManager, authorizer, call.principal<UserIdPrincipal>()?.name, processId, ProcessAccess.SEE)
+            ?: return@get call.respondStreamNotFound()
 
         val path = logTailService.resolve(processId, cmdIndex, stream)
         if (path == null) {
@@ -187,7 +188,8 @@ private fun Route.llmEventsStreamRoute(
         val cmdIndex = optionalCmdIndex(call.request.queryParameters["cmd"])
         if (processId == null) throw BodylessBadRequestException()
 
-        if (!call.canSeeStreamedProcess(processId, processManager, authorizer)) return@get
+        authorizedProcess(processManager, authorizer, call.principal<UserIdPrincipal>()?.name, processId, ProcessAccess.SEE)
+            ?: return@get call.respondStreamNotFound()
 
         if (cmdIndex != null && llmEventStreamService.resolve(processId, cmdIndex) == null) {
             call.respond(HttpStatusCode.NotFound)
@@ -356,21 +358,9 @@ internal fun llmEventFrame(
         }
     }
 
-/**
- * Whether the caller can see process [processId]; when not, responds a bodyless `404`, the same for
- * a missing and a hidden process (ADR-0039).
- */
-private suspend fun ApplicationCall.canSeeStreamedProcess(
-    processId: Int,
-    processManager: ProcessManager,
-    authorizer: Authorizer,
-): Boolean {
-    val info = authorizedProcess(processManager, authorizer, principal<UserIdPrincipal>()?.name, processId, ProcessAccess.SEE)
-    if (info == null) {
-        respond(HttpStatusCode.NotFound)
-        return false
-    }
-    return true
+/** Answers the bodyless `404` a stream route gives a missing or hidden process (ADR-0039). */
+private suspend fun ApplicationCall.respondStreamNotFound() {
+    respond(HttpStatusCode.NotFound)
 }
 
 /**

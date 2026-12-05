@@ -77,7 +77,9 @@ private fun Route.processStatusRoute(deps: ProcessRouteDeps) {
             val processId = call.processIdParameter("processId")
             val principal = call.principalName()
 
-            val processInfo = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
+            val processInfo =
+                authorizedProcess(processManager, authorizer, principal, processId, ProcessAccess.SEE)
+                    ?: return@get call.respondProcessNotFound()
 
             val openQuestions = questionsService.openCountByProcess()[processId] ?: 0
             // Same root-visibility gate as /status/all: a root the caller cannot open is dropped (CWE-200, ADR-0058).
@@ -137,7 +139,8 @@ private fun Route.processKillRoute(deps: ProcessRouteDeps) {
     with(deps) {
         delete("/kill/{processId}") {
             val processId = call.processIdParameter("processId")
-            authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.CONTROL) ?: return@delete
+            authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.CONTROL)
+                ?: return@delete call.respondProcessNotFound()
 
             processManager.killProcess(processId)
             call.respond(ProcessStatusResponse(status = processManager.getProcessStatus(processId).name))
@@ -151,7 +154,9 @@ private fun Route.artifactRoute(deps: ProcessRouteDeps) {
         get("/artifacts") {
             val (processId, validatedPath) = artifactQuery(call)
 
-            val processInfo = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
+            val processInfo =
+                authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+                    ?: return@get call.respondProcessNotFound()
 
             // Resolve artifact path
             val artifactPath =
@@ -198,7 +203,8 @@ private fun Route.artifactListRoute(deps: ProcessRouteDeps) {
                 throw QueryParamValidationException("Invalid or missing processId parameter")
             }
 
-            authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
+            authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+                ?: return@get call.respondProcessNotFound()
 
             artifactService.listArtifacts(processId).fold(
                 onSuccess = { listing -> call.respond(listing) },

@@ -133,7 +133,7 @@ class RouteHelpersTest {
         }
 
     @Test
-    fun `authorizedProcessOr404 answers a missing and a denied run the same 404 bytes`() =
+    fun `respondProcessNotFound answers a missing and a denied run the same 404 bytes`() =
         testApplication {
             val tokens = mapOf("mallory" to foreignToken)
             val authorizer = authorizerFor(tokens)
@@ -145,9 +145,9 @@ class RouteHelpersTest {
                     get("/probe/{id}") {
                         val id = call.pathParameter("id").toInt()
                         val manager = if (id == 999) absent else present
-                        if (authorizedProcessOr404(call, manager, authorizer, id, ProcessAccess.SEE) != null) {
-                            call.respond(HttpStatusCode.OK)
-                        }
+                        authorizedProcess(manager, authorizer, "mallory", id, ProcessAccess.SEE)
+                            ?: return@get call.respondProcessNotFound()
+                        call.respond(HttpStatusCode.OK)
                     }
                 }
             }

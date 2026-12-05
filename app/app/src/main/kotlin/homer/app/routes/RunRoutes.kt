@@ -34,8 +34,7 @@ private fun Route.runStartRoutes(deps: RunRouteDeps) {
         }
 
         post("/processes/{id}/retry") {
-            val processId = call.processIdParameter("id")
-            val sourceProcess = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@post
+            val sourceProcess = replaySource(call, call.processIdParameter("id")) ?: return@post
             val agent =
                 replayableAgent(call, sourceProcess, RETRYABLE_STATUSES) {
                     "Cannot retry a non-terminal process (status: ${it.name})"
@@ -50,7 +49,9 @@ private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
     with(deps) {
         get("/processes/{id}/langgraph") {
             val processId = call.processIdParameter("id")
-            val processInfo = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@get
+            val processInfo =
+                authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+                    ?: return@get call.respondProcessNotFound()
             val agent = agentsService.agents[processInfo.agentName]
             if (agent == null) {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Agent '${processInfo.agentName}' no longer exists"))
@@ -66,8 +67,7 @@ private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
         }
 
         post("/processes/{id}/resume") {
-            val processId = call.processIdParameter("id")
-            val sourceProcess = authorizedProcessOr404(call, processManager, authorizer, processId, ProcessAccess.SEE) ?: return@post
+            val sourceProcess = replaySource(call, call.processIdParameter("id")) ?: return@post
             val agent =
                 replayableAgent(call, sourceProcess, RESUMABLE_STATUSES) {
                     "Cannot resume a process in status ${it.name}"
@@ -77,6 +77,20 @@ private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
         }
     }
 }
+
+/**
+ * The run a retry or a resume replays, when the caller can see it; null after answering the one `404` a
+ * missing and a denied run share (ADR-0047 rule 3).
+ */
+private suspend fun RunRouteDeps.replaySource(
+    call: ApplicationCall,
+    processId: Int,
+): ProcessInfo? =
+    authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+        ?: run {
+            call.respondProcessNotFound()
+            null
+        }
 
 /** The statuses a retry replays from: terminal runs only. */
 private val RETRYABLE_STATUSES =

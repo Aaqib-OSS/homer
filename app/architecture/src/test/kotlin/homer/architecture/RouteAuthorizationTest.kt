@@ -271,14 +271,9 @@ internal class SecuredRoutes private constructor(
                     }
                 }
             }
-            // A name gates only if every overload denies, and a function calling one of those names gates too,
-            // so a route reaches the gate through a `routes/` helper that wraps it (`authorizedProcessOr404`).
-            val direct = bodies.filterValues { overloads -> overloads.all { DENYING.containsMatchIn(it) } }.keys
-            val gates =
-                direct +
-                    bodies
-                        .filterValues { overloads -> overloads.all { body -> direct.any { callPattern(it).containsMatchIn(body) } } }
-                        .keys
+            // A name gates only if every function of that name makes a denying call: an overload that does not
+            // would otherwise pass for the one that does.
+            val gates = bodies.filterValues { overloads -> overloads.all { DENYING.containsMatchIn(it) } }.keys
             return SecuredRoutes(builders, gates, bodies, files, routeFree)
         }
 
