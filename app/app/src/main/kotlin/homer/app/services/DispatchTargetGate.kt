@@ -24,17 +24,15 @@ internal class DispatchTargetGate(
     suspend fun check(
         originProcessId: Int,
         originAgentName: String,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
+        target: DispatchTarget,
         effectiveTtl: Int,
         label: String,
     ): String? {
         val origin = processManager.getProcessInfo(originProcessId)
         val owner = origin?.owner
-        val target = authorizer.dispatchableTarget(agentsService, owner, originAgentName, agent)
-        val inherited = inheritedOriginInputs({ origin }, originAgentName, owner, target, label, logger)
-        agentInputResolver.validateSatisfiable(target, params.keys + answerParam + inherited.params.keys)
+        val targetAgent = authorizer.dispatchableTarget(agentsService, owner, originAgentName, target.agent)
+        val inherited = inheritedOriginInputs({ origin }, originAgentName, owner, targetAgent, label, logger)
+        agentInputResolver.validateSatisfiable(targetAgent, target.params.keys + target.answerParam + inherited.params.keys)
         if (effectiveTtl <= 0) {
             throw ValidationException("ttlSec must be > 0; got $effectiveTtl", "ttlSec")
         }
@@ -64,14 +62,12 @@ internal class DispatchTargetGate(
         )
 
     /**
-     * The PENDING dispatch row a registration inserts, single or grouped by [kind]. The ADR-0052
-     * secret snapshot is captured only here, so the two create paths cannot capture it differently.
+     * The PENDING dispatch row a registration inserts for [target], single or grouped by [kind]. The
+     * ADR-0052 secret snapshot is captured only here, so the two create paths cannot capture it differently.
      */
     fun dispatchRow(
         questionId: String,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
+        target: DispatchTarget,
         originProcessId: Int,
         originAgentName: String,
         effectiveTtl: Int,
@@ -83,9 +79,9 @@ internal class DispatchTargetGate(
             id = 0,
             questionId = questionId,
             status = DispatchStatus.PENDING,
-            agentName = agent,
-            answerParam = answerParam,
-            params = params,
+            agentName = target.agent,
+            answerParam = target.answerParam,
+            params = target.params,
             originProcessId = originProcessId,
             originAgentName = originAgentName,
             expiresAt = now + effectiveTtl,
@@ -93,9 +89,9 @@ internal class DispatchTargetGate(
             owner = owner,
             // Captured now, read at fire: a value collected under `secret: true` must not become a
             // trace tag or an unredacted API field once the flag is flipped. See ADR-0052.
-            secretInputKeys = agentsService.agents[agent]?.secretEnvNames,
+            secretInputKeys = agentsService.agents[target.agent]?.secretEnvNames,
             // paramName counterpart of secretInputKeys — see Dispatch.secretParamNames.
-            secretParamNames = agentsService.agents[agent]?.secretParamNames,
+            secretParamNames = agentsService.agents[target.agent]?.secretParamNames,
             kind = kind,
         )
 
@@ -115,3 +111,10 @@ internal class DispatchTargetGate(
         return null
     }
 }
+
+/** What a dispatch asks to start: the target [agent], the param its answer lands in, and the params it is given. */
+internal data class DispatchTarget(
+    val agent: String,
+    val answerParam: String,
+    val params: Map<String, String>,
+)

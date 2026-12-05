@@ -103,15 +103,14 @@ internal class DispatchService(
         validatePayloadParam(answerParam, "answerParam", params)
         questionsService.validateQuestionInput(text, options)
         val effectiveTtl = ttlSec ?: config.defaultTtlSec
-        val owner = targetGate.check(originProcessId, registration.agentName, agent, answerParam, params, effectiveTtl, "Dispatch")
+        val target = DispatchTarget(agent, answerParam, params)
+        val owner = targetGate.check(originProcessId, registration.agentName, target, effectiveTtl, "Dispatch")
         val now = nowSec()
         val question = targetGate.questionRow(originProcessId, registration.agentName, text, options, now)
         val dispatch =
             targetGate.dispatchRow(
                 questionId = question.id,
-                agent = agent,
-                answerParam = answerParam,
-                params = params,
+                target = target,
                 originProcessId = originProcessId,
                 originAgentName = registration.agentName,
                 effectiveTtl = effectiveTtl,

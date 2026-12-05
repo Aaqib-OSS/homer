@@ -77,7 +77,8 @@ internal class DispatchGroupService(
         validatePayloadParam(answerParam, "answerParam", params)
         questions.forEach { questionsService.validateQuestionInput(it.text, it.options) }
         val effectiveTtl = ttlSec ?: config.defaultTtlSec
-        val owner = targetGate.check(originProcessId, registration.agentName, agent, answerParam, params, effectiveTtl, "Dispatch group")
+        val target = DispatchTarget(agent, answerParam, params)
+        val owner = targetGate.check(originProcessId, registration.agentName, target, effectiveTtl, "Dispatch group")
         val now = nowSec()
         val members = questions.map { targetGate.questionRow(originProcessId, registration.agentName, it.text, it.options, now) }
         val dispatch =
@@ -85,9 +86,7 @@ internal class DispatchGroupService(
                 // A sentinel, not a question id: `dispatches.question_id` is uniquely indexed and a
                 // GROUP row names no single question. See ADR-0109.
                 questionId = GROUP_QUESTION_ID_PREFIX + UUID.randomUUID(),
-                agent = agent,
-                answerParam = answerParam,
-                params = params,
+                target = target,
                 originProcessId = originProcessId,
                 originAgentName = registration.agentName,
                 effectiveTtl = effectiveTtl,
