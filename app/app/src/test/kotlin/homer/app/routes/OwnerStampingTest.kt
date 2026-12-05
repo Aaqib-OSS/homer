@@ -8,6 +8,7 @@ import homer.app.executors.ProcessFactory
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.replayRouteDeps
+import homer.app.fixtures.routeAgentRunStarter
 import homer.app.infra.AgentInputResolver
 import homer.app.models.Agent
 import homer.app.models.AuthConfig
@@ -121,12 +122,13 @@ class OwnerStampingTest {
                     authenticate("auth-bearer") {
                         post("/api/v1/agents/{agentName}/debug") {
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = agentInputResolver,
-                                telemetryService = TestFixtures.mockTelemetryService(),
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = TestFixtures.mockTelemetryService(),
+                                    ),
                             ).handleAgentDebug(call, agent)
                         }
                     }
@@ -178,12 +180,13 @@ class OwnerStampingTest {
                         post("/api/v1/processes/{id}/retry") {
                             replayRouteDeps(
                                 DirectStartDeps(
-                                    serverId = "test-server",
                                     agentInputResolver = agentInputResolver,
-                                    telemetryService = TestFixtures.mockTelemetryService(),
-                                    processFactory = mockProcessFactory,
-                                    processExecutor = mockProcessExecutor,
-                                    maintenanceModeService = mockk(relaxed = true),
+                                    agentRunStarter =
+                                        routeAgentRunStarter(
+                                            processFactory = mockProcessFactory,
+                                            processExecutor = mockProcessExecutor,
+                                            telemetryService = TestFixtures.mockTelemetryService(),
+                                        ),
                                 ),
                             ).handleRetry(call, sourceProcess, agent)
                         }

@@ -92,6 +92,48 @@ backend and console suites. It prints one table like the gate's, then each findi
 The diff mode is an approximation for the loop. The pull request's CI run still runs every
 check in full.
 
+### verify.mjs: the §5 table as one command
+
+Root `CLAUDE.md` §5 maps a changed path to the command to run before committing, and
+`tools/verify.mjs` is that table as a command:
+
+```bash
+export JAVA_HOME=<path to a JDK 25>   # the Gradle rows need it
+node tools/verify.mjs                 # every row the change since origin/main selects
+node tools/verify.mjs --dry-run       # print the plan without running it
+```
+
+It reads the same change as the diff mode — the working tree against the merge base with
+`origin/main`, uncommitted and untracked files included — matches each changed path against
+the row table, and runs each selected row's command once, in table order, printing the row
+each command came from and stopping at the first non-zero exit. Two rows that share a
+command (the backend verify row shares `app/**`'s) run it once. The row table lives in
+`tools/verify.mjs` alone, so `CLAUDE.md` §5 and `CONTRIBUTING.md` keep no copy to drift
+from. Each command is spawned as an argv array, never through a shell, so a changed path
+that reads as an option or as shell text cannot alter it.
+
+The rows are the §5 table: `app/**` and `app/buildSrc/**` (a separate Gradle build),
+`console/**`, `clients/python/**` (its venv is in
+[`clients/python/homer_langgraph/CLAUDE.md`](../clients/python/homer_langgraph/CLAUDE.md)),
+`tools/quality/**` and `tools/verify.mjs` itself, a `*.sh` file, a workflow, a `Dockerfile`
+or `.hadolint.yaml` (the `infra-lint` row, whose four tools must be on the `PATH`),
+`site/**` and any tracked `*.md` or published file, the contract paths (`app/schemas/**`,
+`app/AGENT.md`, `app/SERVER.md`, `Agent.kt`, `AppConfig.kt`) and the `.github/` community
+templates. A change matching no row says so and exits 0 without running anything.
+
+Like the diff mode, `verify.mjs` is an approximation for the loop; the pull request's CI
+run is still the backstop (ADR-0084). It is a pre-commit helper, not a gate check: it has
+no `checks.json` entry and writes no report (ADR-0082). A console change on a checkout
+without `console/node_modules` makes `changed.mjs` and `verify.mjs` exit non-zero telling
+you to run `npm ci` in `console/`, rather than failing deep inside a tool invocation.
+
+The script sits at `tools/` rather than in `tools/quality/` on purpose, so the documented
+command stays the shorter `node tools/verify.mjs`; its tests live beside the other quality
+tools' (`tools/quality/verify.test.mjs`), and the quality row matches the script by name.
+It reads the site row's published-file list from `site/scripts/sources.mjs` — a `tools/`
+script importing into the site's module tree, so a rework of `sources.mjs` has a
+`tools/verify.mjs` consumer to keep working.
+
 ## Checks in the gate
 
 | Check | Mode | What it catches | Tool / source of the rule | Run locally |
@@ -150,6 +192,7 @@ table CI does, once the reports exist.
 | Documentation site: generator tests, an ADR status guard (every ADR's status is one the ADR README defines, no ADR that tracked code, a workflow or a `CLAUDE.md` cites is still `proposed` or has no parsable status, the ADR index shows each ADR's front-matter status, links the file its number names and covers every ADR file, each ADR's `# ADR-NNNN` heading carries its filename's number, the numbering has no hole, and an ADR amended in place dates that amendment in front matter — an ascending `amended:` list covering every amendment the ADR carries, and a `superseded-by:` naming existing ADRs, and no italic amendment note such as `*(Amended …)*` or `*Superseded …*`: an amendment is a README-form section or blockquote), a check that site heading ids match GitHub's (duplicates numbered alike), and a build that fails on a link to a file the repository does not hold, a dead link between pages, or a link whose `#fragment` names no id on the page it points at (ADR-0087). Every tracked `*.md` file outside `site/pages/` (whose links name site routes, which the build's own dead-link check covers), published or not, is link-checked too (`site/scripts/md-links.mjs`): each relative link must name an existing file or directory and each `#anchor` a heading (GitHub's slug, case-sensitive) or `<a id>`, ignoring code blocks and spans; in the `CLAUDE.md` guides a backticked repository path must exist as well | `docs-site` | `cd site && npm ci && npm test && npm run docs:build` |
 | Forbidden synonyms (required): a word the glossary lists as a synonym of a term (the retired word for an agent) in the tracked `*.md` files (not ADRs, the CHANGELOG or the archival `docs/` files), the feature atlas, backend `src/main` identifiers or console production identifiers fails with `file:line` and the term to use; allowed contexts, each with its reason, live in the glossary's tables, and an allowance that excuses nothing fails too (`site/scripts/glossary-synonyms.test.mjs`) | `docs-site` (part of `site`'s `npm test`) | `cd site && npm ci && npm test` |
 | CLAUDE.md size budget (required): every tracked `CLAUDE.md` has a cap in UTF-8 bytes (`site/scripts/claude-md-budget.mjs`; the root, app and console guides load in every session, the nested ones when working in their subsystem), and a guide over its cap, a cap more than 5% of itself (rounded up, at least 1) above the current size (ratchet), a tracked guide with no cap or a cap for an untracked file fails naming the file and the fix (`site/scripts/claude-md-budget.test.mjs`) | `docs-site` (part of `site`'s `npm test`) | `cd site && npm ci && npm test` |
+| CHANGELOG `[Unreleased]` format (required): every bullet of the `[Unreleased]` section of `/CHANGELOG.md` (released sections are grandfathered) sits under a `### Homer` or `### Console` subsection, carries the §8 form `- **<Category>: <title>** — <one sentence>.` with a Keep-a-Changelog category or `BREAKING`, is at most 300 characters and one sentence, and links only to `docs/adr/…`; entries are checked as the site renders them — a bullet wrapped over source lines is one entry (a blank-line-separated indented paragraph included), and lines a fence or comment hides are skipped — and each failure names the entry's line. The 300 cap is the accepted ticket's decision, counting characters rather than bytes, with released history left as is instead of enforcing the cap there too (`site/scripts/changelog-format.test.mjs`) | `docs-site` (part of `site`'s `npm test`) | `cd site && npm ci && npm test` |
 | LangGraph Python runtime tests, on Python 3.12 (the package floor) and 3.14 (the images' interpreter) | `homer-python-tests` (both legs) | `cd clients/python && .venv/bin/python -m pytest` |
 | Python lint: `ruff check` over `clients/python` with ruff's defaults plus `B` (bugbear), `BLE` (blind except), `S` (bandit) and `PLR0913` (too many arguments, at most 5 parameters at ruff's default; tests exempt, `homer_fanout` exempted inline as public API), configured in `clients/python/pyproject.toml`; any finding fails the job | `homer-python-tests` (both legs) | `cd clients/python && .venv/bin/ruff check` |
 | Black-box E2E suite against the production backend image (also proves `app/Dockerfile` builds) | `homer-e2e` | see [`app/e2e/README.md`](../app/e2e/README.md) |

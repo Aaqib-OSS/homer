@@ -34,54 +34,62 @@ internal class AgentScanner(
             return AgentScan(emptyMap(), emptyMap(), emptySet(), emptyList())
         }
 
-        val parsed = mutableMapOf<String, Agent>()
-        val sourceDirs = mutableMapOf<String, String>()
-        val presentDirNames = mutableSetOf<String>()
-        val errors = mutableListOf<String>()
-        val collidedNames = mutableSetOf<String>()
+        val scan =
+            ScanContext(
+                parsed = mutableMapOf(),
+                sourceDirs = mutableMapOf(),
+                presentDirNames = mutableSetOf(),
+                errors = mutableListOf(),
+                collidedNames = mutableSetOf(),
+            )
 
         try {
             AgentDirs.walkAgentDirs(basePath).forEach { rel ->
                 val relName = rel.invariantSeparatorsPathString
-                parseAgentDir(basePath.resolve(rel), relName, parsed, sourceDirs, presentDirNames, errors, collidedNames)
+                parseAgentDir(basePath.resolve(rel), relName, scan)
             }
         } catch (e: Exception) {
             logger.error("Error scanning agents directory: {}", e.message, e)
-            errors.add("Directory scan failed: ${e.message}")
+            scan.errors.add("Directory scan failed: ${e.message}")
         }
 
         // Hook checks need the whole catalog; a rejected agent stays in presentDirNames (ADR-0107).
-        for ((name, hookErrors) in AgentHookValidation.apply(parsed)) {
-            sourceDirs.remove(name)
+        for ((name, hookErrors) in AgentHookValidation.apply(scan.parsed)) {
+            scan.sourceDirs.remove(name)
             for (error in hookErrors) {
                 val msg = "Agent '$name': $error; the agent is skipped."
                 logger.error(msg)
-                errors.add(msg)
+                scan.errors.add(msg)
             }
         }
 
-        return AgentScan(parsed, sourceDirs, presentDirNames, errors)
+        return AgentScan(scan.parsed, scan.sourceDirs, scan.presentDirNames, scan.errors)
     }
+
+    /** One directory walk in progress: the accumulators every directory of the walk writes into (ADR-0068). */
+    private data class ScanContext(
+        val parsed: MutableMap<String, Agent>,
+        val sourceDirs: MutableMap<String, String>,
+        val presentDirNames: MutableSet<String>,
+        val errors: MutableList<String>,
+        val collidedNames: MutableSet<String>,
+    )
 
     /** Parses one agent directory. [rel], its path below `agentsSearchPath`, is its identity (ADR-0068). */
     private fun parseAgentDir(
         dir: Path,
         rel: String,
-        parsed: MutableMap<String, Agent>,
-        sourceDirs: MutableMap<String, String>,
-        presentDirNames: MutableSet<String>,
-        errors: MutableList<String>,
-        collidedNames: MutableSet<String>,
+        scan: ScanContext,
     ) {
         val agentPath = AgentDirs.definitionFile(dir) ?: return
 
-        presentDirNames.add(rel)
+        scan.presentDirNames.add(rel)
 
         try {
-            val agent = readAgent(agentPath, rel, errors) ?: return
+            val agent = readAgent(agentPath, rel, scan.errors) ?: return
             // Before any `@SYSENV:` resolution: a refused name is never read, and the refusal
             // does not reveal whether it is set (ADR-0037).
-            val (validatedName, cronDisabled) = checkAgent(agent, rel, errors) ?: return
+            val (validatedName, cronDisabled) = checkAgent(agent, rel, scan.errors) ?: return
 
             // HMR_AGENT_DIR is injected last so no author-set value can override it.
             val sysEnvBackedEnvNames = sysEnvResolver.secretNamesFor(agent.env)
@@ -90,10 +98,10 @@ internal class AgentScanner(
             val resolvedEnv =
                 sysEnvResolver.resolveMapValues(agent.env) +
                     (EnvConstants.AGENT_DIR to dir.toAbsolutePath().normalize().toString())
-            if (!claimName(validatedName, rel, parsed, sourceDirs, collidedNames, errors)) return
+            if (!claimName(validatedName, rel, scan)) return
 
             inputChecks.warnOnInputSteering(agent)
-            parsed[validatedName] =
+            scan.parsed[validatedName] =
                 agent.copy(
                     name = validatedName,
                     env = resolvedEnv,
@@ -102,11 +110,11 @@ internal class AgentScanner(
                     sysEnvBackedEnvNames = sysEnvBackedEnvNames,
                     sysEnvBackedEnvKeys = sysEnvBackedEnvKeys,
                 )
-            sourceDirs[validatedName] = rel
+            scan.sourceDirs[validatedName] = rel
             logger.info("Loaded agent: {} from {}", validatedName, rel)
         } catch (e: Exception) {
             logger.error("Error loading agent from {}: {}", rel, e.message, e)
-            errors.add("Error loading agent from $rel: ${e.message}")
+            scan.errors.add("Error loading agent from $rel: ${e.message}")
         }
     }
 
@@ -168,30 +176,27 @@ internal class AgentScanner(
     private fun claimName(
         validatedName: String,
         rel: String,
-        parsed: MutableMap<String, Agent>,
-        sourceDirs: MutableMap<String, String>,
-        collidedNames: MutableSet<String>,
-        errors: MutableList<String>,
+        scan: ScanContext,
     ): Boolean {
         // A duplicate name fails all claimants so a writable dir cannot shadow a trusted agent (ADR-0068).
-        if (validatedName in collidedNames) {
+        if (validatedName in scan.collidedNames) {
             val msg =
                 "Agent name '$validatedName' is declared by multiple directories (including $rel); " +
                     "all are skipped. Make each agent.name unique."
             logger.error(msg)
-            errors.add(msg)
+            scan.errors.add(msg)
             return false
         }
-        val priorDir = sourceDirs[validatedName]
+        val priorDir = scan.sourceDirs[validatedName]
         if (priorDir != null) {
-            collidedNames.add(validatedName)
-            parsed.remove(validatedName)
-            sourceDirs.remove(validatedName)
+            scan.collidedNames.add(validatedName)
+            scan.parsed.remove(validatedName)
+            scan.sourceDirs.remove(validatedName)
             val msg =
                 "Agent name '$validatedName' is declared by multiple directories ('$priorDir' and '$rel'); " +
                     "all are skipped. Make each agent.name unique."
             logger.error(msg)
-            errors.add(msg)
+            scan.errors.add(msg)
             return false
         }
 

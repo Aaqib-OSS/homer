@@ -39,27 +39,20 @@ class AgentInputResolver(
      */
     suspend fun resolve(
         method: HttpMethod,
-        queryParameters: Parameters,
         headers: Headers,
         readBody: suspend () -> String,
-        agent: Agent,
-        enforceRequired: Boolean = true,
+        request: InputResolutionRequest,
     ): Map<String, String> {
-        val inputs = agent.effectiveInputs ?: emptyList()
-        val needsBody = inputs.any { it.src == ParamSource.BODY } || agent.inputSchema != null
-        val bodyJson: JsonObject? = if (needsBody) readJsonBody(method, headers, readBody, agent) else null
+        val inputs = request.agent.effectiveInputs ?: emptyList()
+        val needsBody = inputs.any { it.src == ParamSource.BODY } || request.agent.inputSchema != null
+        val bodyJson: JsonObject? =
+            if (needsBody) readJsonBody(method, headers, readBody, request.agent) else null
 
-        applyInputSchema(agent, bodyJson)
+        applyInputSchema(request.agent, bodyJson)
 
         if (inputs.isEmpty()) return emptyMap()
 
-        return resolveInternal(
-            inputs = inputs,
-            queryParameters = queryParameters,
-            bodyJson = bodyJson,
-            headerLookup = { name -> headers[name] },
-            enforceRequired = enforceRequired,
-        )
+        return resolveInternal(inputs, request, bodyJson)
     }
 
     /**
@@ -93,28 +86,16 @@ class AgentInputResolver(
 
     /**
      * Resolves inputs for the debug-execute endpoint from its JSON payload, with the same extraction and
-     * validation as [resolve]. Header lookup is case-insensitive; [headers] is indexed by lower-cased key.
+     * validation as [resolve]. Header lookup is case-insensitive; see [InputResolutionRequest.fromHeaderMap].
      */
     fun resolveDebug(
-        queryParams: Parameters,
+        request: InputResolutionRequest,
         bodyJson: JsonObject?,
-        headers: Map<String, String>,
-        agent: Agent,
-        enforceRequired: Boolean = false,
-        skipTransformFor: Set<String> = emptySet(),
     ): Map<String, String> {
-        val inputs = agent.effectiveInputs ?: emptyList()
-        applyInputSchema(agent, bodyJson)
+        val inputs = request.agent.effectiveInputs ?: emptyList()
+        applyInputSchema(request.agent, bodyJson)
         if (inputs.isEmpty()) return emptyMap()
-        val headerIndex = headers.mapKeys { it.key.lowercase() }
-        return resolveInternal(
-            inputs = inputs,
-            queryParameters = queryParams,
-            bodyJson = bodyJson,
-            headerLookup = { name -> headerIndex[name.lowercase()] },
-            enforceRequired = enforceRequired,
-            skipTransformFor = skipTransformFor,
-        )
+        return resolveInternal(inputs, request, bodyJson)
     }
 
     /** Validates [bodyJson] against the agent's `inputSchema`; skipped when either is absent. */
@@ -135,25 +116,22 @@ class AgentInputResolver(
 
     private fun resolveInternal(
         inputs: List<Param>,
-        queryParameters: Parameters,
+        request: InputResolutionRequest,
         bodyJson: JsonObject?,
-        headerLookup: (String) -> String?,
-        enforceRequired: Boolean,
-        skipTransformFor: Set<String> = emptySet(),
     ): Map<String, String> {
         val result = mutableMapOf<String, String>()
         inputs.forEach { param ->
             val raw: String? =
                 when (param.src) {
-                    ParamSource.QUERY -> queryParameters[param.paramName]
+                    ParamSource.QUERY -> request.queryParameters[param.paramName]
                     ParamSource.BODY -> bodyJson?.get(param.paramName)?.let(::stringifyJsonValue)
-                    ParamSource.HEADER -> headerLookup(param.paramName)
+                    ParamSource.HEADER -> request.headerLookup(param.paramName)
                 }
             val resolved =
                 if (raw == null) {
-                    resolveAbsent(param, enforceRequired)
+                    resolveAbsent(param, request.enforceRequired)
                 } else {
-                    resolvePresent(param, raw, enforceRequired, param.paramName in skipTransformFor)
+                    resolvePresent(param, raw, request.enforceRequired, param.paramName in request.skipTransformFor)
                 }
             if (resolved != null) result[param.envName] = resolved
         }
@@ -204,6 +182,53 @@ class AgentInputResolver(
             throw QueryParamValidationException(invalidMessage, paramName = param.paramName)
         }
         return null
+    }
+
+    /**
+     * One input-resolution request: the agent, where its raw inputs come from, and the extraction flags.
+     * Every origin's header semantics live in its factory, beside [fromHeaderMap] — [fromHeaders] (Ktor
+     * Headers, case-insensitive), [fromHeaderMap] (a plain map's lower-cased index) — never at a call site.
+     */
+    data class InputResolutionRequest(
+        val agent: Agent,
+        val queryParameters: Parameters,
+        val headerLookup: (String) -> String?,
+        val enforceRequired: Boolean,
+        val skipTransformFor: Set<String> = emptySet(),
+    ) {
+        companion object {
+            /** A request whose header lookup delegates to Ktor [Headers] — already case-insensitive. */
+            fun fromHeaders(
+                agent: Agent,
+                queryParameters: Parameters,
+                headers: Headers,
+                enforceRequired: Boolean,
+            ): InputResolutionRequest =
+                InputResolutionRequest(
+                    agent = agent,
+                    queryParameters = queryParameters,
+                    headerLookup = { name -> headers[name] },
+                    enforceRequired = enforceRequired,
+                )
+
+            /** A request whose header lookup is case-insensitive over [headers], as the debug and param-map origins are. */
+            fun fromHeaderMap(
+                agent: Agent,
+                queryParameters: Parameters,
+                headers: Map<String, String>,
+                enforceRequired: Boolean = false,
+                skipTransformFor: Set<String> = emptySet(),
+            ): InputResolutionRequest {
+                val headerIndex = headers.mapKeys { it.key.lowercase() }
+                return InputResolutionRequest(
+                    agent = agent,
+                    queryParameters = queryParameters,
+                    headerLookup = { name -> headerIndex[name.lowercase()] },
+                    enforceRequired = enforceRequired,
+                    skipTransformFor = skipTransformFor,
+                )
+            }
+        }
     }
 
     /** The query and body shapes [resolveInternal] expects, as split by [classifyParams]. */
@@ -258,12 +283,15 @@ class AgentInputResolver(
     ): Map<String, String> {
         val classified = classifyParams(agent, params)
         return resolveDebug(
-            queryParams = classified.queryParams,
+            request =
+                InputResolutionRequest.fromHeaderMap(
+                    agent = agent,
+                    queryParameters = classified.queryParams,
+                    headers = emptyMap(),
+                    enforceRequired = enforceRequired,
+                    skipTransformFor = skipTransformFor,
+                ),
             bodyJson = classified.bodyJson,
-            headers = emptyMap(),
-            agent = agent,
-            enforceRequired = enforceRequired,
-            skipTransformFor = skipTransformFor,
         )
     }
 

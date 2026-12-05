@@ -10,11 +10,11 @@ import kotlin.test.assertEquals
 
 /**
  * Nested-dispatch authority (ADR-0039): a `RunAgent` hop `A -> B` needs `run` on B or an `agentGrants[A]` entry.
- * `nested-token` holds no `echo` grant, so both fixtures' hops depend on `agentGrants` (`parent -> echo` only).
+ * `nested-token-0123456789abcdef0123456789` holds no `echo` grant, so both fixtures' hops depend on `agentGrants` (`parent -> echo` only).
  * The callback routes' unauthorized-hop `404` is `CallbackRoutesTest`'s.
  */
 class NestedAuthorityTest : E2eTestBase() {
-    private val nestedAuth = "Bearer nested-token"
+    private val nestedAuth = "Bearer nested-token-0123456789abcdef0123456789"
 
     @Test
     fun `orphan-parent hop is denied without an agentGrants delegation`() =
@@ -30,7 +30,7 @@ class NestedAuthorityTest : E2eTestBase() {
             assertEquals(
                 255,
                 info.executions[0].resultCode,
-                "the RunAgent hop orphan-parent -> echo must be denied: nested-token has no " +
+                "the RunAgent hop orphan-parent -> echo must be denied: nested-token-0123456789abcdef0123456789 has no " +
                     "grant on 'echo' and 'orphan-parent' is absent from server.agentGrants",
             )
             // ADR-0047 rule 3: the denial reads exactly like an unknown agent, so it confirms nothing.
@@ -55,7 +55,7 @@ class NestedAuthorityTest : E2eTestBase() {
                 0,
                 info.executions[0].resultCode,
                 "the RunAgent hop parent -> echo must be allowed: server.agentGrants delegates " +
-                    "parent -> echo even though nested-token itself holds no grant on 'echo'",
+                    "parent -> echo even though nested-token-0123456789abcdef0123456789 itself holds no grant on 'echo'",
             )
         }
 }

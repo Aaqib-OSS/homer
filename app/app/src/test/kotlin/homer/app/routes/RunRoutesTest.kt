@@ -26,8 +26,11 @@ import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -40,8 +43,8 @@ import kotlin.test.assertFailsWith
 
 /**
  * The `RunRoutes` endpoints: `POST /agent/{agentName}` and `POST /processes/{id}/retry` through the
- * real [apiV1Routes], including the shutdown drain's `503` (ADR-0102), and [langGraphThreadToResume],
- * the LangGraph preconditions of `POST /api/v1/processes/{id}/resume`.
+ * real [apiV1Routes], including the shutdown drain's `503` (ADR-0102), and the LangGraph state and
+ * preconditions of `GET /processes/{id}/langgraph` and `POST /processes/{id}/resume`.
  */
 class RunRoutesTest : ApiRouteTestBase() {
     private val source = ProcessInfo(id = 7, status = ProcessStatus.FAILED, agentName = "graph")
@@ -89,14 +92,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             costMeter = mockk(relaxed = true),
             maxInvocationDepth = 5,
             cooldownGate = mockk(relaxed = true),
-            maintenanceGate =
-                MaintenanceModeService(
-                    repository = mockk(relaxed = true),
-                    config = MaintenanceConfig(),
-                    initialEnabled = false,
-                    logger = logger,
-                    isDraining = homer.app.isDraining::get,
-                ),
+            maintenanceGate = drainingGate(),
             processReads = mockk(relaxed = true),
         )
 
@@ -163,8 +159,8 @@ class RunRoutesTest : ApiRouteTestBase() {
     @Test
     fun `POST retry answers 503 while the drain is running`() =
         testApplication {
-            // Retry takes the gate in `respondStartedUnderRootSpan`, not in `AgentRunStarter`, so the drain refusal
-            // needs its own HTTP proof here: the README row promises the 503 (ADR-0102).
+            // Retry takes the gate through `AgentRunStarter.startReplay`, so the drain refusal needs its own HTTP
+            // proof here: the README row promises the 503 (ADR-0102).
             val finished =
                 ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", inputParams = emptyMap())
             val executor = mockk<ProcessExecutor>(relaxed = true)
@@ -175,8 +171,8 @@ class RunRoutesTest : ApiRouteTestBase() {
                     every { agentsService } returns mockAgentsService
                     coEvery { mockProcessManager.getProcessInfo(42) } returns finished
                     every { mockAgentsService.agents } returns mapOf("deploy" to AgentFixtures.simpleAgent(name = "deploy"))
-                    every { maintenanceModeService } returns drainingGate()
                     stubRunDeps(mockk(relaxed = true), executor)
+                    every { agentRunStarter } returns drainingRunStarter(executor)
                 }
 
                 val response = client.post("/api/v1/processes/42/retry")
@@ -189,7 +185,66 @@ class RunRoutesTest : ApiRouteTestBase() {
             }
         }
 
-    // ========== GET /agent/{agentName} Tests ==========
+    @Test
+    fun `POST resume answers 503 while the drain is running`() =
+        testApplication {
+            // Resume takes the gate through `AgentRunStarter.startReplay` like retry, so the drain
+            // refusal needs its own HTTP proof here: the README row promises the 503 (ADR-0102).
+            val failed = ProcessInfo(id = 42, status = ProcessStatus.FAILED, agentName = "graph", inputParams = emptyMap())
+            val executor = mockk<ProcessExecutor>(relaxed = true)
+            homer.app.isDraining.set(true)
+            try {
+                mountApiV1Routes {
+                    every { processManager } returns mockProcessManager
+                    every { agentsService } returns mockAgentsService
+                    coEvery { mockProcessManager.getProcessInfo(42) } returns failed
+                    every { mockAgentsService.agents } returns
+                        mapOf("graph" to langGraphAgent)
+                    every { langGraphRunStatusService } returns service
+                    every { service.identity(failed) } returns
+                        LangGraphRunIdentity(threadId = "thread-1", module = "my_graphs.flow")
+                    stubRunDeps(mockk(relaxed = true), executor)
+                    every { agentRunStarter } returns drainingRunStarter(executor)
+                }
+
+                val response = client.post("/api/v1/processes/42/resume")
+
+                assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+                coVerify(exactly = 0) { executor.execute(any(), any()) }
+            } finally {
+                // The flag is JVM-global; leaking it would refuse every later test's starts.
+                homer.app.isDraining.set(false)
+            }
+        }
+
+    @Test
+    fun `POST agent debug answers 503 while the drain is running`() =
+        testApplication {
+            // The debug start takes the same gate through `AgentRunStarter.startDebug`, so the drain
+            // refusal needs its own HTTP proof here: the README row promises the 503 (ADR-0102).
+            val agent = AgentFixtures.simpleAgent(name = "drain_agent")
+            val executor = mockk<ProcessExecutor>(relaxed = true)
+            homer.app.isDraining.set(true)
+            try {
+                mountApiV1Routes {
+                    every { agentsService.agents } returns mapOf("drain_agent" to agent)
+                    stubRunDeps(mockk(relaxed = true), executor)
+                    every { agentRunStarter } returns drainingRunStarter(executor)
+                }
+
+                val response =
+                    client.post("/api/v1/agents/drain_agent/debug") {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"commandIndex":0,"env":{}}""")
+                    }
+
+                assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+                coVerify(exactly = 0) { executor.execute(any(), any()) }
+            } finally {
+                // The flag is JVM-global; leaking it would refuse every later test's starts.
+                homer.app.isDraining.set(false)
+            }
+        }
 
     @Test
     fun `GET agent by name returns 404 when agent not found`() =
@@ -213,7 +268,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             val response = client.post("/api/v1/processes/not-a-number/retry")
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
-            assertEquals("Invalid process id", response.errorMsg())
+            assertEquals("Invalid process ID", response.errorMsg())
         }
 
     @Test
@@ -225,7 +280,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             val response = client.post("/api/v1/processes/999/retry")
 
             assertEquals(HttpStatusCode.NotFound, response.status)
-            assertEquals("Process 999 not found", response.errorMsg())
+            assertEquals("Process not found", response.errorMsg())
         }
 
     @Test
@@ -311,5 +366,43 @@ class RunRoutesTest : ApiRouteTestBase() {
                 )
             }
             coVerify { mockProcessExecutor.execute(fakeProcess, any()) }
+        }
+
+    @Test
+    fun `POST retry reads the source row once, the RETRY grant answering from the loaded row`() =
+        testApplication {
+            val mockProcessFactory = mockk<ProcessFactory>()
+            val mockProcessExecutor = mockk<ProcessExecutor>()
+            val sourceProcess =
+                ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", inputParams = emptyMap())
+            coEvery { mockProcessManager.getProcessInfo(42) } returns sourceProcess
+            every { mockAgentsService.agents } returns
+                mapOf("deploy" to AgentFixtures.simpleAgent(name = "deploy"))
+            every { mockProcessFactory.create(any()) } returns mockk<Process>(relaxed = true)
+            coEvery { mockProcessExecutor.execute(any<Process>(), any()) } returns ProcessCreationResult(processId = 99)
+            mountWithServiceMocks { stubRunDeps(mockProcessFactory, mockProcessExecutor) }
+
+            val response = client.post("/api/v1/processes/42/retry")
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            // The RETRY grant answers from the row replaySource already loaded; a second read would
+            // re-decode the run's history and executions blobs on every retry (ADR-0020).
+            coVerify(exactly = 1) { mockProcessManager.getProcessInfo(42) }
+        }
+
+    // ========== GET /processes/{id}/langgraph Tests ==========
+
+    @Test
+    fun `GET langgraph answers a visible run whose agent still exists but has no run state 404`() =
+        testApplication {
+            coEvery { mockProcessManager.getProcessInfo(7) } returns source
+            every { mockAgentsService.agents } returns mapOf("graph" to langGraphAgent)
+            coEvery { service.status(source, langGraphAgent, false) } returns null
+            mountWithServiceMocks { every { langGraphRunStatusService } returns service }
+
+            val response = client.get("/api/v1/processes/7/langgraph")
+
+            assertEquals(HttpStatusCode.NotFound, response.status)
+            assertEquals("Process 7 has no LangGraph run state", response.errorMsg())
         }
 }

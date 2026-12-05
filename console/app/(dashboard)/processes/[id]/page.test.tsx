@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
 import { API_REJECTED } from '@/lib/api/errors';
 import { parseProcessId } from '@/lib/utils/process';
+import { openAt, router } from '@/test/navigation';
 import ProcessDetailPage from './page';
 import type { ProcessInfo } from '@/types/homer';
 
@@ -18,13 +20,16 @@ vi.mock('@/components/messages/run-message-panel', () => ({
     <div data-testid="run-message-panel">{`${process.id}:${process.status}`}</div>
   ),
 }));
-vi.mock('@/components/processes/process-actions', () => ({
-  // Keeps its Kill button so a test can drive the page's kill wiring end to end.
-  ProcessActions: ({ onKillClick, process }: { onKillClick: () => void; process: { id: number } }) => (
-    <button onClick={onKillClick} aria-label={`Kill process ${process.id}`}>
-      Kill Process
-    </button>
-  ),
+// Every capability is granted, so the real `ProcessActions` renders its buttons
+// and the page's own kill / retry / resume wiring is what the tests below drive.
+vi.mock('@/lib/auth/use-can', () => ({
+  useCan: () => ({
+    isAdmin: true,
+    can: () => true,
+    canSeeProcess: () => true,
+    canKillProcess: () => true,
+    canRetryProcess: () => true,
+  }),
 }));
 // Captures the picker's onSelect so a test can pick an artifact without the dialog.
 const pickerSelect = vi.hoisted(() => ({ current: null as ((path: string | null) => void) | null }));
@@ -54,12 +59,13 @@ vi.mock('@/components/processes/flow-section', () => ({
 }));
 
 // The kill / retry / resume mutations the shared run-actions hook reads, so a test
-// can put any of them in a failed state.
+// can make one resolve, refuse, or assert the id it was called with.
 const mutations = vi.hoisted(() => ({
   kill: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
   retry: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
   resume: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
 }));
+const langGraphMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/api/queries', () => ({
   useProcess: useProcessMock,
@@ -67,7 +73,7 @@ vi.mock('@/lib/api/queries', () => ({
   useKillProcess: () => mutations.kill,
   useRetryProcess: () => mutations.retry,
   useResumeProcess: () => mutations.resume,
-  useProcessLangGraph: () => ({ data: null }),
+  useProcessLangGraph: langGraphMock,
   useDownloadArtifact: () => ({ mutateAsync: downloadMock, isPending: false }),
 }));
 
@@ -78,11 +84,10 @@ beforeEach(() => {
     mutation.isError = false;
     mutation.error = null;
   }
+  langGraphMock.mockReturnValue({ data: null });
 });
 
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
-}));
+vi.mock('next/navigation', () => import('@/test/navigation'));
 
 vi.mock('@/lib/hooks/use-now', () => ({
   useNow: () => 1_700_000_100,
@@ -468,6 +473,65 @@ describe('ProcessDetailPage execution ordering', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(`Kill failed: ${API_REJECTED}`);
       log.mockRestore();
     });
+  });
+});
+
+describe('ProcessDetailPage run actions', () => {
+  beforeEach(() => {
+    useProcessMock.mockReturnValue({ data: runningProcess });
+    useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });
+    flowUseProcessesMock.mockReturnValue({ data: undefined });
+    openAt('/processes/7');
+  });
+
+  it('kills the run through the confirmation dialog and closes it', async () => {
+    mutations.kill.mutateAsync.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    await user.click(screen.getByRole('button', { name: 'Kill process 7' }));
+    expect(screen.getByText('Confirm Kill Process')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Kill Process' }));
+
+    expect(mutations.kill.mutateAsync).toHaveBeenCalledWith(7);
+    await waitFor(() => expect(screen.queryByText('Confirm Kill Process')).not.toBeInTheDocument());
+  });
+
+  it('kills nothing when the confirmation is cancelled', async () => {
+    const user = userEvent.setup();
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    await user.click(screen.getByRole('button', { name: 'Kill process 7' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByText('Confirm Kill Process')).not.toBeInTheDocument());
+    expect(mutations.kill.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('opens the run a retry starts', async () => {
+    useProcessMock.mockReturnValue({ data: { ...runningProcess, status: 'FAILED' } });
+    mutations.retry.mutateAsync.mockResolvedValue({ processId: 8 });
+    const user = userEvent.setup();
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    await user.click(screen.getByRole('button', { name: 'Retry process 7' }));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/processes/8'));
+    expect(mutations.retry.mutateAsync).toHaveBeenCalledWith(7);
+  });
+
+  it('opens the run a resume starts', async () => {
+    useProcessMock.mockReturnValue({ data: { ...runningProcess, status: 'FAILED' } });
+    langGraphMock.mockReturnValue({ data: { label: 'lg-run' } });
+    mutations.resume.mutateAsync.mockResolvedValue({ processId: 9 });
+    const user = userEvent.setup();
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    await user.click(screen.getByRole('button', { name: 'Resume process 7' }));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/processes/9'));
+    expect(mutations.resume.mutateAsync).toHaveBeenCalledWith(7);
   });
 });
 

@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-05-06
 deciders: Lukáš Vlk
-amended: 2026-07-28, 2026-10-09
+amended: 2026-07-28, 2026-10-09, 2026-12-04
 superseded-by: ADR-0035
 ---
 # ADR-0007: `CostMeter` as an in-memory soft throttle, enforced at the HTTP boundary
@@ -165,3 +165,16 @@ KDoc as soft-throttle semantics.
 - Console UI: `console/app/(dashboard)/costs/page.tsx`.
 - Related ADRs: [ADR-0002](0002-unified-error-model-at-http-boundary.md)
   for why the boundary matters.
+
+## Amendment (2026-12-04): a debug run takes the cap
+
+`POST /api/v1/agents/{name}/debug` runs a single declared command by index, and
+that command may be a `!<claude>`, `!<codex>` or `!<opencode>` one — so the
+`debug` grant was a way to spend past an agent's cap. A debug run is refused with
+the same `429` as any other start now. It reaches the check through the shared
+preflight in `AgentRunStarter`
+([ADR-0092](0092-maintenance-mode-queues-starts-and-skips-cron.md)), not a second
+copy of it, so the cap cannot be applied to one start path and not another again.
+Retry, resume and debug keep the manual-recovery cooldown exemption:
+`afterFailure` does not hold them back, `minInterval` does
+([ADR-0051](0051-cooldown-is-enforced-in-the-insert-transaction.md)).

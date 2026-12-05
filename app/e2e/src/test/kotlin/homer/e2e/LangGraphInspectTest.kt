@@ -69,11 +69,11 @@ class LangGraphInspectTest : E2eTestBase() {
             // echoScoped holds grants on `echo` only (fixtures/config/config.json).
             val hidden =
                 E2e.client.get("/api/v1/agents/langgraph-inspect/langgraph") {
-                    header(HttpHeaders.Authorization, "Bearer echo-scoped-token")
+                    header(HttpHeaders.Authorization, "Bearer echo-scoped-token-0123456789abcdef0123456789")
                 }
             val unknown =
                 E2e.client.get("/api/v1/agents/no-such-agent/langgraph") {
-                    header(HttpHeaders.Authorization, "Bearer echo-scoped-token")
+                    header(HttpHeaders.Authorization, "Bearer echo-scoped-token-0123456789abcdef0123456789")
                 }
 
             assertEquals(HttpStatusCode.NotFound, hidden.status)

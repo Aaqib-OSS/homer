@@ -4,12 +4,16 @@ import homer.app.EnvConstants
 import homer.app.HomerHeaders
 import homer.app.apiJson
 import homer.app.fixtures.AgentFixtures
+import homer.app.fixtures.authorizerFor
+import homer.app.fixtures.installGrantsApp
 import homer.app.fixtures.mountApiV1Routes
 import homer.app.models.Action
 import homer.app.models.ErrorResponse
+import homer.app.models.Grant
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
 import homer.app.models.RunStartRequest
+import homer.app.models.TokenConfig
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.Authorizer
@@ -18,6 +22,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
@@ -166,6 +171,50 @@ class ParentProcessLinkageRoutesTest {
             assertEquals(expectedBody("Parent process 7 not found"), response.bodyAsText())
             coVerify(exactly = 0) { agentRunStarter.start(any(), any(), any(), any()) }
         }
+
+    /** The status, `Content-Type` and body [tokens]'s caller gets for parent [parentId]; [arrange] may restub the store. */
+    private fun parentResponse(
+        tokens: Map<String, TokenConfig>,
+        parentId: String,
+        arrange: () -> Unit = {},
+    ): Triple<HttpStatusCode, String?, String> {
+        lateinit var answer: Triple<HttpStatusCode, String?, String>
+        testApplication {
+            arrange()
+            val pm = processManager
+            val starter = agentRunStarter
+            val agents = agentsService
+            val deps =
+                mockk<ApiDeps>(relaxed = true) {
+                    every { authorizer } returns authorizerFor(tokens)
+                    every { processManager } returns pm
+                    every { agentsService } returns agents
+                    every { agentRunStarter } returns starter
+                }
+            application { installGrantsApp(tokens, deps) }
+
+            val response =
+                client.post("/api/v1/agent/echo") {
+                    header(HttpHeaders.Authorization, "Bearer carol-token")
+                    header(HomerHeaders.PARENT_PROCESS_ID, parentId)
+                }
+            answer = Triple(response.status, response.headers[HttpHeaders.ContentType], response.bodyAsText())
+        }
+        return answer
+    }
+
+    @Test
+    fun `a parent that exists but is hidden answers the same 422 as a missing one`() {
+        // Carol may run "echo" but holds no grant on the parent's agent, so the parent row exists but is invisible.
+        val tokens = mapOf("carol" to TokenConfig(token = "carol-token", grants = listOf(Grant(listOf("echo"), listOf(Action.RUN)))))
+
+        val hidden = parentResponse(tokens, parentId = "7")
+        // The same id, now absent from the store: the two responses must be byte-identical (ADR-0047 rule 3).
+        val missing = parentResponse(tokens, parentId = "7") { coEvery { processManager.getProcessInfo(7) } returns null }
+
+        assertEquals(HttpStatusCode.UnprocessableEntity, hidden.first)
+        assertEquals(hidden, missing)
+    }
 
     @Test
     fun `run request with an empty or blank parent header starts an unlinked run`() =

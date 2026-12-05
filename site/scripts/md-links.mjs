@@ -15,14 +15,21 @@ const CODE_SPAN = /(`+)(?!`)((?:(?!\n\s*\n)[\s\S])*?[^`])\1(?!`)/g
 const ANCHOR_TAG = /<a\s[^>]*>/gi
 const ANCHOR_ATTR = /\b(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi
 
-// Removes HTML comments in one linear pass; an unclosed comment runs to the end of the text.
+// Blanks the characters of a text but keeps its newlines, so line numbers stay put.
+function blank(text) {
+  return text.replace(/[^\n]/g, ' ')
+}
+
+// Blanks HTML comments in one linear pass, newlines kept so callers can map findings back to
+// source lines; an unclosed comment runs to the end of the text.
 function dropComments(text) {
   let out = ''
   let at = 0
   for (let open = text.indexOf('<!--'); open !== -1; open = text.indexOf('<!--', at)) {
     out += text.slice(at, open)
     const close = text.indexOf('-->', open + 4)
-    if (close === -1) return out
+    if (close === -1) return out + blank(text.slice(open))
+    out += blank(text.slice(open, close + 3))
     at = close + 3
   }
   return out + text.slice(at)
@@ -46,7 +53,8 @@ function dropTags(text) {
  */
 export function scan(raw) {
   let fence = null
-  const lines = raw.replace(/^---\n[\s\S]*?\n---\n/, '').split('\n').map((full) => {
+  // Front matter is blanked rather than cut, so the rendered text keeps one line per source line.
+  const lines = raw.replace(/^---\n[\s\S]*?\n---\n/, (block) => blank(block)).split('\n').map((full) => {
     const line = full.replace(QUOTE, '')
     const open = FENCE.exec(line)
     if (fence) {
