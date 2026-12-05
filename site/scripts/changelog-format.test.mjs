@@ -93,6 +93,28 @@ test('a fenced block in the section hides its lines from every rule', () => {
   )), [])
 })
 
+test('a multi-line comment hides exactly its own lines: bullets after it are still checked, by their line', () => {
+  assert.deepEqual(findings(doc(
+    '- **Added: t** — A sentence.',
+    '<!-- a comment that',
+    'spans two lines - **Improved: not an entry** — Two sentences. And more. -->',
+    '- **Changed: u** — Another sentence',
+  )), [at(10, OFF_FORM)])
+  assert.deepEqual(findings(doc(
+    '- **Added: t** — A sentence.',
+    '<!-- a comment that',
+    'spans two lines -->',
+    sized(301),
+  )), [at(10, 'entry is 301 characters, over the 300 cap')])
+})
+
+test('a paragraph continued after a blank line is part of the entry when indented, not when at column 0', () => {
+  assert.deepEqual(findings(doc('- **Added: t** — First part.', '', '  Second part. Two sentences in one entry.')), [at(7, 'entry has more than one sentence')])
+  assert.deepEqual(findings(doc('- **Added: t** — First part', '', '  continues as one sentence.')), [])
+  assert.deepEqual(findings(doc('- **Added: t** — First part.', '', 'A paragraph at column 0 is no longer the entry.')), [])
+  assert.deepEqual(findings(doc('- **Added: t** — First part.', '', 'A paragraph at column 0.', '- **Changed: u** — Two sentences. In one entry.')), [at(10, 'entry has more than one sentence')])
+})
+
 test('a link to anything but docs/adr fails, naming the line', () => {
   assert.deepEqual(findings(doc(entry('See [the guide](docs/guide.md).'))), [at(7, 'link to docs/guide.md is not under docs/adr/')])
   assert.deepEqual(findings(doc(entry('See [the issue](https://example.com/566).'))), [at(7, 'link to https://example.com/566 is not under docs/adr/')])

@@ -45,7 +45,8 @@ function entryFindings(text) {
 export function findings(text) {
   const found = []
   const lines = unreleased(text)
-  // The section is scanned as a whole, so a fenced block or comment hides its lines from every rule below.
+  // The section is scanned as a whole, so a fenced block or comment hides its lines from every rule
+  // below; scan keeps one rendered line per source line, so the indexes line up.
   const rendered = scan(lines.map(({ text: entry }) => entry).join('\n')).text.split('\n')
   let subsection = null
   for (let i = 0; i < lines.length; i++) {
@@ -64,14 +65,22 @@ export function findings(text) {
   return found
 }
 
-// The entry a bullet renders to: the bullet line plus the following lines the renderer joins into
-// the same paragraph — every line but a blank one, a heading or another bullet.
+// The entry a bullet renders to: the bullet line plus the lines the renderer joins into the same
+// paragraph (lazy continuations, and blank-line-separated ones when indented); what ends it breaks the loop.
 function renderedEntry(lines, rendered, at) {
   const parts = [lines[at].text.trim()]
   let last = at
-  for (let i = at + 1; i < lines.length && rendered[i].trim() !== '' && !HEADING.test(rendered[i]) && !BULLET.test(rendered[i]); i++) {
-    parts.push(lines[i].text.trim())
-    last = i
+  let blank = false
+  for (let i = at + 1; i < lines.length; i++) {
+    const shown = rendered[i]
+    if (HEADING.test(shown) || BULLET.test(shown)) break
+    if (shown.trim() === '') blank = true
+    else if (blank && !/^\s/.test(shown)) break
+    else {
+      blank = false
+      parts.push(lines[i].text.trim())
+      last = i
+    }
   }
   return [parts.join(' '), last]
 }
