@@ -11,9 +11,11 @@ import homer.app.executors.RunSpec
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.SqlStatementRecorder
+import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.assertStreamedProcessFrames
 import homer.app.fixtures.authorizerFor
 import homer.app.fixtures.installGrantsApp
+import homer.app.fixtures.routeAgentRunStarter
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
 import homer.app.infra.LocalFileOperations
@@ -165,14 +167,14 @@ class ProcessVisibilityTest {
             every { this@mockk.artifactService } returns artifactService
             every { this@mockk.fileOperations } returns fileOperations
             every { this@mockk.questionsService } returns questionsService
-            every { this@mockk.processExecutor } returns processExecutor
+            every { this@mockk.agentRunStarter } returns
+                routeAgentRunStarter(processFactory, processExecutor, TestFixtures.mockTelemetryService())
             every { this@mockk.dispatchService } returns dispatchService
             every { this@mockk.continuationService } returns continuationService
             every { this@mockk.processEventBroadcaster } returns processEventBroadcaster
             every { this@mockk.logTailService } returns logTailService
             every { this@mockk.llmEventStreamService } returns llmEventStreamService
             every { this@mockk.langGraphRunStatusService } returns langGraphRunStatusService
-            every { this@mockk.processFactory } returns processFactory
         }
     }
 

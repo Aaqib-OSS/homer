@@ -1,42 +1,28 @@
 package homer.app.routes
 
-import homer.app.EnvConstants
 import homer.app.HomerHeaders
-import homer.app.SpanAttributes
 import homer.app.exceptions.QueryParamValidationException
-import homer.app.executors.RunSpec
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.AgentInputResolver.InputResolutionRequest
 import homer.app.infra.ReservedEnvNames
-import homer.app.infra.langfuseTraceTags
-import homer.app.infra.stampLangfuseTrace
-import homer.app.infra.startAgentRootSpan
 import homer.app.models.Agent
-import homer.app.models.Command
 import homer.app.models.DebugAgentRequest
-import homer.app.models.ErrorResponse
+import homer.app.models.DebugStartRequest
 import homer.app.models.ExecuteResponse
 import homer.app.models.ProcessInfo
+import homer.app.models.ReplayMode
+import homer.app.models.ReplayStartRequest
 import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.ProcessManager
-import homer.app.services.gated
-import homer.app.services.renderCooldownKey
-import homer.app.services.visibleOriginRootProcessId
 import homer.app.services.visibleRootProcessId
-import homer.app.services.withoutFailureBackoff
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.ParametersBuilder
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
-import io.opentelemetry.api.common.Attributes
-import io.opentelemetry.api.common.AttributesBuilder
-import io.opentelemetry.api.trace.Span
-import io.opentelemetry.api.trace.StatusCode
-import io.opentelemetry.context.Context
 
 internal suspend fun handleAgentExecution(
     call: ApplicationCall,
@@ -148,38 +134,19 @@ internal suspend fun DirectStartDeps.handleAgentDebug(
                 reservedOverrides.joinToString(", "),
         )
     }
-    respondStartedUnderRootSpan(call, agent, "agent_debug_request") { context, span ->
-        // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
-        val mergedEnvAgent = agent.copy(env = agent.env + req.env)
-        val debugAgent = mergedEnvAgent.withoutFailureBackoff()
-        val resolvedQueryParams = resolveDebugParams(agentInputResolver, debugAgent, req)
-        // Stamped before `execute`, so the run's own steps and generations inherit both.
-        span.stampLangfuseTrace(
-            agent,
-            listOf("debug") + langfuseTraceTags(agent, resolvedQueryParams, agent.secretEnvNames),
+    // The request's env is merged before the start, so the inputs, the cooldown key and the run itself see it.
+    val mergedEnvAgent = agent.copy(env = agent.env + req.env)
+    val processId =
+        agentRunStarter.startDebug(
+            DebugStartRequest(
+                agent = mergedEnvAgent,
+                commandIndex = req.commandIndex,
+                owner = call.principalName(),
+                resolveInputs = { resolveDebugParams(agentInputResolver, mergedEnvAgent, req) },
+            ),
         )
-        // Rendered from the merged-env agent with its cooldown intact, as retry and resume do:
-        // `withoutFailureBackoff` would drop an afterFailure-only cooldown and render a null key (ADR-0106).
-        val cooldownKey = mergedEnvAgent.renderCooldownKey(resolvedQueryParams)
-        val result =
-            processExecutor.execute(
-                processFactory.create(
-                    RunSpec(
-                        debugAgent,
-                        resolvedQueryParams,
-                        context,
-                        commandIndices = listOf(req.commandIndex),
-                        owner = call.principalName(),
-                        cooldownKey = cooldownKey,
-                    ),
-                ),
-                context,
-            )
-        result.processId to
-            startedRunAttributes(result.processId, agent.name, "debug") {
-                put("debug.command_index", req.commandIndex.toLong())
-            }
-    }
+
+    call.respond(ExecuteResponse(processId = processId))
 }
 
 /**
@@ -209,58 +176,26 @@ internal suspend fun RunRouteDeps.handleRetry(
     call: ApplicationCall,
     sourceProcess: ProcessInfo,
     agent: Agent,
-) = with(directStart) {
-    respondStartedUnderRootSpan(call, agent, "agent_retry_request") { context, span ->
-        // Re-validate the stored inputs against the CURRENT agent definition (a fresh
-        // request would); retry must not replay values the current input policy rejects.
-        val retryParams = agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams)
-        // A replay keeps the SOURCE run's secret flags, unioned with the current ones; this drives the
-        // trace tags and the new row's own snapshot (ADR-0052).
-        val retrySecretEnvNames = agent.secretEnvNames + sourceProcess.secretInputKeys.orEmpty()
-        // Pre-flight cost cap check — same rationale as handleAgentExecution.
-        if (agent.commands.any { it is Command.LlmCommand }) {
-            costMeter.checkCaps(agent.name)
-        }
-        // The replaying caller may see the source run but not its flow root; the root is carried
-        // only when they can (CWE-200, ADR-0058).
-        val retryRootProcessId =
-            processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
-        // Union, not the current definition: an input flipped to `secret: false` since would be tagged
-        // in the clear. Stamped before `execute` so the run's own spans inherit it (ADR-0052).
-        span.stampLangfuseTrace(agent, listOf("retry") + langfuseTraceTags(agent, retryParams, retrySecretEnvNames))
-        // A replay renders the cooldown key from the source run's subject and stored-secret snapshot, so a key
-        // naming a then-secret input is refused before any row exists (ADR-0106).
-        val retryCooldownKey = agent.renderCooldownKey(retryParams, retrySecretEnvNames)
+) {
+    // The replaying caller may see the source run but not its flow root; the root is carried
+    // only when they can (CWE-200, ADR-0058). Decided inside the gate, at dequeue (ADR-0092).
+    val processId =
+        directStart.agentRunStarter.startReplay(
+            ReplayStartRequest(
+                agent = agent,
+                sourceProcess = sourceProcess,
+                mode = ReplayMode.Retry,
+                owner = call.principalName(),
+                resolveRootProcessId = {
+                    processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
+                },
+                // Re-validate the stored inputs against the CURRENT agent definition (a fresh request
+                // would); retry must not replay values the current input policy rejects.
+                resolveInputs = { directStart.agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams) },
+            ),
+        )
 
-        val result =
-            processExecutor.execute(
-                processFactory.create(
-                    RunSpec(
-                        // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
-                        agent.withoutFailureBackoff(),
-                        retryParams,
-                        context,
-                        owner = call.principalName(),
-                        extraSecretInputKeys = retrySecretEnvNames,
-                        // A replay is still part of the flow that caused the source run.
-                        parentProcessId = sourceProcess.parentProcessId,
-                        rootProcessId = retryRootProcessId,
-                        cooldownKey = retryCooldownKey,
-                    ),
-                ),
-                context,
-            )
-
-        result.processId to
-            startedRunAttributes(
-                result.processId,
-                agent.name,
-                "retry",
-                FlowLinks(parentProcessId = sourceProcess.parentProcessId, rootProcessId = retryRootProcessId),
-            ) {
-                put("retry.of_process_id", sourceProcess.id.toLong())
-            }
-    }
+    call.respond(ExecuteResponse(processId = processId))
 }
 
 internal suspend fun RunRouteDeps.handleResume(
@@ -268,108 +203,23 @@ internal suspend fun RunRouteDeps.handleResume(
     sourceProcess: ProcessInfo,
     agent: Agent,
     threadId: String,
-) = with(directStart) {
-    respondStartedUnderRootSpan(call, agent, "agent_resume_request") { context, span ->
-        // Re-validated like retry, plus the recover markers; a stored HMR_LG_RESUME survives the reserved-name
-        // passthrough and wins over recover, replaying a segment that crashed mid-resume (ADR-0044).
-        val resumeParams =
-            agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams) +
-                mapOf(
-                    EnvConstants.LG_THREAD to threadId,
-                    EnvConstants.LG_RECOVER to "1",
-                )
-        // Same reasoning as retry: these are the source run's stored inputs.
-        val resumeSecretEnvNames = agent.secretEnvNames + sourceProcess.secretInputKeys.orEmpty()
-        // Pre-flight cost cap check — same rationale as handleAgentExecution.
-        if (agent.commands.any { it is Command.LlmCommand }) {
-            costMeter.checkCaps(agent.name)
-        }
-        // Same root-visibility gate as retry: the resuming caller may see the source
-        // run without being able to see the flow root it points at. See ADR-0058.
-        val resumeRootProcessId =
-            processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
-        // Same as retry: the stored inputs carry the source run's secrecy, and the stamp has to
-        // land before `execute` for the run's own spans to inherit it.
-        span.stampLangfuseTrace(agent, listOf("resume") + langfuseTraceTags(agent, resumeParams, resumeSecretEnvNames))
-        // As retry: the stored-secret snapshot refuses a key naming an input that was secret when stored (ADR-0106).
-        val resumeCooldownKey = agent.renderCooldownKey(resumeParams, resumeSecretEnvNames)
-
-        val result =
-            processExecutor.execute(
-                processFactory.create(
-                    RunSpec(
-                        // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
-                        agent.withoutFailureBackoff(),
-                        resumeParams,
-                        context,
-                        owner = call.principalName(),
-                        extraSecretInputKeys = resumeSecretEnvNames,
-                        parentProcessId = sourceProcess.parentProcessId,
-                        rootProcessId = resumeRootProcessId,
-                        cooldownKey = resumeCooldownKey,
-                    ),
-                ),
-                context,
-            )
-
-        result.processId to
-            startedRunAttributes(
-                result.processId,
-                agent.name,
-                "resume",
-                FlowLinks(parentProcessId = sourceProcess.parentProcessId, rootProcessId = resumeRootProcessId),
-            ) {
-                put("resume.of_process_id", sourceProcess.id.toLong())
-            }
-    }
-}
-
-/**
- * The root span's attributes of a run a retry, resume or debug path starts itself: identity, start mode, the
- * source run's parent and flow root, and [extra]. One shared shape, so a key typo cannot stop matching a trace query.
- */
-private fun DirectStartDeps.startedRunAttributes(
-    processId: Int,
-    agentName: String,
-    source: String,
-    links: FlowLinks = FlowLinks(),
-    extra: AttributesBuilder.() -> Unit,
-): Attributes =
-    Attributes
-        .builder()
-        .put(SpanAttributes.PROCESS_ID, processId.toLong())
-        .put(SpanAttributes.SERVER_ID, serverId)
-        .put(SpanAttributes.AGENT_NAME, agentName)
-        .put(SpanAttributes.REQUEST_SOURCE, source)
-        .apply { links.parentProcessId?.let { put(SpanAttributes.PARENT_PROCESS_ID, it.toLong()) } }
-        .apply { links.rootProcessId?.let { put(SpanAttributes.ROOT_PROCESS_ID, it.toLong()) } }
-        .apply(extra)
-        .build()
-
-/**
- * Starts a run under a fresh root span [spanName] and answers its process id. [start] stamps the Langfuse trace and
- * returns the process id with the span's remaining attributes; a failure marks the span ERROR and propagates.
- * Applies the tracing gate and the maintenance gate's parking, as [AgentRunStarter.start] does (ADR-0050, ADR-0092).
- */
-@Suppress("SuspendFunSwallowedCancellation") // records the span error and rethrows
-private suspend fun DirectStartDeps.respondStartedUnderRootSpan(
-    call: ApplicationCall,
-    agent: Agent,
-    spanName: String,
-    start: suspend (Context, Span) -> Pair<Int, Attributes>,
 ) {
-    val span = telemetryService.tracer.startAgentRootSpan(agent, spanName)
-    try {
-        val (processId, attributes) =
-            maintenanceModeService.gated(call.principalName()) { start(Context.current().with(span), span) }
-        span.setAllAttributes(attributes)
-        span.setStatus(StatusCode.OK)
-        call.respond(ExecuteResponse(processId = processId))
-    } catch (e: Exception) {
-        span.setStatus(StatusCode.ERROR, e.message ?: "Unknown error")
-        span.recordException(e)
-        throw e
-    } finally {
-        span.end()
-    }
+    // Same root-visibility gate as retry: the resuming caller may see the source
+    // run without seeing its flow root; decided at dequeue, inside the gate. ADR-0058, ADR-0092.
+    val processId =
+        directStart.agentRunStarter.startReplay(
+            ReplayStartRequest(
+                agent = agent,
+                sourceProcess = sourceProcess,
+                mode = ReplayMode.Resume(threadId),
+                owner = call.principalName(),
+                resolveRootProcessId = {
+                    processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
+                },
+                // Re-validated like retry; the resume's own thread and recover markers are the mode's.
+                resolveInputs = { directStart.agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams) },
+            ),
+        )
+
+    call.respond(ExecuteResponse(processId = processId))
 }

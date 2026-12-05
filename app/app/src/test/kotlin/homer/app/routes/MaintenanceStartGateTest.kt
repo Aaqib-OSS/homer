@@ -10,6 +10,7 @@ import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.mountApiV1Routes
 import homer.app.fixtures.replayRouteDeps
+import homer.app.fixtures.routeAgentRunStarter
 import homer.app.infra.AgentInputResolver
 import homer.app.models.Agent
 import homer.app.models.MaintenanceConfig
@@ -45,9 +46,9 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
 /**
- * The maintenance gate on the start paths that build their process directly, not via `AgentRunStarter`: retry,
- * resume and debug each take the gate themselves (ADR-0092, ADR-0047 rules 4-5). The gate is the real service
- * at the minimum wait: a start while the mode is on is shed and creates no run; once off, it starts one.
+ * The maintenance gate on the retry, resume and debug start paths, which reach it through `AgentRunStarter`
+ * (ADR-0092, ADR-0047 rules 4-5). The gate is the real service at the minimum wait: a start while the mode is
+ * on is shed and creates no run; once off, it starts one.
  */
 class MaintenanceStartGateTest {
     private val debugBody = """{"commandIndex":0,"env":{},"queryParams":{},"headers":{}}"""
@@ -94,12 +95,14 @@ class MaintenanceStartGateTest {
         post("/api/v1/processes/{id}/retry") {
             replayRouteDeps(
                 DirectStartDeps(
-                    serverId = "test-server",
                     agentInputResolver = AgentInputResolver(),
-                    telemetryService = TestFixtures.mockTelemetryService(),
-                    processFactory = deps.processFactory,
-                    processExecutor = deps.executor,
-                    maintenanceModeService = deps.gate,
+                    agentRunStarter =
+                        routeAgentRunStarter(
+                            processFactory = deps.processFactory,
+                            processExecutor = deps.executor,
+                            telemetryService = TestFixtures.mockTelemetryService(),
+                            maintenanceGate = deps.gate,
+                        ),
                 ),
             ).handleRetry(call, deps.source, deps.agent)
         }
@@ -108,12 +111,14 @@ class MaintenanceStartGateTest {
         post("/api/v1/processes/{id}/resume") {
             replayRouteDeps(
                 DirectStartDeps(
-                    serverId = "test-server",
                     agentInputResolver = AgentInputResolver(),
-                    telemetryService = TestFixtures.mockTelemetryService(),
-                    processFactory = deps.processFactory,
-                    processExecutor = deps.executor,
-                    maintenanceModeService = deps.gate,
+                    agentRunStarter =
+                        routeAgentRunStarter(
+                            processFactory = deps.processFactory,
+                            processExecutor = deps.executor,
+                            telemetryService = TestFixtures.mockTelemetryService(),
+                            maintenanceGate = deps.gate,
+                        ),
                 ),
             ).handleResume(call, deps.source, deps.agent, "thread-1")
         }
@@ -121,12 +126,14 @@ class MaintenanceStartGateTest {
     private fun Route.mountDebug(deps: Deps) =
         post("/api/v1/agents/{agentName}/debug") {
             DirectStartDeps(
-                serverId = "test-server",
                 agentInputResolver = AgentInputResolver(),
-                telemetryService = TestFixtures.mockTelemetryService(),
-                processFactory = deps.processFactory,
-                processExecutor = deps.executor,
-                maintenanceModeService = deps.gate,
+                agentRunStarter =
+                    routeAgentRunStarter(
+                        processFactory = deps.processFactory,
+                        processExecutor = deps.executor,
+                        telemetryService = TestFixtures.mockTelemetryService(),
+                        maintenanceGate = deps.gate,
+                    ),
             ).handleAgentDebug(call, deps.agent)
         }
 

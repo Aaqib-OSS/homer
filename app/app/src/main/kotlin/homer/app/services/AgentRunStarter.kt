@@ -12,10 +12,13 @@ import homer.app.infra.stampLangfuseTrace
 import homer.app.infra.startAgentRootSpan
 import homer.app.models.Agent
 import homer.app.models.Command
+import homer.app.models.DebugStartRequest
 import homer.app.models.ProcessStatus
+import homer.app.models.ReplayStartRequest
 import homer.app.models.RunStartRequest
 import homer.app.services.persistence.ProcessRecordReads
 import io.opentelemetry.api.common.Attributes
+import io.opentelemetry.api.common.AttributesBuilder
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.context.Context
@@ -36,7 +39,6 @@ internal class AgentRunStarter(
     private val processReads: ProcessRecordReads,
 ) {
     /** Starts a run; returns the new process id. Ordering: cycle → depth → cost cap → input resolution. */
-    @Suppress("SuspendFunSwallowedCancellation") // records the span error and rethrows
     suspend fun start(
         request: RunStartRequest,
         extraAttributes: Attributes = Attributes.empty(),
@@ -46,24 +48,123 @@ internal class AgentRunStarter(
         // caller-supplied parent link leaves it false. See ADR-0092.
         serverDerivedParent: Boolean = false,
     ): Int {
-        val span = telemetryService.tracer.startAgentRootSpan(request.agent, "agent_request")
+        val admitted = admittedByLiveParent(serverDerivedParent, request.parentProcessId)
+        return startUnderRootSpan(request.agent, "agent_request", request.owner, admitted) { span, context ->
+            startGated(request, span, context, admitted, extraSecretInputKeys, extraAttributes)
+        }
+    }
+
+    /**
+     * Replays [ReplayStartRequest.sourceProcess]'s stored inputs as a new run — a retry or a resume. A replay is
+     * manual recovery, so `afterFailure` never holds it back; `minInterval` still does. See ADR-0051, ADR-0106.
+     */
+    suspend fun startReplay(request: ReplayStartRequest): Int {
+        val agent = request.agent
+        val mode = request.mode
+        return startUnderRootSpan(agent, mode.spanName, request.owner) { span, context ->
+            checkPreflight(agent, emptyList(), withCooldown = false)
+            // Resolvers run inside the gate: both values are decided at dequeue, not enqueue (ADR-0092).
+            val rootProcessId = request.resolveRootProcessId()
+            val params = request.resolveInputs() + mode.extraEnv
+            // A replay keeps the SOURCE run's secret flags, unioned with the current ones; this drives the
+            // trace tags and the new row's own snapshot (ADR-0052).
+            val secretEnvNames = agent.secretEnvNames + request.sourceProcess.secretInputKeys.orEmpty()
+            span.stampLangfuseTrace(agent, listOf(mode.tag) + langfuseTraceTags(agent, params, secretEnvNames))
+            // Rendered before `create`: an unusable key fails with no row to clean up, and one
+            // value goes to both the gate and the row. See ADR-0106.
+            val cooldownKey = agent.renderCooldownKey(params, secretEnvNames)
+            // `withoutFailureBackoff` is what exempts the replay: only a `minInterval` can refuse it. ADR-0051.
+            cooldownGate.check(agent.withoutFailureBackoff(), cooldownKey)
+
+            val result =
+                processExecutor.execute(
+                    processFactory.create(
+                        RunSpec(
+                            // Manual recovery is not gated by `afterFailure`; `minInterval` still holds. See ADR-0051.
+                            agent = agent.withoutFailureBackoff(),
+                            queryParams = params,
+                            parentContext = context,
+                            owner = request.owner,
+                            extraSecretInputKeys = secretEnvNames,
+                            // A replay is still part of the flow that caused the source run.
+                            parentProcessId = request.sourceProcess.parentProcessId,
+                            rootProcessId = rootProcessId,
+                            cooldownKey = cooldownKey,
+                        ),
+                    ),
+                    context,
+                )
+
+            span.setAllAttributes(
+                startedRunAttributes(
+                    result.processId,
+                    agent.name,
+                    mode.tag,
+                    request.sourceProcess.parentProcessId,
+                    rootProcessId,
+                ) {
+                    put(mode.ofProcessIdAttribute, request.sourceProcess.id.toLong())
+                },
+            )
+            result.processId
+        }
+    }
+
+    /** Starts a debug run of one command: manual recovery too, so only a `minInterval` can refuse it. ADR-0051. */
+    suspend fun startDebug(request: DebugStartRequest): Int {
+        val agent = request.agent
+        return startUnderRootSpan(agent, "agent_debug_request", request.owner) { span, context ->
+            checkPreflight(agent, emptyList(), withCooldown = false)
+            val params = request.resolveInputs()
+            span.stampLangfuseTrace(agent, listOf("debug") + langfuseTraceTags(agent, params, agent.secretEnvNames))
+            // Rendered from the merged-env agent with its cooldown intact: `withoutFailureBackoff` would drop
+            // an afterFailure-only cooldown and render a null key. See ADR-0106.
+            val cooldownKey = agent.renderCooldownKey(params)
+            cooldownGate.check(agent.withoutFailureBackoff(), cooldownKey)
+
+            val result =
+                processExecutor.execute(
+                    processFactory.create(
+                        RunSpec(
+                            // Investigating a failure is manual recovery too; `minInterval` still holds. See ADR-0051.
+                            agent = agent.withoutFailureBackoff(),
+                            queryParams = params,
+                            parentContext = context,
+                            commandIndices = listOf(request.commandIndex),
+                            owner = request.owner,
+                            cooldownKey = cooldownKey,
+                        ),
+                    ),
+                    context,
+                )
+
+            span.setAllAttributes(
+                startedRunAttributes(result.processId, agent.name, "debug") {
+                    put("debug.command_index", request.commandIndex.toLong())
+                },
+            )
+            result.processId
+        }
+    }
+
+    /**
+     * Runs [body] under a fresh root span named [spanName] and the maintenance gate, returning its process id; a
+     * failure marks the span ERROR and propagates. The gate runs before the preflight, so a released start
+     * re-runs the checks and resolves inputs at dequeue, not enqueue. See ADR-0050, ADR-0092.
+     */
+    @Suppress("SuspendFunSwallowedCancellation") // records the span error and rethrows
+    private suspend fun startUnderRootSpan(
+        agent: Agent,
+        spanName: String,
+        owner: String?,
+        admitted: Boolean = false,
+        body: suspend (Span, Context) -> Int,
+    ): Int {
+        val span = telemetryService.tracer.startAgentRootSpan(agent, spanName)
 
         try {
             val context = Context.current().with(span)
-            val admitted = admittedByLiveParent(serverDerivedParent, request.parentProcessId)
-            // Gate runs before preflight: a released start re-runs the checks and resolves
-            // inputs at dequeue, not enqueue. See ADR-0092.
-            val processId =
-                maintenanceGate.gated(request.owner, admitted) {
-                    startGated(
-                        request = request,
-                        span = span,
-                        context = context,
-                        admitted = admitted,
-                        extraSecretInputKeys = extraSecretInputKeys,
-                        extraAttributes = extraAttributes,
-                    )
-                }
+            val processId = maintenanceGate.gated(owner, admitted) { body(span, context) }
             span.setStatus(StatusCode.OK)
 
             return processId
@@ -177,17 +278,33 @@ internal class AgentRunStarter(
         admitted: Boolean,
         extraAttributes: Attributes,
     ): Attributes =
+        startedRunAttributes(processId, agent.name, source, parentProcessId, rootProcessId) {
+            // Boolean only, never a parent's inputs: true only for a start admitted while the mode was on.
+            put("maintenance.bypassed", admitted)
+            putAll(extraAttributes)
+        }
+
+    /**
+     * The root span's attributes of a started run: identity, start mode, the source run's parent and flow root,
+     * plus [extra]. One shared shape for every start mode, so a key typo cannot stop matching a trace query.
+     */
+    private fun startedRunAttributes(
+        processId: Int,
+        agentName: String,
+        source: String,
+        parentProcessId: Int? = null,
+        rootProcessId: Int? = null,
+        extra: AttributesBuilder.() -> Unit,
+    ): Attributes =
         Attributes
             .builder()
             .put(SpanAttributes.PROCESS_ID, processId.toLong())
             .put(SpanAttributes.SERVER_ID, serverId)
-            .put(SpanAttributes.AGENT_NAME, agent.name)
+            .put(SpanAttributes.AGENT_NAME, agentName)
             .put(SpanAttributes.REQUEST_SOURCE, source)
             .apply { parentProcessId?.let { put(SpanAttributes.PARENT_PROCESS_ID, it.toLong()) } }
             .apply { rootProcessId?.let { put(SpanAttributes.ROOT_PROCESS_ID, it.toLong()) } }
-            // Boolean only, never a parent's inputs: true only for a start admitted while the mode was on.
-            .put("maintenance.bypassed", admitted)
-            .putAll(extraAttributes)
+            .apply(extra)
             .build()
 }
 

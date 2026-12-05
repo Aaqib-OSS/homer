@@ -9,6 +9,7 @@ import homer.app.executors.ProcessFactory
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.ApiRouteTestBase
 import homer.app.fixtures.replayRouteDeps
+import homer.app.fixtures.routeAgentRunStarter
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.InputSchemaValidator
 import homer.app.models.Agent
@@ -565,14 +566,15 @@ class RunHandlersTest : ApiRouteTestBase() {
                     post("/api/v1/processes/{id}/retry") {
                         replayRouteDeps(
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = AgentInputResolver(),
-                                telemetryService = mockTelemetryService,
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = mockTelemetryService,
+                                        costMeter = mockCostMeter,
+                                    ),
                             ),
-                            costMeter = mockCostMeter,
                         ).handleRetry(call, sourceProcess, agent)
                     }
                 }
@@ -609,20 +611,64 @@ class RunHandlersTest : ApiRouteTestBase() {
                     post("/api/v1/processes/{id}/resume") {
                         replayRouteDeps(
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = AgentInputResolver(),
-                                telemetryService = mockTelemetryService,
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = mockTelemetryService,
+                                        costMeter = mockCostMeter,
+                                    ),
                             ),
-                            costMeter = mockCostMeter,
                         ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }
 
             val response = client.post("/api/v1/processes/42/resume")
+
+            assertEquals(HttpStatusCode.TooManyRequests, response.status)
+            // Refused at the boundary — no process was launched.
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
+            coVerify(exactly = 1) { mockCostMeter.checkCaps("billed_codex_agent") }
+        }
+
+    @Test
+    fun `debug rejects with 429 when cost cap exceeded for an agent with a Codex command`() =
+        testApplication {
+            // A debug run takes the same cost-cap preflight as a live start, so a grant cannot
+            // spend past the cap. See ADR-0007.
+            val agent = AgentFixtures.codexAgent("billed_codex_agent")
+            val mockProcessFactory = mockk<ProcessFactory>(relaxed = true)
+            val mockProcessExecutor = mockk<ProcessExecutor>(relaxed = true)
+            val mockCostMeter = mockk<CostMeter>()
+            coEvery { mockCostMeter.checkCaps("billed_codex_agent") } throws
+                CostCapExceededException("globalUsdPerMin", 5.0, 5.42)
+
+            application {
+                install(ContentNegotiation) { json(apiJson) }
+                configureStatusPages()
+                routing {
+                    post("/api/v1/agents/{agentName}/debug") {
+                        DirectStartDeps(
+                            agentInputResolver = AgentInputResolver(),
+                            agentRunStarter =
+                                routeAgentRunStarter(
+                                    processFactory = mockProcessFactory,
+                                    processExecutor = mockProcessExecutor,
+                                    telemetryService = mockTelemetryService,
+                                    costMeter = mockCostMeter,
+                                ),
+                        ).handleAgentDebug(call, agent)
+                    }
+                }
+            }
+
+            val response =
+                client.post("/api/v1/agents/billed_codex_agent/debug") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"commandIndex":0}""")
+                }
 
             assertEquals(HttpStatusCode.TooManyRequests, response.status)
             // Refused at the boundary — no process was launched.
@@ -852,12 +898,13 @@ class RunHandlersTest : ApiRouteTestBase() {
                     post("/api/v1/processes/{id}/retry") {
                         replayRouteDeps(
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = agentInputResolver,
-                                telemetryService = mockTelemetryService,
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = mockTelemetryService,
+                                    ),
                             ),
                         ).handleRetry(call, sourceProcess, reloadedAgent)
                     }
@@ -1043,12 +1090,13 @@ class RunHandlersTest : ApiRouteTestBase() {
                 routing {
                     post("/api/v1/agents/{agentName}/debug") {
                         DirectStartDeps(
-                            serverId = "test-server",
                             agentInputResolver = AgentInputResolver(),
-                            telemetryService = mockTelemetryService,
-                            processFactory = mockProcessFactory,
-                            processExecutor = mockProcessExecutor,
-                            maintenanceModeService = mockk(relaxed = true),
+                            agentRunStarter =
+                                routeAgentRunStarter(
+                                    processFactory = mockProcessFactory,
+                                    processExecutor = mockProcessExecutor,
+                                    telemetryService = mockTelemetryService,
+                                ),
                         ).handleAgentDebug(call, agent)
                     }
                 }
