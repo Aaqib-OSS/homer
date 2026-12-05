@@ -121,7 +121,7 @@ server:
   apiAuth: !<bearer>
     tokens:
       admin:
-        token: "secret-token-123"
+        token: "secret-token-0123456789abcdef0123456789"
         role: admin
 
 agentsSearchPath: "./agents"
@@ -156,7 +156,7 @@ llmPrice:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "secret-token-123", "role": "admin" }
+        "admin": { "token": "secret-token-0123456789abcdef0123456789", "role": "admin" }
       }
     }
   },
@@ -476,10 +476,10 @@ server:
   apiAuth: !<bearer>
     tokens:
       admin:
-        token: "admin-token"
+        token: "admin-token-0123456789abcdef0123456789"
         role: admin
       user:
-        token: "user-token"
+        token: "user-token-0123456789abcdef0123456789"
         grants:
           - agents: ["*"]
             actions: [run]
@@ -495,8 +495,8 @@ server:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "admin-token", "role": "admin" },
-        "user":  { "token": "user-token",  "grants": [{ "agents": ["*"], "actions": ["run"] }] }
+        "admin": { "token": "admin-token-0123456789abcdef0123456789", "role": "admin" },
+        "user":  { "token": "user-token-0123456789abcdef0123456789",  "grants": [{ "agents": ["*"], "actions": ["run"] }] }
       }
     }
   }
@@ -1186,7 +1186,7 @@ apiAuth: !<bearer>
 </details>
 
 **Fields:**
-- `tokens`: Map of `username → TokenConfig` with `token` (non-blank string; blank values — including `@SYSENV` references resolving to blank — are rejected at startup), `role` (`"admin"` or unset), and `grants` (see [Grants and roles](#grants-and-roles)). The map key becomes the principal name verbatim, so it must **not** start with the reserved `session:`, `hmac:`, or `system:` prefixes (claimed by cookie/session principals, HMAC key principals, and internal synthetic owners such as `system:cron` respectively); such a key fails startup.
+- `tokens`: Map of `username → TokenConfig` with `token` (non-blank string; blank values — including `@SYSENV` references resolving to blank — are rejected at startup; at least 32 characters after `@SYSENV` resolution — shorter tokens are **deprecated**, warned about at startup and refused from the next minor release, so generate one with e.g. `openssl rand -hex 32`), `role` (`"admin"` or unset), and `grants` (see [Grants and roles](#grants-and-roles)). The map key becomes the principal name verbatim, so it must **not** start with the reserved `session:`, `hmac:`, or `system:` prefixes (claimed by cookie/session principals, HMAC key principals, and internal synthetic owners such as `system:cron` respectively); such a key fails startup.
 
 **Response Codes:**
 - `401 Unauthorized` — token not found in config
@@ -1252,7 +1252,7 @@ apiAuth: !<hmac>
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `secret` | `String` | Yes | — | Shared secret; must not be blank (a `@SYSENV:VAR` resolving to blank is rejected at startup). |
+| `secret` | `String` | Yes | — | Shared secret; must not be blank (a `@SYSENV:VAR` resolving to blank is rejected at startup). At least 32 characters after `@SYSENV` resolution — shorter secrets are **deprecated**, warned about at startup and refused from the next minor release, so generate one with e.g. `openssl rand -hex 32`. |
 | `role` | `String?` | No | `null` | `"admin"` or unset. See [Grants and roles](#grants-and-roles). |
 | `grants` | `List<Grant>` | No | `[]` | See [Grants and roles](#grants-and-roles). |
 | `signatureHeader` | `String` | No | `X-Homer-Signature` | Header carrying the signature. |

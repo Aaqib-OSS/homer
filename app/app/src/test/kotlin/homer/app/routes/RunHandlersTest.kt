@@ -56,9 +56,10 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleRetry], [handleResume] and the
- * parent-process header — mounted on a bare route over a real [AgentRunStarter]: input resolution, the
- * invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
+ * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution] over a real [AgentRunStarter], the
+ * direct-start handlers ([handleAgentDebug], [handleRetry], [handleResume]) over [DirectStartDeps], and the
+ * parent-process header — on a bare route: input resolution, schema validation, the invocation-chain and
+ * lock-key headers, the cost-cap preflight and the request body limit.
  */
 class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentExecution Tests (with the retry / resume cost-cap preflight) ==========
@@ -997,5 +998,79 @@ class RunHandlersTest : ApiRouteTestBase() {
             assertContains(absent.bodyAsText(), "Parent process 999 not found")
             assertEquals(HttpStatusCode.BadRequest, malformed.status)
             assertEquals("none", unset.bodyAsText())
+        }
+
+    // ========== handleAgentDebug Tests ==========
+
+    @Test
+    fun `debug resolves query, body and header inputs through the request object`() =
+        testApplication {
+            val agent =
+                Agent(
+                    name = "debug_agent",
+                    commands = listOf(Command.Cmd(cmd = listOf("echo", "ok"), timeout = 60)),
+                    inputs =
+                        listOf(
+                            Param(
+                                paramName = "q",
+                                envName = "Q",
+                                src = ParamSource.QUERY,
+                                type = ParamType.STRING,
+                            ),
+                            Param(
+                                paramName = "user",
+                                envName = "USER",
+                                src = ParamSource.BODY,
+                                type = ParamType.STRING,
+                                required = true,
+                            ),
+                            Param(
+                                paramName = "X-Trace-Id",
+                                envName = "TRACE",
+                                src = ParamSource.HEADER,
+                                type = ParamType.STRING,
+                            ),
+                        ),
+                )
+            val mockProcessFactory = mockk<ProcessFactory>(relaxed = true)
+            val mockProcessExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { mockProcessExecutor.execute(any(), any()) } returns ProcessCreationResult(7)
+
+            application {
+                install(ContentNegotiation) {
+                    json(apiJson)
+                }
+                configureStatusPages()
+                routing {
+                    post("/api/v1/agents/{agentName}/debug") {
+                        DirectStartDeps(
+                            serverId = "test-server",
+                            agentInputResolver = AgentInputResolver(),
+                            telemetryService = mockTelemetryService,
+                            processFactory = mockProcessFactory,
+                            processExecutor = mockProcessExecutor,
+                            maintenanceModeService = mockk(relaxed = true),
+                        ).handleAgentDebug(call, agent)
+                    }
+                }
+            }
+
+            val response =
+                client.post("/api/v1/agents/debug_agent/debug") {
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """{"commandIndex":0,"queryParams":{"q":"hi"},"body":{"user":"alice"},""" +
+                            """"headers":{"x-trace-id":"abc"}}""",
+                    )
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            verify(exactly = 1) {
+                mockProcessFactory.create(
+                    match {
+                        it.queryParams == mapOf("Q" to "hi", "USER" to "alice", "TRACE" to "abc")
+                    },
+                )
+            }
         }
 }

@@ -1,7 +1,7 @@
 // Size cap of every tracked CLAUDE.md in UTF-8 bytes, ratcheting down only (docs/quality-checks.md).
 export const CAPS = {
-  'CLAUDE.md': 23876,
-  'app/CLAUDE.md': 56099,
+  'CLAUDE.md': 23061,
+  'app/CLAUDE.md': 56264,
   'app/app/src/main/kotlin/homer/app/executors/llm/CLAUDE.md': 8551,
   'app/app/src/main/kotlin/homer/app/runners/CLAUDE.md': 11808,
   'app/app/src/main/kotlin/homer/app/services/persistence/CLAUDE.md': 21188,

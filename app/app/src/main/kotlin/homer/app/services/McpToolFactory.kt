@@ -1,6 +1,7 @@
 package homer.app.services
 
 import homer.app.infra.AgentInputResolver
+import homer.app.infra.AgentInputResolver.InputResolutionRequest
 import homer.app.infra.runTool
 import homer.app.infra.toolResult
 import homer.app.models.Action
@@ -250,11 +251,14 @@ internal class McpToolFactory(
                         owner = principal,
                         resolveInputs = {
                             agentInputResolver.resolveDebug(
-                                queryParams = classified.queryParams,
+                                request =
+                                    InputResolutionRequest.fromHeaderMap(
+                                        agent = agent,
+                                        queryParameters = classified.queryParams,
+                                        headers = emptyMap(),
+                                        enforceRequired = true,
+                                    ),
                                 bodyJson = classified.bodyJson,
-                                headers = emptyMap(),
-                                agent = agent,
-                                enforceRequired = true,
                             )
                         },
                     ),
