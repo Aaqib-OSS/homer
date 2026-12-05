@@ -1373,9 +1373,9 @@ class AgentInputResolverTest {
         val debug = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, mapOf("x-trace-id" to "abc"))
         assertEquals("abc", debug.headerLookup("X-Trace-Id"))
 
-        // The HTTP origin keeps its own Headers lookup, whose semantics are already case-insensitive.
+        // The HTTP origin: Ktor Headers already match case-insensitively.
         val headers = headersOf("x-trace-id", "abc")
-        val http = InputResolutionRequest(agent, Parameters.Empty, { name -> headers[name] }, enforceRequired = true)
+        val http = InputResolutionRequest.fromHeaders(agent, Parameters.Empty, headers, enforceRequired = true)
         assertEquals("abc", http.headerLookup("X-Trace-Id"))
     }
 

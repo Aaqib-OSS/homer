@@ -186,7 +186,8 @@ class AgentInputResolver(
 
     /**
      * One input-resolution request: the agent, where its raw inputs come from, and the extraction flags.
-     * [headerLookup] carries the origin's semantics — case-sensitive for HTTP, see [fromHeaderMap].
+     * Every origin's header semantics live in its factory, beside [fromHeaderMap] — [fromHeaders] (Ktor
+     * Headers, case-insensitive), [fromHeaderMap] (a plain map's lower-cased index) — never at a call site.
      */
     data class InputResolutionRequest(
         val agent: Agent,
@@ -196,6 +197,20 @@ class AgentInputResolver(
         val skipTransformFor: Set<String> = emptySet(),
     ) {
         companion object {
+            /** A request whose header lookup delegates to Ktor [Headers] — already case-insensitive. */
+            fun fromHeaders(
+                agent: Agent,
+                queryParameters: Parameters,
+                headers: Headers,
+                enforceRequired: Boolean,
+            ): InputResolutionRequest =
+                InputResolutionRequest(
+                    agent = agent,
+                    queryParameters = queryParameters,
+                    headerLookup = { name -> headers[name] },
+                    enforceRequired = enforceRequired,
+                )
+
             /** A request whose header lookup is case-insensitive over [headers], as the debug and param-map origins are. */
             fun fromHeaderMap(
                 agent: Agent,

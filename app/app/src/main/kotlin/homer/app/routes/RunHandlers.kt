@@ -75,10 +75,10 @@ internal suspend fun AgentInputResolver.resolve(
         headers = call.request.headers,
         readBody = { call.receiveText() },
         request =
-            InputResolutionRequest(
+            InputResolutionRequest.fromHeaders(
                 agent = agent,
                 queryParameters = call.request.queryParameters,
-                headerLookup = { name -> call.request.headers[name] },
+                headers = call.request.headers,
                 enforceRequired = true,
             ),
     )

@@ -53,9 +53,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleAgentDebug], [handleRetry]
- * and [handleResume] — mounted on a bare route over a real [AgentRunStarter]: input resolution and schema
- * validation, the invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
+ * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution] over a real [AgentRunStarter], the
+ * direct-start handlers ([handleAgentDebug], [handleRetry], [handleResume]) over [DirectStartDeps] — on a
+ * bare route: input resolution, schema validation, the cost-cap preflight and the request body limit.
  */
 class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentExecution Tests (with the retry / resume cost-cap preflight) ==========
@@ -963,7 +963,7 @@ class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentDebug Tests ==========
 
     @Test
-    fun `debug resolves a required BODY input through the request object`() =
+    fun `debug resolves query, body and header inputs through the request object`() =
         testApplication {
             val agent =
                 Agent(
@@ -972,11 +972,23 @@ class RunHandlersTest : ApiRouteTestBase() {
                     inputs =
                         listOf(
                             Param(
+                                paramName = "q",
+                                envName = "Q",
+                                src = ParamSource.QUERY,
+                                type = ParamType.STRING,
+                            ),
+                            Param(
                                 paramName = "user",
                                 envName = "USER",
                                 src = ParamSource.BODY,
                                 type = ParamType.STRING,
                                 required = true,
+                            ),
+                            Param(
+                                paramName = "X-Trace-Id",
+                                envName = "TRACE",
+                                src = ParamSource.HEADER,
+                                type = ParamType.STRING,
                             ),
                         ),
                 )
@@ -1006,9 +1018,19 @@ class RunHandlersTest : ApiRouteTestBase() {
             val response =
                 client.post("/api/v1/agents/debug_agent/debug") {
                     contentType(ContentType.Application.Json)
-                    setBody("""{"commandIndex":0,"body":{"user":"alice"}}""")
+                    setBody(
+                        """{"commandIndex":0,"queryParams":{"q":"hi"},"body":{"user":"alice"},""" +
+                            """"headers":{"x-trace-id":"abc"}}""",
+                    )
                 }
 
             assertEquals(HttpStatusCode.OK, response.status)
+            verify(exactly = 1) {
+                mockProcessFactory.create(
+                    match {
+                        it.queryParams == mapOf("Q" to "hi", "USER" to "alice", "TRACE" to "abc")
+                    },
+                )
+            }
         }
 }
