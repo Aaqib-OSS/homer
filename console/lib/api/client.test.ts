@@ -11,7 +11,13 @@ vi.mock('@/lib/config/app-config', () => ({
   },
 }));
 
-import { CSRF_HEADER, homerApi, HomerApiError } from './client';
+import {
+  ARTIFACT_VIEW_TIMEOUT_MS,
+  CSRF_HEADER,
+  homerApi,
+  HomerApiError,
+  MAX_ARTIFACT_VIEW_BYTES,
+} from './client';
 import { appConfig } from '@/lib/config/app-config';
 import {
   resetInstancesStoreForTests,
@@ -894,15 +900,28 @@ describe('HomerApiClient — artifacts', () => {
   const fetchMock = () => globalThis.fetch as ReturnType<typeof vi.fn>;
 
   function respondWith(headers: Record<string, string>): void {
-    fetchMock().mockResolvedValue({
+    fetchMock().mockImplementation(async () => ({
       ok: true,
       status: 200,
       statusText: 'OK',
       headers: new Headers(headers),
       clone() { return this; },
+      body: {
+        getReader: () => {
+          let sent = false;
+          return {
+            read: async () => {
+              if (sent) return { done: true, value: undefined };
+              sent = true;
+              return { done: false, value: new TextEncoder().encode('content') };
+            },
+            cancel: async () => {},
+          };
+        },
+      },
       text: async () => 'content',
       blob: async () => new Blob(['content']),
-    });
+    }));
   }
 
   beforeEach(() => {
@@ -962,7 +981,219 @@ describe('HomerApiClient — artifacts', () => {
     respondWith({});
     const { blob } = await homerApi.downloadArtifact(7, 'a.txt');
     expect(await blob.text()).toBe('content');
-    const { content } = await homerApi.fetchArtifactContent(7, 'a.txt');
+    const { content, truncated } = await homerApi.fetchArtifactContent(7, 'a.txt');
     expect(content).toBe('content');
+    expect(truncated).toBe(false);
+  });
+
+  it('fetchArtifactContent keeps a body under the view cap whole and untruncated', async () => {
+    respondWith({});
+    const result = await homerApi.fetchArtifactContent(7, 'a.txt');
+    expect(result).toMatchObject({ content: 'content', truncated: false });
+  });
+});
+
+describe('HomerApiClient — artifact view cap', () => {
+  const originalFetch = globalThis.fetch;
+  const fetchMock = () => globalThis.fetch as ReturnType<typeof vi.fn>;
+  const encoder = new TextEncoder();
+
+  /** A response whose body hands out `chunks`, recording pulls and cancellation. */
+  function respondWithBody(chunks: Uint8Array[], headers: Record<string, string> = {}) {
+    const pulls = { count: 0, cancelled: false };
+    fetchMock().mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(headers),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (pulls.count >= chunks.length) return { done: true, value: undefined };
+            const value = chunks[pulls.count];
+            pulls.count += 1;
+            return { done: false, value };
+          },
+          cancel: async () => { pulls.cancelled = true; },
+        }),
+      },
+    }));
+    return pulls;
+  }
+
+  beforeEach(() => {
+    resetInstancesStoreForTests();
+    localStorage.clear();
+    globalThis.fetch = vi.fn();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    resetInstancesStoreForTests();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('stops at the cap, cancels the reader and reports the artifact truncated', async () => {
+    const chunk = new Uint8Array(64 * 1024).fill(0x61);
+    const chunks = Array.from(
+      { length: Math.ceil(MAX_ARTIFACT_VIEW_BYTES / chunk.byteLength) + 8 },
+      () => chunk,
+    );
+    const pulls = respondWithBody(chunks);
+
+    const { content, truncated } = await homerApi.fetchArtifactContent(7, 'out.txt');
+
+    expect(truncated).toBe(true);
+    expect(content.length).toBeLessThanOrEqual(MAX_ARTIFACT_VIEW_BYTES);
+    // The body was not pulled to its end, and the reader was cancelled at the cap.
+    expect(pulls.count).toBeLessThan(chunks.length);
+    expect(pulls.cancelled).toBe(true);
+  });
+
+  it('does not split a multi-byte character at the cut', async () => {
+    // The cap lands inside a three-byte '€', so the partial sequence is dropped whole.
+    const body = new Uint8Array(MAX_ARTIFACT_VIEW_BYTES + 2).fill(0x61);
+    body.set(encoder.encode('€'), MAX_ARTIFACT_VIEW_BYTES - 1);
+    respondWithBody([body]);
+
+    const { content, truncated } = await homerApi.fetchArtifactContent(7, 'out.txt');
+
+    expect(truncated).toBe(true);
+    expect(content).toBe('a'.repeat(MAX_ARTIFACT_VIEW_BYTES - 1));
+    expect(content).not.toContain('�');
+  });
+
+  it('aborts a body that stalls past the view timeout, with an error carrying no content', async () => {
+    let failRead: ((error: unknown) => void) | undefined;
+    fetchMock().mockImplementation(async (_url: string, init: RequestInit) => {
+      init.signal?.addEventListener('abort', () => {
+        failRead?.(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers(),
+        body: {
+          getReader: () => ({
+            read: () => new Promise((_resolve, reject) => { failRead = reject; }),
+            cancel: async () => {},
+          }),
+        },
+      };
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pending = homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+      await vi.advanceTimersByTimeAsync(ARTIFACT_VIEW_TIMEOUT_MS);
+      const error = await pending;
+
+      expect(error).toBeInstanceOf(HomerApiError);
+      expect(error).toMatchObject({ message: 'Request timeout', failure: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives the body read a fresh timeout window measured from the headers', async () => {
+    let resolveRead: (chunk: { done: boolean; value?: Uint8Array }) => void = () => {};
+    let rejectRead: (error: unknown) => void = () => {};
+    fetchMock().mockImplementation(async (_url: string, init: RequestInit) => {
+      init.signal?.addEventListener('abort', () => {
+        rejectRead?.(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers(),
+        body: {
+          getReader: () => ({
+            read: () => new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
+              resolveRead = resolve;
+              rejectRead = reject;
+            }),
+            cancel: async () => {},
+          }),
+        },
+      };
+    });
+
+    vi.useFakeTimers();
+    try {
+      const pending = homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+      // The headers land just inside the client timeout; the body read then gets
+      // the view timeout measured from the response, not from the request start.
+      await vi.advanceTimersByTimeAsync(appConfig.api.timeout - 1000);
+      resolveRead({ done: false, value: encoder.encode('hello') });
+      await vi.advanceTimersByTimeAsync(appConfig.api.timeout + 1000);
+      resolveRead({ done: true, value: undefined });
+
+      await expect(pending).resolves.toMatchObject({ content: 'hello', truncated: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('downloadArtifact still returns the whole blob past the view cap', async () => {
+    const body = new Uint8Array(MAX_ARTIFACT_VIEW_BYTES + 1).fill(0x61);
+    fetchMock().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(),
+      clone() { return this; },
+      blob: async () => new Blob([body]),
+    });
+
+    const { blob } = await homerApi.downloadArtifact(7, 'big.txt');
+
+    expect(blob.size).toBe(MAX_ARTIFACT_VIEW_BYTES + 1);
+  });
+
+  it('returns empty, untruncated content for a response without a body', async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(),
+      body: null,
+    });
+
+    await expect(homerApi.fetchArtifactContent(7, 'out.txt')).resolves.toMatchObject({
+      content: '',
+      truncated: false,
+    });
+  });
+
+  it('tags a rejected fetch as unreachable, before any response', async () => {
+    fetchMock().mockRejectedValue(new Error('network down'));
+
+    const error = await homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+
+    expect(error).toBeInstanceOf(HomerApiError);
+    expect(error.failure).toBe('unreachable');
+  });
+
+  it('tags a body read that throws after the response as an invalid response', async () => {
+    fetchMock().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(),
+      body: {
+        getReader: () => ({
+          read: async () => { throw new Error('stream failed'); },
+          cancel: async () => {},
+        }),
+      },
+    });
+
+    const error = await homerApi.fetchArtifactContent(7, 'out.txt').catch((e) => e);
+
+    expect(error).toBeInstanceOf(HomerApiError);
+    expect(error.failure).toBe('invalid-response');
   });
 });

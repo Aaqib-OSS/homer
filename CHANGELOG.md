@@ -4,6 +4,7 @@
 
 ### Console
 
+- **Fixed: very large logs and artifacts now show a truncated tail** — The live log view keeps only a bounded tail of the most recent output, the artifact view the first bytes of the file (and gives up if the read stalls past 30 s), and both say so, while the download still returns the full file (CWE-400). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Changed: a failed page load and a refused run action show a worded alert** — The load query of the process list and detail, the Questions inbox, agents, schedules, costs and runners pages, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
 - **Added: a banner when live updates stop, with a Reconnect action** — A stalled SSE stream now says so on every dashboard page, offers Reconnect, and re-arms itself when the tab becomes visible or the browser comes back online (a stream stopped by an expired session never re-arms).
 ### Homer

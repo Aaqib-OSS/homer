@@ -1159,7 +1159,7 @@ describe('useArtifactContent', () => {
   });
 
   it('fetches the artifact under its artifactContent key', async () => {
-    const artifact = { content: 'hello', isComplete: true, processStatus: 'COMPLETED', filename: 'stdout.txt' };
+    const artifact = { content: 'hello', truncated: false, isComplete: true, processStatus: 'COMPLETED', filename: 'stdout.txt' };
     vi.mocked(homerApi.fetchArtifactContent).mockResolvedValue(artifact);
     const { result } = renderHook(() => useArtifactContent(7, 'out/stdout.txt'), {
       wrapper: wrapper(client),
