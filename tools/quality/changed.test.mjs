@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import {
   parseArgs,
   relatedTests,
   reportStep,
+  requireConsoleModules,
   scope,
   selectChecks,
 } from './changed.mjs';
@@ -543,4 +544,34 @@ test('results gives each selected check its status, and drops a build row that d
 
   const withBuild = results(checks, new Map([...found, ['build', []]]), new Map(), new Map());
   assert.deepEqual(withBuild[0], { name: 'build', mode: 'required', findings: 0, list: [], status: 'ok', error: undefined, missing: [] });
+});
+
+test('requireConsoleModules names the npm ci fix when console/node_modules is missing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-modules-'));
+  try {
+    assert.throws(() => requireConsoleModules(root), /console\/node_modules is missing: run `npm ci` in console\//);
+    fs.mkdirSync(path.join(root, 'console', 'node_modules'), { recursive: true });
+    assert.doesNotThrow(() => requireConsoleModules(root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('changed.mjs refuses a console change without console/node_modules, naming npm ci', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-guard-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, 'README.md'), 'x\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    fs.mkdirSync(path.join(root, 'console'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'console', 'x.ts'), 'export const x = 1\n');
+
+    const result = spawnSync(process.execPath, [path.join(import.meta.dirname, 'changed.mjs'), '--base', 'HEAD'], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /console\/node_modules is missing: run `npm ci` in console\//);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

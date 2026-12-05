@@ -393,3 +393,47 @@ internal fun warnOnUnsignedQueryInputs(
             }
         }
 }
+
+private const val MIN_OPERATOR_SECRET_LEN = 32
+
+/**
+ * Startup WARN for each bearer token or HMAC secret shorter than [MIN_OPERATOR_SECRET_LEN], on the resolved
+ * config like [validateSessionSecretStrength]. Stage 1 of the two-release rollout only warns; the next minor
+ * release refuses the value. The message names the map key, never the value or its length. CWE-521.
+ */
+internal fun warnOnShortOperatorSecrets(
+    config: AppConfig,
+    log: org.slf4j.Logger = logger,
+) {
+    flattenAuthSchemes(config.server.apiAuth).forEach { scheme ->
+        when (scheme) {
+            is AuthConfig.Bearer -> {
+                scheme.tokens.forEach { (name, cfg) ->
+                    warnIfOperatorSecretShort("bearer token", name, cfg.token, log)
+                }
+            }
+
+            is AuthConfig.Hmac -> {
+                scheme.keys.forEach { (keyId, cfg) ->
+                    warnIfOperatorSecretShort("HMAC key", keyId, cfg.secret, log)
+                }
+            }
+
+            else -> {}
+        }
+    }
+}
+
+private fun warnIfOperatorSecretShort(
+    kind: String,
+    name: String,
+    value: String,
+    log: org.slf4j.Logger,
+) {
+    if (value.length >= MIN_OPERATOR_SECRET_LEN) return
+    log.warn(
+        "$kind '{}' is shorter than $MIN_OPERATOR_SECRET_LEN characters and will be refused from the next minor " +
+            "release; generate one with e.g. `openssl rand -hex 32`.",
+        name,
+    )
+}

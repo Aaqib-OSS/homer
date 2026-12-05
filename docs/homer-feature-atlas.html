@@ -2971,7 +2971,9 @@ apk add --no-cache tar gzip curl</code></pre>
           <p>Named tokens for CLI, CI and MCP callers. Unknown token → <code>401</code>; valid token missing the action on an
             agent route → <code>403</code>, or — on the run, debug, agent-file and LangGraph-inspect routes — <code>404</code> when it
             holds no grant on the agent at all. A missing control/run action on a run it can see (kill, retry, resume,
-            answer, cancel) is <code>404</code>.</p>
+            answer, cancel) is <code>404</code>. Each token must be at least 32 characters after <code>@SYSENV</code> resolution —
+            shorter tokens are deprecated, warned about at startup and refused from the next minor release
+            (<code>openssl rand -hex 32</code>).</p>
           <pre><code>apiAuth: !&lt;bearer&gt;
   tokens:
     admin: { token: "@SYSENV:ADMIN_TOKEN", role: admin }
@@ -2983,7 +2985,9 @@ apk add --no-cache tar gzip curl</code></pre>
           <h3>HMAC webhooks <span class="where">server config</span></h3>
           <p>Verifies a signature over the body (and optionally method, path, query, timestamp). Header, prefix,
             algorithm, encoding and payload template are configurable, covering Vikunja-, GitHub- and Stripe-style
-            signatures.</p>
+            signatures. Each key's secret must be at least 32 characters after <code>@SYSENV</code> resolution —
+            shorter secrets are deprecated, warned about at startup and refused from the next minor release
+            (<code>openssl rand -hex 32</code>).</p>
           <pre><code>apiAuth: !&lt;hmac&gt;
   keys:
     github:
@@ -3429,7 +3433,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
         <article class="f">
           <h3>Process detail <span class="where">console</span></h3>
           <p>Status timeline, executions in run order with exit icons and durations, stdout/stderr viewers with a Live
-            badge, artifact downloads, and Kill / Retry actions. A run that failed before it started shows its stored
+            badge, artifact downloads, and Kill / Retry actions. The live log tail keeps only the most recent output,
+            the artifact view the first bytes of the file, and both show a <strong>truncated — download for the full
+            output</strong> note once content past the cap has been dropped; the download still returns the whole file.
+            A run that failed before it started shows its stored
             reason in a <strong>Failed before it started</strong> panel below the header. The header shows the run's
             subject tags as chips and its
             cost — taken from the ledger through the status API, so it is still there after the artifacts are purged —

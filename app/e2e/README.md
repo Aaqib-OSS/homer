@@ -110,7 +110,7 @@ docker compose -f docker-compose.e2e.yml down -v
 # before `up` and updating E2E_BASE_URL below to match)
 docker compose -f docker-compose.e2e.yml up -d --build homer-backend homer-runner homer-runner-crash \
   homer-runner-affinity-a homer-runner-affinity-b
-E2E_BASE_URL=http://localhost:18080 E2E_TOKEN=e2e-token \
+E2E_BASE_URL=http://localhost:18080 E2E_TOKEN=e2e-token-0123456789abcdef0123456789 \
   JAVA_HOME=<path to a JDK 25> app/gradlew -p app :e2e:test
 
 # The crash test kills homer-runner-crash for good (restart: "no") —
