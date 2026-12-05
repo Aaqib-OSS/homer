@@ -8,6 +8,9 @@ const ENTRY = /^- \*\*(Added|Changed|Deprecated|Removed|Fixed|Security|BREAKING)
 const ADR_REFERENCE = /\s*See \[ADR-\d{4}\]\(docs\/adr\/[\w./-]+\)\.$/
 const LINK = /\[([^\]]*)\]\([^)]*\)/g
 const SENTENCE_END = /[.!?](?:\s|$)/g
+const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|cf)\./g
+const HEADING = /^#{3,} /
+const BULLET = /^ {0,3}- /
 const CAP = 300
 
 /** The lines of the `[Unreleased]` section, with their 1-based source line numbers. */
@@ -20,10 +23,10 @@ export function unreleased(text) {
   return section
 }
 
-// The sentences an entry's prose carries: code spans blanked, the ADR reference and other link targets
-// left out, so only the sentence's own full stops count.
+// The sentences an entry's prose carries: code spans blanked, abbreviation periods and the ADR
+// reference and other link targets left out, so only the sentence's own full stops count.
 function sentenceCount(prose) {
-  return (prose.replace(ADR_REFERENCE, '').replace(LINK, '$1').match(SENTENCE_END) ?? []).length
+  return (prose.replace(ADR_REFERENCE, '').replace(LINK, '$1').replace(ABBREVIATION, '').match(SENTENCE_END) ?? []).length
 }
 
 function entryFindings(text) {
@@ -41,12 +44,34 @@ function entryFindings(text) {
 /** One `CHANGELOG.md:<line>: <rule>` message per problem in the `[Unreleased]` section. */
 export function findings(text) {
   const found = []
-  for (const { line, text: entry } of unreleased(text)) {
-    if (/^#{3,} /.test(entry)) {
-      if (!SUBSECTIONS.has(entry.trim())) found.push(`CHANGELOG.md:${line}: \`${entry.trim()}\` is not a \`### Homer\` or \`### Console\` subsection`)
-    } else if (entry.startsWith('- ')) {
-      found.push(...entryFindings(entry).map((rule) => `CHANGELOG.md:${line}: ${rule}`))
+  const lines = unreleased(text)
+  // The section is scanned as a whole, so a fenced block or comment hides its lines from every rule below.
+  const rendered = scan(lines.map(({ text: entry }) => entry).join('\n')).text.split('\n')
+  let subsection = null
+  for (let i = 0; i < lines.length; i++) {
+    const { line, text: entry } = lines[i]
+    const shown = rendered[i]
+    if (HEADING.test(shown)) {
+      subsection = shown.trim()
+      if (!SUBSECTIONS.has(subsection)) found.push(`CHANGELOG.md:${line}: \`${subsection}\` is not a \`### Homer\` or \`### Console\` subsection`)
+    } else if (BULLET.test(shown)) {
+      const [joined, last] = renderedEntry(lines, rendered, i)
+      i = last
+      if (!SUBSECTIONS.has(subsection)) found.push(`CHANGELOG.md:${line}: bullet is not under a \`### Homer\` or \`### Console\` subsection`)
+      found.push(...entryFindings(joined).map((rule) => `CHANGELOG.md:${line}: ${rule}`))
     }
   }
   return found
+}
+
+// The entry a bullet renders to: the bullet line plus the following lines the renderer joins into
+// the same paragraph — every line but a blank one, a heading or another bullet.
+function renderedEntry(lines, rendered, at) {
+  const parts = [lines[at].text.trim()]
+  let last = at
+  for (let i = at + 1; i < lines.length && rendered[i].trim() !== '' && !HEADING.test(rendered[i]) && !BULLET.test(rendered[i]); i++) {
+    parts.push(lines[i].text.trim())
+    last = i
+  }
+  return [parts.join(' '), last]
 }

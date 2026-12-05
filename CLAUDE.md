@@ -236,7 +236,8 @@ design document.
 - Breaking changes use `**BREAKING: <title>**` instead of the normal
   category prefix.
 - `[Unreleased]` is checked by `site/scripts/changelog-format.test.mjs`:
-  form, at most 300 characters, one sentence, `docs/adr/` links only.
+  subsection, form, at most 300 characters, one sentence, `docs/adr/` links
+  only.
 
 Examples:
 
