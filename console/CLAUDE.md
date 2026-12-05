@@ -18,9 +18,8 @@ User-facing docs:
 - **Tailwind 4** + **shadcn/ui** (Radix primitives under `components/ui/`).
 - **TanStack Query 5** for server state.
 - **`@microsoft/fetch-event-source`** for SSE with bearer auth headers
-  (native `EventSource` can't send `Authorization`, which is why this
-  library was chosen).
-- **`next-themes`** — four built-in themes (`light`, `dark`, `terminal`, `win95`) plus a `system` follower, and any operator-supplied themes from `CONSOLE_THEMES` (see § Theming); a `CONSOLE_THEME_MODES` pair can replace the four built-ins with one operator light/dark pair. Tokens live in `globals.css` under `:root`/`.dark`/`.terminal`/`.win95`; the switcher is [`components/layout/theme-switcher.tsx`](components/layout/theme-switcher.tsx).
+  (see the `EventSource` gotcha under § Gotchas).
+- **`next-themes`** — four built-in themes (`light`, `dark`, `terminal`, `win95`), a `system` follower, and operator-supplied `CONSOLE_THEMES` themes (see § Theming); a `CONSOLE_THEME_MODES` pair can replace the four built-ins with one operator light/dark pair. Tokens live in `globals.css` under `:root`/`.dark`/`.terminal`/`.win95`; the switcher is [`components/layout/theme-switcher.tsx`](components/layout/theme-switcher.tsx).
 - **`lucide-react`** icons; no other icon set.
 
 ## Directory layout
@@ -60,7 +59,7 @@ lib/
   api/queries.ts                    # React Query hooks + queryKeys registry
   api/sse.ts                        # openStream(path, handlers) SSE primitive
   api/streams.ts                    # useProcessStatusStream / useAgentReloadStream / useProcessLogStream / useLlmEventStream
-  api/llm-clip.ts                   # clipLlmEvent + in-place event size measurement; per-event cap re-exported from streams.ts
+  api/llm-clip.ts                   # clipLlmEvent + event-size clip helpers; per-event cap re-exported from streams.ts
   api/bounded-body.ts               # readCappedBody: capped, UTF-8-safe body read
   api/process-filters.ts            # processFilterParams: process-list filters
   auth/auth-context.tsx             # login/logout/switchInstance; probes the active instance
@@ -190,7 +189,7 @@ different backends at runtime (dev laptop vs Docker vs prod). Path:
    browser bundle only sees `NEXT_PUBLIC_*` vars, so the global is the
    only way a runtime value reaches the client.
 
-**Implication:** any new runtime-tunable knob follows the same pattern:
+**Implication:** any new runtime knob follows the same pattern:
 don't add `process.env.CONSOLE_*` reads in client components — extend
 `app-config.ts` instead.
 
@@ -342,8 +341,8 @@ nonce its own scripts.
   defined per theme in `globals.css`. Components should use semantic
   classes (`bg-primary`, `text-foreground`, `bg-card`, `border-border`)
   so they adapt automatically. Avoid `dark:` Tailwind prefixes for new
-  work — they only activate under the `.dark` class and silently
-  fall through under `terminal` / `win95` and under an operator theme.
+  work — they only activate under `.dark` and silently
+  fall through under `terminal` / `win95` and operator themes.
 - `body` gets its font only from `--font-family-sans`. Inter is loaded
   as `next/font`'s `--font-inter` variable on `<html>`, where `:root`
   resolves it, and `:root` lists it first. Never put a `next/font`
@@ -520,7 +519,7 @@ CONSOLE_AUTH_ENABLED=false
 
 The same vars drive the Docker runtime. The canonical table of every
 `CONSOLE_*` variable, with its default and its trust notes, is
-[`DEPLOYMENT.md` § Environment Configuration](DEPLOYMENT.md#environment-configuration).
+[`DEPLOYMENT.md`](DEPLOYMENT.md#environment-configuration).
 
 ## Gotchas
 
@@ -535,7 +534,7 @@ The same vars drive the Docker runtime. The canonical table of every
   conflict.
 - React Query `staleTime`/`gcTime` tuning lives in per-hook options
   (e.g. `useAgents`, `useArtifactContent`); `providers.tsx` sets only
-  `refetchOnWindowFocus: false` and `retry: 1` as defaults.
+  `refetchOnWindowFocus: false` and `retry: 1`.
 - `reloadAgents` mutation still calls `POST /api/v1/agents/reload`;
   confirm the backend route still exists before exposing new UI on it.
 - `Dockerfile` copies `public/` explicitly — `output: 'standalone'` does
