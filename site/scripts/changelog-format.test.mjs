@@ -106,6 +106,9 @@ test('a multi-line comment hides exactly its own lines: bullets after it are sti
     'spans two lines -->',
     sized(301),
   )), [at(10, 'entry is 301 characters, over the 300 cap')])
+  // An unclosed `<!--` runs to the end of the section (as rendered), silently hiding every later
+  // bullet from every rule — the same decision `md-links.test.mjs` pins for the link check.
+  assert.deepEqual(findings(doc('- **Added: t** — A sentence.', '<!-- never closed', sized(301))), [])
 })
 
 test('a paragraph continued after a blank line is part of the entry when indented, not when at column 0', () => {
