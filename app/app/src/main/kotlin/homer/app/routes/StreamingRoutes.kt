@@ -155,7 +155,7 @@ private fun Route.processLogsStreamRoute(
 
         if (processId == null || stream == null) throw BodylessBadRequestException()
 
-        authorizedProcess(processManager, authorizer, call.principal<UserIdPrincipal>()?.name, processId, ProcessAccess.SEE)
+        authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
             ?: return@get call.respondStreamNotFound()
 
         val path = logTailService.resolve(processId, cmdIndex, stream)
@@ -188,7 +188,7 @@ private fun Route.llmEventsStreamRoute(
         val cmdIndex = optionalCmdIndex(call.request.queryParameters["cmd"])
         if (processId == null) throw BodylessBadRequestException()
 
-        authorizedProcess(processManager, authorizer, call.principal<UserIdPrincipal>()?.name, processId, ProcessAccess.SEE)
+        authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
             ?: return@get call.respondStreamNotFound()
 
         if (cmdIndex != null && llmEventStreamService.resolve(processId, cmdIndex) == null) {

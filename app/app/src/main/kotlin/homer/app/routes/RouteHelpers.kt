@@ -37,7 +37,7 @@ internal const val INVALID_PROCESS_ID = "Invalid process ID"
 internal const val PROCESS_NOT_FOUND = "Process not found"
 
 /** The grant [authorizedProcess] checks for the caller; each call site picks its own at compile time (ADR-0037). */
-internal enum class ProcessAccess { SEE, CONTROL, RETRY }
+internal enum class ProcessAccess { SEE, CONTROL }
 
 /** The process id the path parameter [name] holds; a non-integer value is a `400` (ADR-0002). */
 internal fun ApplicationCall.processIdParameter(name: String): Int =
@@ -59,7 +59,6 @@ internal suspend fun authorizedProcess(
         when (access) {
             ProcessAccess.SEE -> authorizer.canSee(principal, info.owner, info.agentName)
             ProcessAccess.CONTROL -> authorizer.canControl(principal, info.owner, info.agentName)
-            ProcessAccess.RETRY -> authorizer.canRetry(principal, info.owner, info.agentName)
         }
     return info.takeIf { granted }
 }

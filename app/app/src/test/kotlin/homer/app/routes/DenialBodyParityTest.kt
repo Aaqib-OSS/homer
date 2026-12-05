@@ -27,6 +27,7 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * ADR-0039 and ADR-0047 rule 3 on every converted route family: a run the caller may not see answers the
@@ -70,11 +71,15 @@ class DenialBodyParityTest {
         }
     }
 
-    /** Every [probes] entry answers the hidden run and the absent id the same status, headers and body bytes. */
+    /**
+     * Every [probes] entry answers the hidden run and the absent id the same status, headers and body bytes; [bare]
+     * further asserts both answers are a bodyless 404, no Content-Type, as the stream contract requires (ADR-0039).
+     */
     private fun assertSameDenial(
         tokens: Map<String, TokenConfig>,
         bearer: String,
         probes: List<Probe>,
+        bare: Boolean = false,
     ) = testApplication {
         application { installGrantsApp(tokens, deps(authorizerFor(tokens))) }
         probes.forEach { probe ->
@@ -85,6 +90,12 @@ class DenialBodyParityTest {
             assertEquals(hidden.status, absent.status, where)
             assertEquals(hidden.headers[HttpHeaders.ContentType], absent.headers[HttpHeaders.ContentType], where)
             assertEquals(hidden.bodyAsText(), absent.bodyAsText(), where)
+            if (bare) {
+                assertEquals("", hidden.bodyAsText(), where)
+                assertEquals("", absent.bodyAsText(), where)
+                assertNull(hidden.headers[HttpHeaders.ContentType], where)
+                assertNull(absent.headers[HttpHeaders.ContentType], where)
+            }
         }
     }
 
@@ -138,5 +149,6 @@ class DenialBodyParityTest {
                 Probe(HttpMethod.Get) { "/api/v1/stream/processes/$it/logs?cmd=0&stream=out" },
                 Probe(HttpMethod.Get) { "/api/v1/stream/processes/$it/llm-events?cmd=0" },
             ),
+            bare = true,
         )
 }
