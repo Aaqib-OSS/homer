@@ -96,6 +96,8 @@ describe('AgentsPage through the API client', () => {
   it('says why the agents failed to load', async () => {
     openAgents({ 'GET /api/v1/agents': new Reply(500) });
 
-    expect(await screen.findByText('Failed to load agents: API request failed: Internal Server Error')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Failed to load agents: The API request failed with HTTP 500 Internal Server Error.'),
+    ).toBeInTheDocument();
   });
 });

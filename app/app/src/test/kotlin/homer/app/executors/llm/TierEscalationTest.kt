@@ -3,6 +3,7 @@ package homer.app.executors.llm
 import homer.app.config.ExecutionConfig
 import homer.app.executors.ExecutionContext
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.LocalFileOperations
 import homer.app.infra.SecretRedactor
 import homer.app.models.ClaudeCmdOptions
 import homer.app.models.Command
@@ -20,7 +21,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class TierEscalationTest {
-    private val escalation = TierEscalation(FakeHarness(), LoggerFactory.getLogger(TierEscalationTest::class.java))
+    private val escalation =
+        TierEscalation(FakeHarness(), LoggerFactory.getLogger(TierEscalationTest::class.java), LocalFileOperations())
     private val command = Command.Claude(prompt = LlmPrompt.Prompt("hi"), options = ClaudeCmdOptions(model = "small"))
 
     /** The step [command] runs as: its tiers judged in [context], recorded on [span]. */

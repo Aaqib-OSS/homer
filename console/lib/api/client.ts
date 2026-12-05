@@ -44,6 +44,8 @@ import type {
   RunnerQueueStatusResponse,
 } from '@/types/homer';
 import { extractFilename } from '@/lib/utils/download';
+import { readCappedBody } from './bounded-body';
+import { processFilterParams } from './process-filters';
 
 /**
  * Custom header required by the backend CSRF guard on cookie-auth requests
@@ -119,6 +121,25 @@ function notifyIfSessionExpired(status: number, endpoint: string): void {
   }
 }
 
+// CWE-400: the artifact body is attacker-controlled and the console renders it, so
+// the view reads at most this many bytes; `downloadArtifact` still returns it whole.
+export const MAX_ARTIFACT_VIEW_BYTES = 2 * 1024 * 1024;
+
+// CWE-400: the client timeout covers response headers only, so the artifact view
+// bounds its own body read and aborts rather than wait forever (ADR-0047 rule 5).
+export const ARTIFACT_VIEW_TIMEOUT_MS = 30_000;
+
+/** The one failed-response path: read the body, fire the expiry bus, throw the wrapped error. */
+async function failOnError(response: Response, endpoint: string): Promise<never> {
+  const body = await readErrorBody(response);
+  notifyIfSessionExpired(response.status, endpoint);
+  throw new HomerApiError(`API request failed: ${response.statusText}`, {
+    status: response.status,
+    statusText: response.statusText,
+    body,
+  });
+}
+
 class HomerApiClient {
   private timeout: number;
 
@@ -167,15 +188,7 @@ class HomerApiClient {
       options,
       defaultHeaders: { 'Content-Type': 'application/json' },
       read: async (response) => {
-        if (!response.ok) {
-          const body = await readErrorBody(response);
-          notifyIfSessionExpired(response.status, endpoint);
-          throw new HomerApiError(`API request failed: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-            body,
-          });
-        }
+        if (!response.ok) await failOnError(response, endpoint);
 
         if (response.status === 204) {
           return undefined as T;
@@ -194,18 +207,26 @@ class HomerApiClient {
       options,
       defaultHeaders: {},
       read: async (response) => {
-        if (!response.ok) {
-          if (response.status === 401 && appConfig.auth.enabled) {
-            notifyAuthExpired('http-401');
-          }
-          throw new HomerApiError(`API request failed: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-          });
-        }
+        if (!response.ok) await failOnError(response, endpoint);
 
         const blob = await response.blob();
         return { blob, headers: response.headers };
+      },
+    });
+  }
+
+  /** Like {@link requestBlob}, for a body read as text; the response's headers come with it. */
+  private async requestText(
+    endpoint: string,
+    options: RequestInit = {}
+  ): Promise<{ text: string; headers: Headers }> {
+    return this.send(endpoint, {
+      options,
+      defaultHeaders: {},
+      read: async (response) => {
+        if (!response.ok) await failOnError(response, endpoint);
+
+        return { text: await response.text(), headers: response.headers };
       },
     });
   }
@@ -529,79 +550,36 @@ class HomerApiClient {
   }
 
   async fetchArtifactContent(processId: number, artifactPath: string): Promise<ArtifactContent> {
-    const params = new URLSearchParams({
-      processId: String(processId),
-      path: artifactPath,
-    });
-
+    const params = new URLSearchParams({ processId: String(processId), path: artifactPath });
     const url = `${this.baseUrl}/api/v1/artifacts?${params.toString()}`;
-    const headers: Record<string, string> = { [CSRF_HEADER]: '1', ...this.authorizationHeader() };
+    const headers = { [CSRF_HEADER]: '1', ...this.authorizationHeader() };
 
-    const response = await fetch(url, { headers, credentials: this.credentials() });
+    const controller = new AbortController();
+    // The client timeout bounds the response headers; the view's own timeout then
+    // bounds the body read, which `send` leaves unbounded (ADR-0047 rule 5).
+    let timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    let responded = false;
+    try {
+      const response = await fetch(url, { headers, credentials: this.credentials(), signal: controller.signal });
+      responded = true;
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => controller.abort(), ARTIFACT_VIEW_TIMEOUT_MS);
 
-    if (!response.ok) {
-      if (response.status === 401 && appConfig.auth.enabled) {
-        notifyAuthExpired('http-401');
-      }
-      throw new HomerApiError(`Failed to fetch artifact: ${response.statusText}`, {
-        status: response.status,
-        statusText: response.statusText,
-      });
-    }
+      if (!response.ok) await failOnError(response, '/api/v1/artifacts');
 
-    const content = await response.text();
-
-    return {
-      content,
-      filename: extractFilename(artifactPath),
-      isComplete: response.headers.get('X-File-Complete') === 'true',
-      processStatus: response.headers.get('X-Process-Status') || 'UNKNOWN',
-    };
-  }
-}
-
-// Strict, not truthy: NaN or 0 must not silently widen a children or flow
-// query into the unfiltered list.
-function isPositiveId(id: number | undefined): boolean {
-  return id !== undefined && Number.isFinite(id) && id > 0;
-}
-
-/** The filter part of a process-list query; paging is appended after it. */
-function processFilterParams(filters: ProcessFilters | undefined): URLSearchParams {
-  const params = new URLSearchParams();
-
-  if (filters?.types && filters.types.length > 0) {
-    params.append('types', filters.types.join(','));
-  }
-
-  if (filters?.agentName) {
-    params.set('agentName', filters.agentName);
-  }
-
-  if (isPositiveId(filters?.parentProcessId)) {
-    params.set('parentProcessId', String(filters?.parentProcessId));
-  }
-
-  if (isPositiveId(filters?.rootProcessId)) {
-    params.set('rootProcessId', String(filters?.rootProcessId));
-  }
-
-  // Only the literal 'true' is sent — the backend rejects any other value, so
-  // an accidental `roots=false` would be a 400 rather than an unfiltered list.
-  if (filters?.roots === true) {
-    params.set('roots', 'true');
-  }
-
-  appendTags(params, filters?.tags);
-
-  return params;
-}
-
-// Repeatable: each tag is a separate `tag` param, ANDed by the backend.
-function appendTags(params: URLSearchParams, tags: string[] | undefined): void {
-  if (tags && tags.length > 0) {
-    for (const tag of tags) {
-      params.append('tag', tag);
+      const { content, truncated } = await readCappedBody(response, MAX_ARTIFACT_VIEW_BYTES);
+      return {
+        content,
+        truncated,
+        filename: extractFilename(artifactPath),
+        isComplete: response.headers.get('X-File-Complete') === 'true',
+        processStatus: response.headers.get('X-Process-Status') || 'UNKNOWN',
+      };
+    } catch (error) {
+      // The timeout and cap errors state the limit only, never the body (ADR-0047 rule 7).
+      throw toHomerApiError(error, responded);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 }

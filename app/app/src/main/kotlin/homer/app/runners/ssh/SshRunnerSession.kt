@@ -3,6 +3,8 @@ package homer.app.runners.ssh
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
+import homer.app.infra.FileOperations
+import homer.app.infra.LocalFileOperations
 import homer.app.infra.ShellExecutor
 import homer.app.models.ExtraUploadSpec
 import homer.app.models.assertSafeRemoteRoot
@@ -38,6 +40,7 @@ class SshRunnerSession(
     private val syncExcludes: List<String>,
     override val runnerAlias: String,
     override val extraUploads: List<ExtraUploadSpec> = emptyList(),
+    private val fileOperations: FileOperations = LocalFileOperations(),
 ) : RunnerSession {
     private val closed = AtomicBoolean(false)
 
@@ -112,7 +115,7 @@ class SshRunnerSession(
                     "rm -rf {} exited {} — falling back to the SFTP walk: {}",
                     remoteProjectRoot,
                     result.exitCode,
-                    runCatching { Files.readString(err).trim().take(500) }.getOrDefault(""),
+                    errSummary(err),
                 )
             }
             result.exitCode == 0
@@ -139,6 +142,12 @@ class SshRunnerSession(
         runCatching { session.close() }
     }
 
+    /** The tail of the executor-written stderr temp file; a linked, non-regular or oversized file reads as empty. */
+    private fun errSummary(err: Path): String {
+        val text = fileOperations.readTextBounded(err, MAX_ERR_SUMMARY_BYTES) ?: return ""
+        return text.trim().take(500)
+    }
+
     private fun remotePath(relative: String): String =
         if (relative == "." || relative.isEmpty()) remoteProjectRoot else "$remoteProjectRoot/${relative.trimStart('/')}"
 
@@ -147,5 +156,8 @@ class SshRunnerSession(
 
         /** Generous for an `rm -rf`; the fallback walk shares one transfer-deadline window (ADR-0064). */
         private val CLEAN_TIMEOUT = 10.minutes
+
+        /** The log line keeps 500 chars, so a stderr far past that is refused rather than read (ADR-0047 rule 4). */
+        private const val MAX_ERR_SUMMARY_BYTES: Long = 64L * 1024
     }
 }

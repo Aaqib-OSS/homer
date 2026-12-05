@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AgentsPage from './page';
+import { HomerApiError } from '@/lib/api/client';
+import { API_REJECTED } from '@/lib/api/errors';
 
 const replace = vi.hoisted(() => vi.fn());
 const searchParamsMock = vi.hoisted(() => vi.fn());
@@ -157,6 +159,20 @@ describe('AgentsPage reload result', () => {
     await user.click(message.parentElement!.querySelector('button')!);
     expect(screen.queryByText(/Reload failed/)).not.toBeInTheDocument();
   });
+
+  it('words a refused reload by its status, not by the raw failure', async () => {
+    await reload(({ onError }) =>
+      onError(
+        new HomerApiError('boom at /api/v1/agents/reload?token=tok-secret', {
+          status: 403,
+          statusText: 'Forbidden',
+        }),
+      ),
+    );
+
+    const message = screen.getByText(`Reload failed: ${API_REJECTED}`);
+    expect(message.textContent).not.toContain('tok-secret');
+  });
 });
 
 describe('AgentsPage load errors', () => {
@@ -219,6 +235,39 @@ describe('AgentsPage load errors', () => {
 
     expect(screen.getByText('1 agent failed to load')).toBeInTheDocument();
     expect(screen.getByText('Reloaded — 1 added · 0 updated · 0 removed')).toBeInTheDocument();
+  });
+});
+
+describe('AgentsPage failed agent load', () => {
+  beforeEach(() => {
+    mockCan(true);
+    useAgentLoadErrorsMock.mockReturnValue({ data: { errors: [], truncated: 0 } });
+    useReloadAgentsMock.mockReturnValue({ mutate: vi.fn(), isPending: false });
+  });
+
+  it.each([
+    ['an auth rejection', new HomerApiError('x', { status: 401, statusText: 'Unauthorized' }), /The API rejected the request — sign in/],
+    ['a 404', new HomerApiError('x', { status: 404, statusText: 'Not Found' }), /Failed to load agents: Not found\./],
+    ['a timeout', Object.assign(new HomerApiError('x'), { failure: 'timeout' as const }), /did not answer in time/],
+    ['an error carrying no message', new Error(''), /Failed to load agents: Unknown error/],
+  ])('shows the failed agents load as an alert on %s', (_case, error, message) => {
+    useAgentsMock.mockReturnValue({ data: undefined, isLoading: false, error });
+    renderWithUrl('');
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('keeps the API error message, URL and token out of the alert', () => {
+    useAgentsMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new HomerApiError('boom at /api/v1/agents?token=tok-secret', { status: 500 }),
+    });
+    renderWithUrl('');
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).not.toContain('tok-secret');
+    expect(alert.textContent).not.toContain('/api/v1/agents');
+    expect(alert.textContent).toContain('HTTP 500');
   });
 });
 

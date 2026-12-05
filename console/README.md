@@ -4,7 +4,7 @@ A modern, self-hosted web application for monitoring and managing Homer processe
 
 ## Features
 
-- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot).
+- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot). While the stream is failing but not yet dead, a banner at the top of every dashboard page shows a "Reconnecting to live updates" notice without a **Reconnect** action; once the stream spends its retry budget the banner says live updates have stopped and offers **Reconnect** (a stream stopped by an expired session ends there without the action, since signing in again owns the recovery). Any other stopped stream also re-arms on its own when the tab becomes visible again or the browser comes back online. A chatty or hostile run cannot grow the tab without bound: the log tail keeps a capped tail (the most recent output), the artifact view reads only the first bytes of the file and gives up with an error if the body stalls past a 30 s limit, and both show a **truncated — download for the full output** note once content past the cap has been dropped; the download button still returns the whole file.
 - **Process Management**: View detailed process information, retry finished/failed/killed processes, and kill running processes
 - **Agents Overview**: Browse available agents with parameter details; create, edit, and debug-run agents from the console
 - **Themes**: Light, Dark, System, Terminal, and Windows 95 — dark by default, switchable from the header; operator themes via `CONSOLE_THEMES` join the same dropdown, and `CONSOLE_THEME_MODES` can replace the built-ins with one approved light/dark pair
@@ -17,7 +17,7 @@ A modern, self-hosted web application for monitoring and managing Homer processe
 - **Version badge**: A fixed badge in the bottom-right corner of every dashboard page showing the console's build version next to the backend's reported Homer version. The console version comes from the `CONSOLE_VERSION` build arg (baked into `NEXT_PUBLIC_CONSOLE_VERSION` at image build time — see [`DEPLOYMENT.md` § Build the Image](DEPLOYMENT.md#build-the-image)); the Homer version comes from the heartbeat.
 - **Collapsible sidebar**: A toggle at the bottom of the sidebar collapses it to icons only (the name stays as a tooltip and `aria-label`) so the page gets more room; the choice is saved in `localStorage` and restored on the next visit. The Questions and Continuations badges stay visible on the icon when collapsed.
 - **Responsive Design**: Works on desktop, tablet, and mobile devices
-- **Resilient Error Handling**: A render error in one dashboard page shows a recoverable error card in the content area while the header and sidebar stay usable; a last-resort boundary catches anything that would otherwise blank the whole app. When the API query a page renders from fails (the process list and detail, the Questions inbox), the page shows an alert naming the cause instead of loading forever or showing an empty list: the API rejected the request (sign in, or check the auth configuration); the API could not be reached (down, or its `corsAllowedOrigins` does not allow this console's origin), did not answer in time, or sent a response the console cannot read; the process was not found; or the HTTP status of any other failure.
+- **Resilient Error Handling**: A render error in one dashboard page shows a recoverable error card in the content area while the header and sidebar stay usable; a last-resort boundary catches anything that would otherwise blank the whole app. When the API query a page renders from fails (the process list and detail, the Questions inbox, agents, schedules, costs and runners), the page shows an alert naming the cause instead of loading forever or showing an empty list: the API rejected the request (sign in, or check the auth configuration); the API could not be reached (down, or its `corsAllowedOrigins` does not allow this console's origin), did not answer in time, or sent a response the console cannot read; the process was not found; or the HTTP status of any other failure. A refused Kill, Retry or Resume shows the same wording beside the run or the list, so a run the caller may not touch reads like one it cannot see and no raw message — URL, token or response body — ever reaches the page.
 
 ## Accessibility
 
@@ -104,17 +104,10 @@ Default settings are defined in `config/default.json`:
     "tokenKey": "homer_auth_token"
   },
   "polling": {
-    "processListInterval": 5000,
-    "processDetailActiveInterval": 2000,
-    "processDetailInactiveInterval": 10000,
     "agentsCacheTime": 300000
   },
   "pagination": {
-    "defaultLimit": 50,
-    "maxLimit": 100
-  },
-  "ui": {
-    "defaultTheme": "dark"
+    "defaultLimit": 50
   },
   "plugins": {
     "entries": []
@@ -135,9 +128,10 @@ login mode; `tokenKey`, the `localStorage` key prefix for bearer tokens),
 agents list and agent file listings), `pagination.defaultLimit` (page size for
 process lists), `plugins.entries` (fed by `CONSOLE_PLUGINS`),
 `themes.entries` (fed by `CONSOLE_THEMES`) and `themes.modes` (fed by
-`CONSOLE_THEME_MODES`). The other `polling.*` fields, `pagination.maxLimit`,
-and `ui.defaultTheme` are unused (the theme default is `dark`, or `System` when
-a light/dark pair is configured).
+`CONSOLE_THEME_MODES`). Those are the only keys the console reads: a copy of
+this file that still carries an older key (the removed `polling` intervals,
+`pagination.maxLimit` or the whole `ui` object) loads, and the key is ignored.
+The theme default is `dark`, or `System` when a light/dark pair is configured.
 
 ## User Guide
 
@@ -274,6 +268,12 @@ it; hover for the full sentence, which the run's own page shows in full.
       content; a **Live** badge shows while the process is still running,
       and the tabs pick up the completed snapshot automatically once the
       process reaches a terminal status
+    - Very large logs and artifacts are capped: the log view keeps the most
+      recent output, the artifact view reads only the first bytes of the file
+      and gives up with an error if the body stalls past a 30 s limit, and
+      both show a **truncated — download for the full output** note once
+      content past the cap has been dropped. The download button always
+      returns the whole file, and the JSON tree parses only the capped slice
   - Error messages (if any)
 - Click on an execution to expand and see full details. LangGraph runs show
   a per-node workflow status overlay (drawn natively from the graph's
@@ -455,12 +455,19 @@ full content either way.
 2. Confirm the action in the dialog
 3. The process status will update automatically
 
+The same confirmation dialog serves the process list and the process
+detail page, naming the run it is about to kill. A refused kill shows a
+**Kill failed** alert on the page or above the list — a run you may not
+kill and one you cannot see read alike, and the raw API message never
+appears.
+
 ### Retrying Processes
 
 A **Retry** button is available on the process list and on the process
 detail page for any process in a `FINISHED`, `FAILED`, or `KILLED` state.
 It calls `POST /api/v1/processes/{id}/retry` and navigates to the newly
-created process.
+created process. A refused retry shows a **Retry failed** alert the same
+way a refused kill does; the same holds for **Resume**.
 
 ### Runner details
 
@@ -1076,6 +1083,18 @@ warning.
 - Freshness is driven by SSE invalidation — check the browser
   console/network tab for a dropped or failing `/api/v1/stream/processes`
   connection
+- While the stream is failing but not yet dead, the banner shows a
+  "Reconnecting to live updates" notice without a **Reconnect** action
+- After 10 reconnect attempts (backing off up to 30 s) the stream gives
+  up: a banner at the top of every dashboard page says live updates have
+  stopped and offers **Reconnect**, which re-opens the stream. A stream
+  stopped by an expired session (401) ends dead without the **Reconnect**
+  action, and it never re-arms on its own — the sign-in flow owns that
+  recovery. Any other stopped stream also
+  re-arms on its own when the tab becomes visible again or the
+  browser comes back online; the three re-arm triggers share a 5 s minimum
+  interval, so a flapping connection or a click storm cannot multiply
+  connections
 - The process list and detail also poll every 30 s as a fallback, so a
   stale view resolves on its own within ~30 s even with a dead stream
   (a poll stops once the data it shows is terminal — the detail query on
@@ -1084,7 +1103,6 @@ warning.
   the list keeps its own 30 s poll even after its runs have all finished,
   so a run a continuation adds to the flow still shows up
 - Verify the Homer API is returning data correctly
-- Reload the page to force a fresh fetch if the SSE connection is stuck
 
 ### Port conflicts
 

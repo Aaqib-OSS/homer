@@ -89,8 +89,8 @@ agentdebug --config <config> <subcommand> [args] [options]
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `--config <path>` | Yes, except for `hash-password` | Homer app config file (app.yaml or app.json) |
-| `--env <path>` | No | `key=value` env file. Resolves `@SYSENV:` references in the **app config file** only (agent `env:` blocks resolve from the real process env); on `run` its values also apply as the highest-priority env override |
+| `--config <path>` | Yes, except for `hash-password` | Homer app config file, loaded under the server's rules: `.yaml` or `.json` only, at most 1 MiB, and no unknown keys |
+| `--env <path>` | No | `key=value` env file. Resolves `@SYSENV:` references in the **app config file** only (agent `env:` blocks resolve from the real process env); the names it supplies are still recorded for redaction; on `run` its values also apply as the highest-priority env override |
 
 ### Subcommands
 

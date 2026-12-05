@@ -100,6 +100,7 @@ internal val servicesModule =
                 agentsService = get(),
                 logger = get { parametersOf("homer.app.services.AgentFilesService") },
                 maxConfigFileBytes = appConfig.server.maxConfigFileBytes,
+                fileOperations = get(),
             )
         }
 

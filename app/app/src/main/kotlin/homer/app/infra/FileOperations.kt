@@ -14,11 +14,6 @@ interface FileOperations {
     fun fileSize(path: Path): Long
 
     /**
-     * Read the entire content of a file as text
-     */
-    fun readText(path: Path): String
-
-    /**
      * The text of a regular, single-link file of at most [maxBytes], or null when the file is
      * absent, linked, non-regular, larger than [maxBytes] or unreadable. Never reads past the bound.
      */

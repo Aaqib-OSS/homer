@@ -90,7 +90,8 @@ class AgentFilesServiceTest {
             val outsideFile = outside.resolve("secret.txt").also { Files.write(it, "leak".toByteArray()) }
             Files.createSymbolicLink(root.resolve("my_agent/link"), outsideFile)
             val res = service.read(name, "link")
-            assertIs<AgentFilesService.FileOpResult.BadRequest>(res)
+            val bad = assertIs<AgentFilesService.FileOpResult.BadRequest>(res)
+            assertFalse(bad.msg.contains("leak"), "the refusal must not carry the target's contents")
         } finally {
             outside.toFile().deleteRecursively()
         }

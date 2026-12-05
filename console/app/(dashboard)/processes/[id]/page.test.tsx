@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import fc from 'fast-check';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { HomerApiError } from '@/lib/api/client';
+import { API_REJECTED } from '@/lib/api/errors';
 import { parseProcessId } from '@/lib/utils/process';
 import { openAt, router } from '@/test/navigation';
 import ProcessDetailPage from './page';
@@ -57,8 +58,8 @@ vi.mock('@/components/processes/flow-section', () => ({
   },
 }));
 
-// The kill / retry / resume mutations the run-actions hook reads, so a test can
-// make one resolve, refuse, or assert the id it was called with.
+// The kill / retry / resume mutations the shared run-actions hook reads, so a test
+// can make one resolve, refuse, or assert the id it was called with.
 const mutations = vi.hoisted(() => ({
   kill: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
   retry: { mutateAsync: vi.fn(), isPending: false, isError: false, error: null as unknown },
@@ -404,6 +405,75 @@ describe('ProcessDetailPage execution ordering', () => {
     });
   });
 
+  describe('refused run actions', () => {
+    beforeEach(() => {
+      useProcessMock.mockReturnValue({ data: runningProcess });
+    });
+
+    // A run the caller may not kill and one it cannot see read alike (ADR-0038).
+    it.each([
+      ['Kill', 'kill'],
+      ['Retry', 'retry'],
+      ['Resume', 'resume'],
+    ] as const)('shows a refused %s as an alert naming the action', (action, key) => {
+      mutations[key].isError = true;
+      mutations[key].error = new HomerApiError('x', { status: 403, statusText: 'Forbidden' });
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(`${action} failed: ${API_REJECTED}`);
+    });
+
+    it('keeps the API error message, URL and token out of the alert', () => {
+      mutations.retry.isError = true;
+      mutations.retry.error = new HomerApiError('boom at /api/v1/retry/7?token=tok-secret', {
+        status: 500,
+        statusText: 'Internal Server Error',
+      });
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Retry failed: The API request failed with HTTP 500 Internal Server Error.');
+      expect(alert.textContent).not.toContain('tok-secret');
+    });
+  });
+
+  describe('kill flow from the Kill button', () => {
+    beforeEach(() => {
+      useProcessMock.mockReturnValue({ data: runningProcess });
+      useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });
+      flowUseProcessesMock.mockReturnValue({ data: undefined });
+    });
+
+    it('asks before killing and kills this run only on confirm', async () => {
+      mutations.kill.mutateAsync.mockResolvedValue(undefined);
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Kill process 7' }));
+      expect(screen.getByText(/kill process 7\?/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Kill Process' }));
+      await vi.waitFor(() => expect(mutations.kill.mutateAsync).toHaveBeenCalledWith(7));
+      // Closed on success, so a stale confirmation is not left open.
+      await vi.waitFor(() => expect(screen.queryByText('Confirm Kill Process')).toBeNull());
+    });
+
+    it('closes the dialog on a refused kill so the alert is readable', async () => {
+      const refusal = new HomerApiError('x', { status: 403, statusText: 'Forbidden' });
+      mutations.kill.mutateAsync.mockRejectedValue(refusal);
+      mutations.kill.isError = true;
+      mutations.kill.error = refusal;
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Kill process 7' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Kill Process' }));
+
+      await vi.waitFor(() => expect(mutations.kill.mutateAsync).toHaveBeenCalledWith(7));
+      await vi.waitFor(() => expect(screen.queryByText('Confirm Kill Process')).toBeNull());
+      expect(screen.getByRole('alert')).toHaveTextContent(`Kill failed: ${API_REJECTED}`);
+      log.mockRestore();
+    });
+  });
 });
 
 describe('ProcessDetailPage run actions', () => {

@@ -1,15 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import fc from 'fast-check';
-import {
-  useLlmEventStream,
-  clipLlmEvent,
-  boundedStringSize,
-  walkedStringSize,
-  MAX_LLM_EVENTS,
-  MAX_LLM_EVENT_CHARS,
-  MAX_LLM_BUFFER_CHARS,
-} from './streams';
+import { useLlmEventStream, MAX_LLM_EVENTS, MAX_LLM_EVENT_CHARS, MAX_LLM_BUFFER_CHARS } from './streams';
+import { clipLlmEvent, boundedStringSize, walkedStringSize } from './llm-clip';
 import type { LlmEvent } from '@/types/homer';
 
 interface CapturedHandlers {
@@ -75,7 +68,7 @@ function walkedJsonSize(value: unknown): number {
 describe('useLlmEventStream', () => {
   beforeEach(() => {
     openStreamMock.mockReset();
-    openStreamMock.mockReturnValue(closeMock);
+    openStreamMock.mockReturnValue({ close: closeMock, reconnect: vi.fn() });
     // RTL's auto-cleanup unmounts each test's hooks; without this, stale close
     // calls carry over and an assertion on the spy passes vacuously.
     closeMock.mockClear();
