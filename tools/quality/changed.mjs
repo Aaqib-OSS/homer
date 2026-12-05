@@ -383,6 +383,16 @@ function tool(consoleDir, name, args) {
   return { name, status: result.error ? -1 : result.status, stdout: result.stdout ?? '' };
 }
 
+/**
+ * Refuses a console run on a checkout without `console/node_modules`: every console step spawns from there, and the
+ * missing directory surfaces as an opaque tool error. `exists` replaces the filesystem check, for tests.
+ */
+export function requireConsoleModules(root, exists = fs.existsSync) {
+  if (!exists(path.join(root, 'console', 'node_modules'))) {
+    throw new Error('console/node_modules is missing: run `npm ci` in console/');
+  }
+}
+
 function consoleChecks(ctx) {
   const { root, changed, selected, report } = ctx;
   if (!ctx.only) consoleBuild(ctx);
@@ -476,6 +486,8 @@ export function main(argv) {
   if (files.length === 0) return `${head}\n`;
   const { checks } = readJson(path.join(import.meta.dirname, 'checks.json'));
   const selected = selectChecks(files, checks, options.only);
+  // Before any spawn: a missing console/node_modules otherwise reads as a tool error deep in the logs.
+  if (files.some((f) => CONSOLE.test(f))) requireConsoleModules(root);
   const changed = changedLinesOf(base, root);
   fs.mkdirSync(OUT, { recursive: true });
   const found = new Map();
