@@ -88,8 +88,8 @@ internal suspend fun resolveParentProcessHeader(
                 "Invalid ${HomerHeaders.PARENT_PROCESS_ID} header. Must be a positive integer",
                 HttpStatusCode.BadRequest,
             )
-    val parent = processManager.getProcessInfo(parentId)
-    if (parent == null || !authorizer.canSee(call.principalName(), parent.owner, parent.agentName)) {
+    val parent = authorizedProcess(processManager, authorizer, call.principalName(), parentId, ProcessAccess.SEE)
+    if (parent == null) {
         throw QueryParamValidationException("Parent process $parentId not found", HttpStatusCode.UnprocessableEntity)
     }
     return parent

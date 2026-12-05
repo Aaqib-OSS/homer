@@ -43,8 +43,8 @@ import kotlin.test.assertFailsWith
 
 /**
  * The `RunRoutes` endpoints: `POST /agent/{agentName}` and `POST /processes/{id}/retry` through the
- * real [apiV1Routes], including the shutdown drain's `503` (ADR-0102), and [langGraphThreadToResume],
- * the LangGraph preconditions of `POST /api/v1/processes/{id}/resume`.
+ * real [apiV1Routes], including the shutdown drain's `503` (ADR-0102), and the LangGraph state and
+ * preconditions of `GET /processes/{id}/langgraph` and `POST /processes/{id}/resume`.
  */
 class RunRoutesTest : ApiRouteTestBase() {
     private val source = ProcessInfo(id = 7, status = ProcessStatus.FAILED, agentName = "graph")
@@ -268,7 +268,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             val response = client.post("/api/v1/processes/not-a-number/retry")
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
-            assertEquals("Invalid process id", response.errorMsg())
+            assertEquals("Invalid process ID", response.errorMsg())
         }
 
     @Test
@@ -280,7 +280,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             val response = client.post("/api/v1/processes/999/retry")
 
             assertEquals(HttpStatusCode.NotFound, response.status)
-            assertEquals("Process 999 not found", response.errorMsg())
+            assertEquals("Process not found", response.errorMsg())
         }
 
     @Test
@@ -366,5 +366,43 @@ class RunRoutesTest : ApiRouteTestBase() {
                 )
             }
             coVerify { mockProcessExecutor.execute(fakeProcess, any()) }
+        }
+
+    @Test
+    fun `POST retry reads the source row once, the RETRY grant answering from the loaded row`() =
+        testApplication {
+            val mockProcessFactory = mockk<ProcessFactory>()
+            val mockProcessExecutor = mockk<ProcessExecutor>()
+            val sourceProcess =
+                ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", inputParams = emptyMap())
+            coEvery { mockProcessManager.getProcessInfo(42) } returns sourceProcess
+            every { mockAgentsService.agents } returns
+                mapOf("deploy" to AgentFixtures.simpleAgent(name = "deploy"))
+            every { mockProcessFactory.create(any()) } returns mockk<Process>(relaxed = true)
+            coEvery { mockProcessExecutor.execute(any<Process>(), any()) } returns ProcessCreationResult(processId = 99)
+            mountWithServiceMocks { stubRunDeps(mockProcessFactory, mockProcessExecutor) }
+
+            val response = client.post("/api/v1/processes/42/retry")
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            // The RETRY grant answers from the row replaySource already loaded; a second read would
+            // re-decode the run's history and executions blobs on every retry (ADR-0020).
+            coVerify(exactly = 1) { mockProcessManager.getProcessInfo(42) }
+        }
+
+    // ========== GET /processes/{id}/langgraph Tests ==========
+
+    @Test
+    fun `GET langgraph answers a visible run whose agent still exists but has no run state 404`() =
+        testApplication {
+            coEvery { mockProcessManager.getProcessInfo(7) } returns source
+            every { mockAgentsService.agents } returns mapOf("graph" to langGraphAgent)
+            coEvery { service.status(source, langGraphAgent, false) } returns null
+            mountWithServiceMocks { every { langGraphRunStatusService } returns service }
+
+            val response = client.get("/api/v1/processes/7/langgraph")
+
+            assertEquals(HttpStatusCode.NotFound, response.status)
+            assertEquals("Process 7 has no LangGraph run state", response.errorMsg())
         }
 }
