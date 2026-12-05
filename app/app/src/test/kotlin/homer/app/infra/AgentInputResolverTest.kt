@@ -7,6 +7,7 @@ import homer.app.exceptions.PayloadSchemaValidationException
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.exceptions.ValidationException
 import homer.app.fixtures.AgentFixtures
+import homer.app.infra.AgentInputResolver.InputResolutionRequest
 import homer.app.models.Agent
 import homer.app.models.Param
 import homer.app.models.ParamSource
@@ -26,6 +27,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.ParametersBuilder
 import io.ktor.http.contentType
+import io.ktor.http.headersOf
 import io.ktor.http.parametersOf
 import io.ktor.server.application.install
 import io.ktor.server.response.respond
@@ -84,7 +86,12 @@ class AgentInputResolverTest {
         enforceRequired: Boolean = true,
     ): Map<String, String> =
         runBlocking {
-            resolver.resolve(HttpMethod.Get, query, Headers.Empty, { error("body read for a query-only agent") }, agent, enforceRequired)
+            resolver.resolve(
+                HttpMethod.Get,
+                Headers.Empty,
+                { error("body read for a query-only agent") },
+                InputResolutionRequest(agent, query, { name -> Headers.Empty[name] }, enforceRequired),
+            )
         }
 
     // Helper function to create an agent with query params configuration
@@ -121,11 +128,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertTrue(result.isEmpty())
@@ -138,11 +142,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertTrue(result.isEmpty())
@@ -155,11 +156,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertTrue(result.isEmpty())
@@ -172,11 +170,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("name" to "value"), result)
@@ -189,11 +184,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("count" to "42"), result)
@@ -206,11 +198,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("description" to "some text with spaces"), result)
@@ -238,11 +227,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(
@@ -262,7 +248,10 @@ class AgentInputResolverTest {
 
         val exception =
             assertThrows<QueryParamValidationException> {
-                resolver.resolveDebug(queryParams = params, bodyJson = null, headers = emptyMap(), agent = agent, enforceRequired = true)
+                resolver.resolveDebug(
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
+                    bodyJson = null,
+                )
             }
 
         assertEquals("Parameter 'required' is missing", exception.message)
@@ -277,7 +266,10 @@ class AgentInputResolverTest {
 
         val exception =
             assertThrows<QueryParamValidationException> {
-                resolver.resolveDebug(queryParams = params, bodyJson = null, headers = emptyMap(), agent = agent, enforceRequired = true)
+                resolver.resolveDebug(
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
+                    bodyJson = null,
+                )
             }
 
         assertEquals("Parameter 'count' is not valid NUMBER", exception.message)
@@ -292,7 +284,10 @@ class AgentInputResolverTest {
 
         val exception =
             assertThrows<QueryParamValidationException> {
-                resolver.resolveDebug(queryParams = params, bodyJson = null, headers = emptyMap(), agent = agent, enforceRequired = true)
+                resolver.resolveDebug(
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
+                    bodyJson = null,
+                )
             }
 
         assertEquals("Parameter 'name' is not valid STRING", exception.message)
@@ -307,11 +302,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("name" to ""), result)
@@ -324,11 +316,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("count" to "0"), result)
@@ -341,11 +330,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("offset" to "-42"), result)
@@ -359,11 +345,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("description" to multilineText), result)
@@ -376,7 +359,10 @@ class AgentInputResolverTest {
 
         val exception =
             assertThrows<QueryParamValidationException> {
-                resolver.resolveDebug(queryParams = params, bodyJson = null, headers = emptyMap(), agent = agent, enforceRequired = true)
+                resolver.resolveDebug(
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
+                    bodyJson = null,
+                )
             }
 
         assertEquals("Parameter 'count' is not valid NUMBER", exception.message)
@@ -397,7 +383,10 @@ class AgentInputResolverTest {
 
         val exception =
             assertThrows<QueryParamValidationException> {
-                resolver.resolveDebug(queryParams = params, bodyJson = null, headers = emptyMap(), agent = agent, enforceRequired = true)
+                resolver.resolveDebug(
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
+                    bodyJson = null,
+                )
             }
 
         assertEquals("Parameter 'param2' is missing", exception.message)
@@ -413,11 +402,14 @@ class AgentInputResolverTest {
         val e =
             assertThrows<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    queryParams = parametersOf("limit", "not-a-number"),
+                    request =
+                        InputResolutionRequest.fromHeaderMap(
+                            agent,
+                            parametersOf("limit", "not-a-number"),
+                            emptyMap(),
+                            enforceRequired = true,
+                        ),
                     bodyJson = null,
-                    headers = emptyMap(),
-                    agent = agent,
-                    enforceRequired = true,
                 )
             }
         assertEquals("limit", e.paramName)
@@ -429,7 +421,11 @@ class AgentInputResolverTest {
             bodyAgent(
                 Param(paramName = "limit", envName = "LIMIT", type = ParamType.NUMBER, required = false),
             )
-        val result = resolver.resolveDebug(Parameters.Empty, null, emptyMap(), agent, enforceRequired = true)
+        val result =
+            resolver.resolveDebug(
+                request = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, emptyMap(), enforceRequired = true),
+                bodyJson = null,
+            )
         assertTrue(result.isEmpty())
     }
 
@@ -446,7 +442,16 @@ class AgentInputResolverTest {
                 ),
             )
         assertThrows<QueryParamValidationException> {
-            resolver.resolveDebug(parametersOf("config", """{"other":1}"""), null, emptyMap(), agent, enforceRequired = true)
+            resolver.resolveDebug(
+                request =
+                    InputResolutionRequest.fromHeaderMap(
+                        agent,
+                        parametersOf("config", """{"other":1}"""),
+                        emptyMap(),
+                        enforceRequired = true,
+                    ),
+                bodyJson = null,
+            )
         }
     }
 
@@ -468,11 +473,14 @@ class AgentInputResolverTest {
         assertTimeoutPreemptively(Duration.ofSeconds(30)) {
             assertThrows<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    parametersOf("config", """{"v":"${"a".repeat(32)}"}"""),
-                    null,
-                    emptyMap(),
-                    agent,
-                    enforceRequired = true,
+                    request =
+                        InputResolutionRequest.fromHeaderMap(
+                            agent,
+                            parametersOf("config", """{"v":"${"a".repeat(32)}"}"""),
+                            emptyMap(),
+                            enforceRequired = true,
+                        ),
+                    bodyJson = null,
                 )
             }
         }
@@ -500,11 +508,14 @@ class AgentInputResolverTest {
             assertTimeoutPreemptively(Duration.ofSeconds(30)) {
                 assertThrows<QueryParamValidationException> {
                     resolver.resolveDebug(
-                        createParameters(mapOf("config" to """{"id":"alpha"}""")),
-                        null,
-                        emptyMap(),
-                        agent,
-                        enforceRequired = true,
+                        request =
+                            InputResolutionRequest.fromHeaderMap(
+                                agent,
+                                createParameters(mapOf("config" to """{"id":"alpha"}""")),
+                                emptyMap(),
+                                enforceRequired = true,
+                            ),
+                        bodyJson = null,
                     )
                 }
             }
@@ -545,11 +556,14 @@ class AgentInputResolverTest {
             assertTimeoutPreemptively(Duration.ofSeconds(30)) {
                 val result =
                     resolver.resolveDebug(
-                        createParameters(mapOf("config" to """{"id":"alpha"}""", "tag" to """{"id":"beta"}""")),
-                        null,
-                        emptyMap(),
-                        agent,
-                        enforceRequired = false,
+                        request =
+                            InputResolutionRequest.fromHeaderMap(
+                                agent,
+                                createParameters(mapOf("config" to """{"id":"alpha"}""", "tag" to """{"id":"beta"}""")),
+                                emptyMap(),
+                                enforceRequired = false,
+                            ),
+                        bodyJson = null,
                     )
 
                 assertFalse(result.containsKey("CONFIG"), "the shed input's value must be dropped")
@@ -617,7 +631,11 @@ class AgentInputResolverTest {
             bodyAgent(
                 Param(paramName = "limit", envName = "LIMIT", type = ParamType.NUMBER, required = false),
             )
-        val result = resolver.resolveDebug(parametersOf("limit", "nope"), null, emptyMap(), agent, enforceRequired = false)
+        val result =
+            resolver.resolveDebug(
+                request = InputResolutionRequest.fromHeaderMap(agent, parametersOf("limit", "nope"), emptyMap(), enforceRequired = false),
+                bodyJson = null,
+            )
         assertTrue(result.isEmpty())
     }
 
@@ -667,11 +685,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = false),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = false,
             )
 
         assertTrue(result.isEmpty())
@@ -691,11 +706,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = false),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = false,
             )
 
         assertEquals(mapOf("A" to "hello"), result)
@@ -917,7 +929,14 @@ class AgentInputResolverTest {
 
         val thrown =
             assertThrows<QueryParamValidationException> {
-                runBlocking { resolver.resolve(HttpMethod.Post, Parameters.Empty, headers, { """{"user":"alice"}""" }, agent) }
+                runBlocking {
+                    resolver.resolve(
+                        HttpMethod.Post,
+                        headers,
+                        { """{"user":"alice"}""" },
+                        InputResolutionRequest(agent, Parameters.Empty, { name -> headers[name] }, enforceRequired = true),
+                    )
+                }
             }
 
         assertEquals("Invalid Content-Type header: 'application'", thrown.message)
@@ -1295,10 +1314,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = Parameters.Empty,
+                request = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, emptyMap()),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
             )
 
         assertTrue(result.isEmpty())
@@ -1318,10 +1335,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = createParameters(mapOf("q" to "hi")),
+                request = InputResolutionRequest.fromHeaderMap(agent, createParameters(mapOf("q" to "hi")), mapOf("X-Trace-Id" to "abc")),
                 bodyJson = buildJsonObject { put("user", "alice") },
-                headers = mapOf("X-Trace-Id" to "abc"),
-                agent = agent,
             )
 
         assertEquals(mapOf("Q" to "hi", "USER" to "alice", "TRACE" to "abc"), result)
@@ -1340,13 +1355,28 @@ class AgentInputResolverTest {
         // Caller sends the header lower-cased; the param spec is in PascalCase.
         val result =
             resolver.resolveDebug(
-                queryParams = Parameters.Empty,
+                request = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, mapOf("x-trace-id" to "abc")),
                 bodyJson = null,
-                headers = mapOf("x-trace-id" to "abc"),
-                agent = agent,
             )
 
         assertEquals(mapOf("TRACE" to "abc"), result)
+    }
+
+    @Test
+    fun `fromHeaderMap lower-cases a plain header map, the HTTP origin keeps Headers semantics`() {
+        val agent =
+            AgentFixtures.simpleAgent().copy(
+                inputs = listOf(Param("X-Trace-Id", "TRACE", ParamSource.HEADER, ParamType.STRING)),
+            )
+
+        // A plain map is case-sensitive; the factory's lower-cased index is what makes the debug origin match.
+        val debug = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, mapOf("x-trace-id" to "abc"))
+        assertEquals("abc", debug.headerLookup("X-Trace-Id"))
+
+        // The HTTP origin keeps its own Headers lookup, whose semantics are already case-insensitive.
+        val headers = headersOf("x-trace-id", "abc")
+        val http = InputResolutionRequest(agent, Parameters.Empty, { name -> headers[name] }, enforceRequired = true)
+        assertEquals("abc", http.headerLookup("X-Trace-Id"))
     }
 
     @Test
@@ -1361,10 +1391,8 @@ class AgentInputResolverTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = Parameters.Empty,
+                request = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, emptyMap()),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
             )
 
         assertTrue(result.isEmpty())
@@ -1465,10 +1493,8 @@ class AgentInputResolverTest {
         val agent = AgentFixtures.simpleAgent().copy(inputs = null, inputSchema = deploySchema)
         assertThrows<PayloadSchemaValidationException> {
             resolver.resolveDebug(
-                queryParams = Parameters.Empty,
+                request = InputResolutionRequest.fromHeaderMap(agent, Parameters.Empty, emptyMap()),
                 bodyJson = schemaObj("""{"wrong":"x"}"""),
-                headers = emptyMap(),
-                agent = agent,
             )
         }
     }
@@ -1681,11 +1707,14 @@ class AgentInputResolverTest {
         val agent = bodyAgent(Param(paramName = "msg", type = ParamType.STR))
         val result =
             resolver.resolveDebug(
-                queryParams = parametersOf("msg", "hello world"),
+                request =
+                    InputResolutionRequest.fromHeaderMap(
+                        agent,
+                        parametersOf("msg", "hello world"),
+                        emptyMap(),
+                        enforceRequired = true,
+                    ),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         assertEquals("hello world", result["msg"])
     }
@@ -1698,11 +1727,8 @@ class AgentInputResolverTest {
             )
         val result =
             resolver.resolveDebug(
-                queryParams = parametersOf(),
+                request = InputResolutionRequest.fromHeaderMap(agent, parametersOf(), emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         assertEquals("10", result["count"])
     }
@@ -1715,11 +1741,8 @@ class AgentInputResolverTest {
             )
         val result =
             resolver.resolveDebug(
-                queryParams = parametersOf("count", "3"),
+                request = InputResolutionRequest.fromHeaderMap(agent, parametersOf("count", "3"), emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         assertEquals("3", result["count"])
     }
@@ -1739,11 +1762,8 @@ class AgentInputResolverTest {
         val agent = bodyAgent(Param(paramName = "flag", type = ParamType.BOOL, required = false))
         val result =
             resolver.resolveDebug(
-                queryParams = parametersOf("flag", "TRUE"),
+                request = InputResolutionRequest.fromHeaderMap(agent, parametersOf("flag", "TRUE"), emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         assertEquals("true", result["flag"])
     }
@@ -1757,11 +1777,14 @@ class AgentInputResolverTest {
         val e =
             assertFailsWith<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    queryParams = parametersOf("environment", "qa"),
+                    request =
+                        InputResolutionRequest.fromHeaderMap(
+                            agent,
+                            parametersOf("environment", "qa"),
+                            emptyMap(),
+                            enforceRequired = true,
+                        ),
                     bodyJson = null,
-                    headers = emptyMap(),
-                    agent = agent,
-                    enforceRequired = true,
                 )
             }
         assertTrue(e.message!!.contains("must be one of [dev, staging, prod]"))

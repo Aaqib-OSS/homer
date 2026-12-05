@@ -6,6 +6,7 @@ import homer.app.SpanAttributes
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.executors.RunSpec
 import homer.app.infra.AgentInputResolver
+import homer.app.infra.AgentInputResolver.InputResolutionRequest
 import homer.app.infra.ReservedEnvNames
 import homer.app.infra.langfuseTraceTags
 import homer.app.infra.stampLangfuseTrace
@@ -71,10 +72,15 @@ internal suspend fun AgentInputResolver.resolve(
 ): Map<String, String> =
     resolve(
         method = call.request.httpMethod,
-        queryParameters = call.request.queryParameters,
         headers = call.request.headers,
         readBody = { call.receiveText() },
-        agent = agent,
+        request =
+            InputResolutionRequest(
+                agent = agent,
+                queryParameters = call.request.queryParameters,
+                headerLookup = { name -> call.request.headers[name] },
+                enforceRequired = true,
+            ),
     )
 
 /**
@@ -188,11 +194,14 @@ private fun resolveDebugParams(
     val builder = ParametersBuilder()
     req.queryParams.forEach { (k, v) -> builder.append(k, v) }
     return agentInputResolver.resolveDebug(
-        queryParams = builder.build(),
+        request =
+            InputResolutionRequest.fromHeaderMap(
+                agent = agent,
+                queryParameters = builder.build(),
+                headers = req.headers,
+                enforceRequired = false,
+            ),
         bodyJson = req.body,
-        headers = req.headers,
-        agent = agent,
-        enforceRequired = false,
     )
 }
 

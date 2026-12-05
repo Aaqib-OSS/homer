@@ -53,9 +53,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleRetry] and [handleResume]
- * — mounted on a bare route over a real [AgentRunStarter]: input resolution and schema validation,
- * the invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
+ * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleAgentDebug], [handleRetry]
+ * and [handleResume] — mounted on a bare route over a real [AgentRunStarter]: input resolution and schema
+ * validation, the invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
  */
 class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentExecution Tests (with the retry / resume cost-cap preflight) ==========
@@ -958,5 +958,57 @@ class RunHandlersTest : ApiRouteTestBase() {
                 }
 
             assertNotEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        }
+
+    // ========== handleAgentDebug Tests ==========
+
+    @Test
+    fun `debug resolves a required BODY input through the request object`() =
+        testApplication {
+            val agent =
+                Agent(
+                    name = "debug_agent",
+                    commands = listOf(Command.Cmd(cmd = listOf("echo", "ok"), timeout = 60)),
+                    inputs =
+                        listOf(
+                            Param(
+                                paramName = "user",
+                                envName = "USER",
+                                src = ParamSource.BODY,
+                                type = ParamType.STRING,
+                                required = true,
+                            ),
+                        ),
+                )
+            val mockProcessFactory = mockk<ProcessFactory>(relaxed = true)
+            val mockProcessExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { mockProcessExecutor.execute(any(), any()) } returns ProcessCreationResult(7)
+
+            application {
+                install(ContentNegotiation) {
+                    json(apiJson)
+                }
+                configureStatusPages()
+                routing {
+                    post("/api/v1/agents/{agentName}/debug") {
+                        DirectStartDeps(
+                            serverId = "test-server",
+                            agentInputResolver = AgentInputResolver(),
+                            telemetryService = mockTelemetryService,
+                            processFactory = mockProcessFactory,
+                            processExecutor = mockProcessExecutor,
+                            maintenanceModeService = mockk(relaxed = true),
+                        ).handleAgentDebug(call, agent)
+                    }
+                }
+            }
+
+            val response =
+                client.post("/api/v1/agents/debug_agent/debug") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"commandIndex":0,"body":{"user":"alice"}}""")
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
         }
 }
