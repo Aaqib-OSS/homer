@@ -368,6 +368,28 @@ class RunRoutesTest : ApiRouteTestBase() {
             coVerify { mockProcessExecutor.execute(fakeProcess, any()) }
         }
 
+    @Test
+    fun `POST retry reads the source row once, the RETRY grant answering from the loaded row`() =
+        testApplication {
+            val mockProcessFactory = mockk<ProcessFactory>()
+            val mockProcessExecutor = mockk<ProcessExecutor>()
+            val sourceProcess =
+                ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", inputParams = emptyMap())
+            coEvery { mockProcessManager.getProcessInfo(42) } returns sourceProcess
+            every { mockAgentsService.agents } returns
+                mapOf("deploy" to AgentFixtures.simpleAgent(name = "deploy"))
+            every { mockProcessFactory.create(any()) } returns mockk<Process>(relaxed = true)
+            coEvery { mockProcessExecutor.execute(any<Process>(), any()) } returns ProcessCreationResult(processId = 99)
+            mountWithServiceMocks { stubRunDeps(mockProcessFactory, mockProcessExecutor) }
+
+            val response = client.post("/api/v1/processes/42/retry")
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            // The RETRY grant answers from the row replaySource already loaded; a second read would
+            // re-decode the run's history and executions blobs on every retry (ADR-0020).
+            coVerify(exactly = 1) { mockProcessManager.getProcessInfo(42) }
+        }
+
     // ========== GET /processes/{id}/langgraph Tests ==========
 
     @Test

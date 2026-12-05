@@ -167,7 +167,8 @@ private suspend fun RunRouteDeps.replayableAgent(
         call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Agent '${sourceProcess.agentName}' no longer exists"))
         return null
     }
-    if (authorizedProcess(processManager, authorizer, call.principalName(), sourceProcess.id, ProcessAccess.RETRY) == null) {
+    // The RETRY grant answers from the row replaySource already loaded; re-reading it is pure decode cost (ADR-0020).
+    if (!authorizer.canRetry(call.principalName(), sourceProcess.owner, sourceProcess.agentName)) {
         call.respondProcessNotFound()
         return null
     }
