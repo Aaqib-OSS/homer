@@ -299,9 +299,9 @@ export const MAX_LLM_EVENTS = 5000;
 // not bound memory; bound each event and the buffer total. See ADR-0070.
 export const MAX_LLM_BUFFER_CHARS = 16 * 1024 * 1024;
 
-// Event clipping and its in-place size measurement live in ./llm-clip; the
-// per-event cap is re-exported here so the stream's caps keep one home.
-export { MAX_LLM_EVENT_CHARS, boundedStringSize, walkedStringSize, clipLlmEvent } from './llm-clip';
+// Event clipping and its in-place size measurement live in ./llm-clip; only the
+// per-event cap is re-exported here, so the stream's caps keep one home.
+export { MAX_LLM_EVENT_CHARS } from './llm-clip';
 
 // CWE-400: the raw log is attacker-controlled too, so it gets the same pair of
 // caps — one chunk, and the whole tail kept in the tab. See ADR-0047, ADR-0070.

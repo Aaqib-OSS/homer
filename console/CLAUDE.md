@@ -60,6 +60,7 @@ lib/
   api/queries.ts                    # React Query hooks + queryKeys registry
   api/sse.ts                        # openStream(path, handlers) SSE primitive
   api/streams.ts                    # useProcessStatusStream / useAgentReloadStream / useProcessLogStream / useLlmEventStream
+  api/llm-clip.ts                   # clipLlmEvent + in-place event size measurement; per-event cap re-exported from streams.ts
   api/bounded-body.ts               # readCappedBody: capped, UTF-8-safe body read
   api/process-filters.ts            # processFilterParams: process-list filters
   auth/auth-context.tsx             # login/logout/switchInstance; probes the active instance
