@@ -213,7 +213,7 @@ class ProcessExecutorTest {
                     maxSize = 4,
                 )
             // Recorded once, reading the current inputs at call time: re-recording a stub per
-            // checkAll iteration on the shared mock intermittently breaks MockK's recorder.
+            // checkAll iteration on the shared mock intermittently breaks MockK's recorder (W-025).
             var inputs: Map<String, String> = emptyMap()
             every { mockProcess.queryParams } answers { inputs }
             coEvery { mockProcess.execute(any(), any()) } just Runs
