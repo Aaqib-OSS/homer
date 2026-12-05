@@ -115,6 +115,19 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    fun `route handlers start runs through the service layer`() {
+        val violations =
+            Sources.appMain.files
+                .filter { file -> file.packagee?.name?.startsWith("homer.app.routes") == true }
+                .flatMap { file ->
+                    file.imports
+                        .filter { import -> import.name in RUN_CREATION_TYPES }
+                        .map { violation(it, "routes/ imports ${it.name}; start the run through AgentRunStarter") }
+                }
+        assertNoViolations("Route handlers start runs through the service layer (app/CLAUDE.md \"Layered architecture\")", violations)
+    }
+
+    @Test
     fun `response DTOs live in the models package`() {
         val violations =
             Sources.appMain
@@ -211,6 +224,9 @@ class ArchitectureRulesTest {
 
         /** The `homer.app.infra` unit names that need a property-based test. */
         val PROPERTY_TESTED_SUFFIXES = listOf("Parser", "Validator", "Builder")
+
+        /** The run-creation types `routes/` reaches only through the service layer. ADR-0092. */
+        val RUN_CREATION_TYPES = listOf("homer.app.executors.ProcessFactory", "homer.app.executors.ProcessExecutor")
 
         const val KOTEST_PROPERTY = "io.kotest.property"
 

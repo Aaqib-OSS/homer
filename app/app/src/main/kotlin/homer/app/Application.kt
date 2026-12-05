@@ -469,8 +469,6 @@ private fun Application.apiDeps(
         agentRunStarter = get(),
         mcpToolFactory = get(),
         telemetryService = get(),
-        processFactory = get(),
-        processExecutor = get(),
         artifactService = get(),
         fileOperations = get(),
         cronSchedulerService = background.cronSchedulerService,

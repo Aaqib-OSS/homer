@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Changed: debug runs take the cost cap** — A debug run over the agent's cap is refused with `429` instead of spending past it. See [ADR-0007](docs/adr/0007-cost-meter-as-in-memory-soft-throttle.md).
+- **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.
+- **Security: reads of run-written stderr summaries and result files are bounded** — A run's stderr summary, result files and agent-directory files go through the descriptor-checked bounded read, so a linked or over-cap file is refused instead of loading unbounded bytes onto the server heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+
 ### Console
 
 - **Fixed: very large logs and artifacts now show a truncated tail** — The live log view keeps only a bounded tail of the most recent output, the artifact view the first bytes of the file (and gives up if the read stalls past 30 s), and both say so, while the download still returns the full file (CWE-400). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
