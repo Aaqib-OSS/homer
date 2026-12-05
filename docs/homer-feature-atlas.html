@@ -3429,7 +3429,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
         <article class="f">
           <h3>Process detail <span class="where">console</span></h3>
           <p>Status timeline, executions in run order with exit icons and durations, stdout/stderr viewers with a Live
-            badge, artifact downloads, and Kill / Retry actions. A run that failed before it started shows its stored
+            badge, artifact downloads, and Kill / Retry actions. The live log tail keeps only the most recent output,
+            the artifact view the first bytes of the file, and both show a <strong>truncated — download for the full
+            output</strong> note once content past the cap has been dropped; the download still returns the whole file.
+            A run that failed before it started shows its stored
             reason in a <strong>Failed before it started</strong> panel below the header. The header shows the run's
             subject tags as chips and its
             cost — taken from the ledger through the status API, so it is still there after the artifacts are purged —

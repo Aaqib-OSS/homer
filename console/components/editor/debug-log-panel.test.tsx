@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
-type LogState = { content: string; ended: boolean };
+type LogState = { content: string; ended: boolean; truncated?: boolean };
 const logStream = vi.hoisted(() => ({
   byStream: {} as Record<string, LogState>,
   calls: [] as unknown[],
 }));
 
-vi.mock('@/lib/api/streams', () => ({
+vi.mock('@/lib/api/streams', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/streams')>()),
   useProcessLogStream: (options: { stream: string }) => {
     logStream.calls.push(options);
     return logStream.byStream[options.stream];
@@ -62,6 +63,13 @@ describe('DebugLogPanel', () => {
     render(<DebugLogPanel processId={1} commandIndex={0} onClose={vi.fn()} />);
     expect(pane('stdout')).toHaveTextContent('hello world');
     expect(pane('stdout')).not.toHaveTextContent('Waiting for output...');
+  });
+
+  it('notes a capped tail, and only on the stream it happened on', () => {
+    logStream.byStream.out = { content: 'tail', ended: false, truncated: true };
+    render(<DebugLogPanel processId={1} commandIndex={0} onClose={vi.fn()} />);
+    expect(pane('stdout')).toHaveTextContent('truncated — download for the full output');
+    expect(pane('stderr')).not.toHaveTextContent('truncated');
   });
 
   it('calls onClose from the close button', () => {
