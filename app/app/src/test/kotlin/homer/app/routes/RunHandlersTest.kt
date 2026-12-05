@@ -1051,12 +1051,13 @@ class RunHandlersTest : ApiRouteTestBase() {
                 routing {
                     post("/api/v1/agents/{agentName}/debug") {
                         DirectStartDeps(
-                            serverId = "test-server",
                             agentInputResolver = AgentInputResolver(),
-                            telemetryService = mockTelemetryService,
-                            processFactory = mockProcessFactory,
-                            processExecutor = mockProcessExecutor,
-                            maintenanceModeService = mockk(relaxed = true),
+                            agentRunStarter =
+                                routeAgentRunStarter(
+                                    processFactory = mockProcessFactory,
+                                    processExecutor = mockProcessExecutor,
+                                    telemetryService = mockTelemetryService,
+                                ),
                         ).handleAgentDebug(call, agent)
                     }
                 }
