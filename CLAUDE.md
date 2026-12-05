@@ -242,6 +242,9 @@ design document.
   (§9); deep `Why:` lives in the commit body.
 - Breaking changes use `**BREAKING: <title>**` instead of the normal
   category prefix.
+- `[Unreleased]` is checked by `site/scripts/changelog-format.test.mjs`:
+  subsection, form, at most 300 characters, one sentence, `docs/adr/` links
+  only.
 
 Examples:
 
