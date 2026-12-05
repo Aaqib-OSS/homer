@@ -188,6 +188,8 @@ tasks.test {
             repoRoot.resolve(".github/pull_request_template.md"),
             repoRoot.resolve("app/AGENT.md"),
             repoRoot.resolve("app/SERVER.md"),
+            // ApiEndpointDocsTest reads it (the endpoint doc-sync backstop).
+            repoRoot.resolve("app/README.md"),
             repoRoot.resolve("README.md"),
             repoRoot.resolve("DOCKER.md"),
             repoRoot.resolve("CHANGELOG.md"),

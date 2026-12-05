@@ -291,8 +291,8 @@ Output:
 | GET | `/mcp` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Any authenticated caller (open under `unsecured`) |
 | DELETE | `/mcp` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Any authenticated caller (open under `unsecured`) |
 | POST | `/mcp/questions` | MCP question tools (`ask_user`, `check_answer`, `ask_user_and_wait`, `ask_and_dispatch`, `ask_and_dispatch_group`) and `check_messages` for the running command's Claude process. Only mounted when `server.mcp.enabled`. See [MCP question tools](#mcp-question-tools). | Callback token (`HMR_CALLBACK_TOKEN`) |
-| GET | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Callback token (`HMR_CALLBACK_TOKEN`) |
-| DELETE | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Callback token (`HMR_CALLBACK_TOKEN`) |
+| GET | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | None — always `405`, the endpoint is POST-only |
+| DELETE | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | None — always `405`, the endpoint is POST-only |
 
 ### `GET /api/v1/status/all`
 
