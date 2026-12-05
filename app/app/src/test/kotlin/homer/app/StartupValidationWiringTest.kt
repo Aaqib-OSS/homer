@@ -317,7 +317,7 @@ class StartupValidationWiringTest {
             {
               "agentsSearchPath": "${agentsDir.absolutePath}",
               "workspaceRootPath": "${workspaceDir.absolutePath}",
-              "databasePath": "homer.db",
+              "databasePath": "${File(workspaceDir, "homer.db").absolutePath}",
               "server": {
                 "apiAuth": {
                   "type": "combined",
