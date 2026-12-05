@@ -9,7 +9,7 @@ description = "README.md API reference curl example: placeholder bearer token"
 targetRules = ["curl-auth-header"]
 condition = "AND"
 paths = ['''^app/README\.md$''']
-regexes = ['''^your-token-here$''']
+regexes = ['''^(your-token|your-token-here)$''']
 
 [[allowlists]]
 description = "SERVER.md API reference curl examples: placeholder bearer tokens"

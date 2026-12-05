@@ -64,7 +64,7 @@ app/src/test/resources/          logback-test.xml (console-only, so tests never 
 ```
 
 Fixtures are inline `"""…"""` strings, except `claude/` (real CLI captures named for the CLI's
-`major.minor` — patch-qualified, e.g. `cli-2.1.318-stream.jsonl`, when a `major.minor` name is taken
+`major.minor` — patch-qualified, e.g. `cli-2.1.318-stream.jsonl`, when that name is taken
 — scrubbed to `test-*`) and `llm/<id>/` (one directory per harness; Codex and opencode written from
 their documented JSON schemas, ADR-0070); a CLI bump adds a capture, never edits an inline string
 ([ADR-0057](../docs/adr/0057-claude-output-modelled-only-where-read.md)). Property-based tests use
@@ -185,9 +185,9 @@ Streams, `HOMER_LOG_LEVEL` and `HOMER_LOG_DIR` are documented in [`SERVER.md`](S
 1. Add the route in the matching per-resource `routes/` file (e.g. `ProcessRoutes.kt` for a secured `/api/v1` process endpoint; a new resource gets its own `Route.xxxRoutes(deps)` file, mounted from `apiV1Routes` in `SecuredRoutes.kt`), in the handleXxx pattern used by existing endpoints.
 2. Throw a `ValidationException` (or a sibling such as `QueryParamValidationException`) for validation failures — don't `call.respond(400, ...)` inline; `configureStatusPages` maps it.
 3. Call the `Authorizer` explicitly at the top of the handler (no implicit gate) and return `404` rather than `403` for a single-resource denial. If the handler can multiply a host resource — a subprocess, an unbounded read, a growing collection — bound it here, and bound the wait it creates. Root §12.
-4. Add a `Test` in the route file's `routes/<File>Test.kt` (e.g. `ProcessRoutesTest`; the shared mount helpers are in `fixtures/`) exercising success + a failure case, **including the denial path** for the gate added in step 3, then document the endpoint in [`README.md`](README.md) (`ApiEndpointDocsTest` fails without its row) and add a [`../CHANGELOG.md`](../CHANGELOG.md) entry (root §8).
+4. Add a `Test` in the route file's `routes/<File>Test.kt` (e.g. `ProcessRoutesTest`; shared mount helpers in `fixtures/`) exercising success + a failure case, **including the denial path** for the gate added in step 3, then document the endpoint in [`README.md`](README.md) (`ApiEndpointDocsTest` fails without its row) and add a [`../CHANGELOG.md`](../CHANGELOG.md) entry (root §8).
 5. Add the route's row (credential domain, rule, denial statuses) to `ROUTE_AUTHZ` in `routes/RouteAuthorizationMatrix.kt` (test sources); `RouteAuthorizationMatrixTest` fails on an unlisted route and drives each row's denials. A new MCP tool goes into its tool table there. A denial that diverges goes into `KNOWN_GAPS` only with an open issue ([ADR-0112](../docs/adr/0112-runtime-route-authorization-matrix.md)).
-6. Add the route's row to `CANARY_ROUTES` in `routes/RedactionCanaryRoutes.kt` (test sources) — `served`, with the request that reaches its body and the status it answers, or `exempt`, with the one-line reason it carries no run data. `SecretRedactionCanaryTest` fails on an unlisted route, reads every `served` row back as the admin and asserts no secret input value or `@SYSENV`-backed global appears in the body. A new JSON or raw-body response type is covered by adding the row; a new SSE stream additionally needs its stop marker in the test's `sseStop`, a driver event when it is a broadcast stream, and its entry in the test's exact list of streams — those are the only cases where the test itself is widened.
+6. Add the route's row to `CANARY_ROUTES` in `routes/RedactionCanaryRoutes.kt` (test sources) — `served`, with the request that reaches its body and the status it answers, or `exempt`, with the one-line reason it carries no run data. `SecretRedactionCanaryTest` fails on an unlisted route, reads every `served` row back as the admin and asserts no secret input value or `@SYSENV`-backed global appears in the body. A new JSON or raw-body response type is covered by adding the row; a new SSE stream also needs its stop marker in the test's `sseStop`, a driver event when it is a broadcast stream, and its entry in the test's exact list of streams — the only cases where the test itself is widened.
 
 ## Build commands
 
@@ -221,7 +221,7 @@ the committed `gradle/verification-keyring.keys`. Most of the graph is checksum-
 of most artifacts are served by no key server Gradle queries, and those entries say so
 (`reason="A key couldn't be downloaded"`); fetching such a key by id and regenerating is the fix, not
 an exemption. The keyring holds **public keys only** — never a `.gpg`
-binary keyring, never private material — and it is what lets a keyless CI or Docker build verify a cold
+binary keyring, never private material — it lets a keyless CI or Docker build verify a cold
 cache (ADR-0084): those runners reach no key server.
 
 - **A dependency or plugin bump regenerates the metadata in the same commit** (both builds — `buildSrc`
@@ -259,7 +259,7 @@ Two sibling modules: [`agentdebug/`](agentdebug/) is a Clikt CLI running agents 
 
 ## Architecture tests
 
-[`architecture/`](architecture/) is a test-only module: Konsist rules over the `:app`, `agentdebug` and `homer-runner` sources, one `@Test` per rule, each failure listing `VIOLATION <repo path>:<line> <text>`. It runs in `check` and is a required check (ADR-0082). Add a rule only for a convention a doc already states, and name that doc here.
+[`architecture/`](architecture/) is a test-only module: Konsist rules over the `:app`, `agentdebug` and `homer-runner` sources, one `@Test` per rule, each failure listing `VIOLATION <repo path>:<line> <text>`. It runs in `check`, a required check (ADR-0082). Add a rule only for a convention a doc already states, and name that doc here.
 
 A new rule whose code still has findings is tagged `@Tag(REPORT_ONLY)` and is *pending*: `:architecture:test` skips it and `:architecture:architectureReportOnly` (also in `check`) runs it without ever failing, the warn-mode `architecture-backend-pending` check reporting its findings. Promote a rule by deleting its tag once it reports 0, in the commit that fixes its last finding; that commit also removes the check from [`../tools/quality/checks.json`](../tools/quality/checks.json) and its line from the `quality-gate` job, because a lane that writes no report reads as missing. The lane has been empty since the cycle rule became required (ADR-0083 step 3); a rule tagged again brings both back.
 
