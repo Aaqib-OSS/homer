@@ -58,8 +58,7 @@ import kotlin.test.assertTrue
 /**
  * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution] over a real [AgentRunStarter], the
  * direct-start handlers ([handleAgentDebug], [handleRetry], [handleResume]) over [DirectStartDeps], and the
- * parent-process header — on a bare route: input resolution, schema validation, the invocation-chain and
- * lock-key headers, the cost-cap preflight and the request body limit.
+ * parent-process header — on a bare route: input resolution, headers, cost-cap preflight and body limit.
  */
 class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentExecution Tests (with the retry / resume cost-cap preflight) ==========

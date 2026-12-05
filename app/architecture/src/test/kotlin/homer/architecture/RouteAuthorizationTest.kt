@@ -227,7 +227,8 @@ internal class SecuredRoutes private constructor(
                 Regex("""\btypealias\s+(\w+)[^=\n]*=[^\n]*\b(?:$types)\b""").findAll(code).map { it.groupValues[1] }.toSet()
         }
 
-        private val DENYING = Regex("""\bauthorizer\s*\.\s*\w+\s*\(|\bdeniedUnlessAdmin\s*\(""")
+        /** `authorizer.xxx(…`, `authorizedProcess(…` — the helper a handler passes its `Authorizer` to — or `deniedUnlessAdmin(…`. */
+        private val DENYING = Regex("""\bauthorizer\s*\.\s*\w+\s*\(|\bauthorizedProcess\s*\(|\bdeniedUnlessAdmin\s*\(""")
         private val BUILDER = Regex("""\bfun\s+(?:Route|Routing)\.(\w+)\s*\(""")
         private val FUNCTION = Regex("""\bfun\s+(?:<[^>]*>\s*)?(?:[\w.<>?, ]*?\.)?(\w+)\s*\(""")
 

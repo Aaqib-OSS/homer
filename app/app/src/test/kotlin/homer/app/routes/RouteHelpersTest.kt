@@ -105,23 +105,34 @@ class RouteHelpersTest {
     private val controlOnlyToken =
         TokenConfig(token = "control-only-token", grants = listOf(Grant(listOf("deploy"), listOf(Action.CONTROL))))
 
+    private val retryToken =
+        TokenConfig(token = "retry-token", grants = listOf(Grant(listOf("deploy"), listOf(Action.READ, Action.RUN))))
+
     // Authenticated but granted on another agent only: a stranger to "deploy".
     private val foreignToken = TokenConfig(token = "foreign-token", grants = listOf(Grant(listOf("other"), listOf(Action.READ))))
 
     @Test
     fun `authorizedProcess answers the row only for the level's own grant and null for a missing or denied run`() =
         runBlocking {
-            val tokens = mapOf("reader" to seeToken, "controller" to controlToken, "c-only" to controlOnlyToken)
+            val tokens =
+                mapOf(
+                    "reader" to seeToken,
+                    "controller" to controlToken,
+                    "c-only" to controlOnlyToken,
+                    "retrier" to retryToken,
+                )
             val authorizer = authorizerFor(tokens)
             val present = processManagerWith(deployRun)
             val absent = processManagerWith(null)
 
             assertEquals(deployRun, authorizedProcess(present, authorizer, "reader", 42, ProcessAccess.SEE))
             assertEquals(deployRun, authorizedProcess(present, authorizer, "controller", 42, ProcessAccess.CONTROL))
+            assertEquals(deployRun, authorizedProcess(present, authorizer, "retrier", 42, ProcessAccess.RETRY))
 
             // A grant at another level is not this level's grant.
             assertNull(authorizedProcess(present, authorizer, "c-only", 42, ProcessAccess.SEE), "CONTROL without READ is not SEE")
             assertNull(authorizedProcess(present, authorizer, "reader", 42, ProcessAccess.CONTROL), "READ without CONTROL is not CONTROL")
+            assertNull(authorizedProcess(present, authorizer, "reader", 42, ProcessAccess.RETRY), "READ without RUN is not RETRY")
 
             for (access in ProcessAccess.entries) {
                 assertNull(authorizedProcess(absent, authorizer, "reader", 999, access), "a missing run reads as denied")
