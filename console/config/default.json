@@ -11,17 +11,10 @@
     "tokenKey": "homer_auth_token"
   },
   "polling": {
-    "processListInterval": 5000,
-    "processDetailActiveInterval": 2000,
-    "processDetailInactiveInterval": 10000,
     "agentsCacheTime": 300000
   },
   "pagination": {
-    "defaultLimit": 50,
-    "maxLimit": 100
-  },
-  "ui": {
-    "defaultTheme": "dark"
+    "defaultLimit": 50
   },
   "plugins": {
     "entries": []

@@ -1,4 +1,10 @@
-/** The banner shown when a process action (Retry, Resume) failed; renders nothing otherwise. */
+import { API_REJECTED, describeApiError } from '@/lib/api/errors';
+
+/**
+ * The banner shown when a process action (Kill, Retry, Resume) failed; renders nothing
+ * otherwise. A refusal reads as {@link API_REJECTED} whether it was a 403 or an
+ * ownership 404, so a run the caller cannot see is worded like one it may not touch.
+ */
 export function ActionErrorAlert({
   action,
   isError,
@@ -14,7 +20,7 @@ export function ActionErrorAlert({
       className="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive"
       role="alert"
     >
-      {`${action} failed: `}{error instanceof Error ? error.message : 'Unknown error'}
+      {`${action} failed: ${describeApiError(error, API_REJECTED)}`}
     </div>
   );
 }

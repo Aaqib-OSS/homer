@@ -604,7 +604,7 @@ class RunnerCmdExecutorTest {
         val fileOps =
             mockk<FileOperations>(relaxed = true) {
                 every { fileSize(any()) } returns 100L
-                every { readText(any()) } returns "output contains secret-credential here"
+                every { readTextBounded(any(), any()) } returns "output contains secret-credential here"
             }
         val span = TestFixtures.mockSpan()
         val capturedOutput = slot<String>()
@@ -644,7 +644,7 @@ class RunnerCmdExecutorTest {
         val fileOps =
             mockk<FileOperations>(relaxed = true) {
                 every { fileSize(any()) } returns 100L
-                every { readText(any()) } returns "workspace-credential runner-credential"
+                every { readTextBounded(any(), any()) } returns "workspace-credential runner-credential"
             }
         val span = TestFixtures.mockSpan()
         val capturedOutput = slot<String>()

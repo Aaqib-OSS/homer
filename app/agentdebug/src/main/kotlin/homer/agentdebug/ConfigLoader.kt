@@ -1,56 +1,18 @@
 package homer.agentdebug
 
-import com.charleskorn.kaml.Yaml
-import homer.app.config.resolveLlmPrice
-import homer.app.infra.SysEnvResolver
+import homer.app.infra.loadAppConfigFile
 import homer.app.models.AppConfig
-import kotlinx.serialization.json.Json
 import java.io.File
 
 object ConfigLoader {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val sysEnvResolver = SysEnvResolver()
-
+    /**
+     * Loads the config file under the same rules as the server: the 1 MiB cap, `.yaml`/`.json` only,
+     * strict decoding. [extraEnv] is `--env`'s `@SYSENV:VAR` rewrite, applied before the decode.
+     */
     fun loadAppConfig(
         configPath: String,
         extraEnv: Map<String, String> = emptyMap(),
-    ): AppConfig {
-        val file = File(configPath)
-        require(file.exists()) { "Config file not found: $configPath" }
-        val raw = file.readText()
-        // Must decode the *raw* text: the --env rewrite and resolveMapValues both erase
-        // the @SYSENV: placeholders, so this is the only point the names exist.
-        val rawConfig = decode(raw, file.extension)
-        val sysEnvBackedGlobalEnvNames = sysEnvResolver.secretNamesFor(rawConfig.globalEnv)
-        val config =
-            if (extraEnv.isEmpty()) {
-                rawConfig
-            } else {
-                val rewritten =
-                    raw.replace(Regex("@SYSENV:([A-Za-z_][A-Za-z0-9_]*)")) { match ->
-                        val varName = match.groupValues[1]
-                        extraEnv[varName] ?: "@SYSENV:$varName"
-                    }
-                decode(rewritten, file.extension)
-            }
-        val resolvedGlobalEnv = sysEnvResolver.resolveMapValues(config.globalEnv)
-        return config.copy(
-            globalEnv = resolvedGlobalEnv,
-            llmPrice = resolveLlmPrice(config.llmPrice, sysEnvResolver::resolve),
-            sysEnvBackedGlobalEnvNames = sysEnvBackedGlobalEnvNames,
-            globalEnvSysEnvNames = SysEnvResolver.referencedNames(rawConfig.globalEnv),
-        )
-    }
-
-    private fun decode(
-        raw: String,
-        extension: String,
-    ): AppConfig =
-        if (extension == "json") {
-            json.decodeFromString<AppConfig>(raw)
-        } else {
-            Yaml.default.decodeFromString(AppConfig.serializer(), raw)
-        }
+    ): AppConfig = loadAppConfigFile(configPath, sysEnvOverrides = extraEnv)
 
     fun loadEnvFile(path: String): Map<String, String> {
         val file = File(path)

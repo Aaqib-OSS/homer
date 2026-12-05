@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SchedulesPage from './page';
+import { HomerApiError } from '@/lib/api/client';
+import { API_REJECTED } from '@/lib/api/errors';
 
 const useAgentsMock = vi.hoisted(() => vi.fn());
 const useFireAgentCronMock = vi.hoisted(() => vi.fn());
@@ -232,5 +234,61 @@ describe('SchedulesPage dialog dismissal', () => {
     await user.keyboard('{Escape}');
 
     expect(screen.queryByText('Run nightly now?')).toBeNull();
+  });
+});
+
+describe('SchedulesPage failed loads and runs', () => {
+  beforeEach(() => {
+    mockCan(true);
+    useFireAgentCronMock.mockReturnValue({ mutateAsync: vi.fn(), isPending: false, error: null });
+  });
+
+  it.each([
+    ['an auth rejection', new HomerApiError('x', { status: 401, statusText: 'Unauthorized' }), /The API rejected the request — sign in/],
+    ['a 404', new HomerApiError('x', { status: 404, statusText: 'Not Found' }), /Failed to load schedules: Not found\./],
+    ['a timeout', Object.assign(new HomerApiError('x'), { failure: 'timeout' as const }), /did not answer in time/],
+    ['an error carrying no message', new Error(''), /Failed to load schedules: Unknown error/],
+  ])('shows the failed schedule load as an alert on %s', (_case, error, message) => {
+    useAgentsMock.mockReturnValue({ data: undefined, isLoading: false, error });
+    render(<SchedulesPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('keeps the API error message and token out of the load alert', () => {
+    useAgentsMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new HomerApiError('boom at /api/v1/agents?token=tok-secret', { status: 500 }),
+    });
+    render(<SchedulesPage />);
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).not.toContain('tok-secret');
+    expect(alert.textContent).not.toContain('/api/v1/agents');
+    expect(alert.textContent).toContain('HTTP 500');
+  });
+
+  it('shows a refused run-now as an alert instead of the raw failure', async () => {
+    useAgentsMock.mockReturnValue({
+      data: { agents: [makeCronAgent('nightly')] },
+      isLoading: false,
+      error: null,
+    });
+    useFireAgentCronMock.mockReturnValue({
+      mutateAsync: vi.fn().mockRejectedValue(new HomerApiError('x', { status: 403, statusText: 'Forbidden' })),
+      isPending: false,
+      error: new HomerApiError('boom at /api/v1/agents/nightly/cron?token=tok-secret', {
+        status: 403,
+        statusText: 'Forbidden',
+      }),
+    });
+    const user = userEvent.setup();
+    render(<SchedulesPage />);
+
+    await user.click(screen.getByRole('button', { name: /run agent nightly now/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(`Failed to start the run: ${API_REJECTED}`);
+    expect(alert.textContent).not.toContain('tok-secret');
   });
 });

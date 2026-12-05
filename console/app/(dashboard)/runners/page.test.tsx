@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import RunnersPage from './page';
+import { HomerApiError } from '@/lib/api/client';
 
 vi.mock('@/lib/api/queries', () => ({ useRunners: vi.fn(), useRunnerQueue: vi.fn(), useHeartbeat: vi.fn() }));
 import { useRunners, useRunnerQueue, useHeartbeat } from '@/lib/api/queries';
@@ -170,6 +171,48 @@ describe('RunnersPage', () => {
     mockRunners({ data: undefined, isLoading: false, error: new Error('boom') });
     render(<RunnersPage />);
     expect(screen.getByText(/failed to load runners: boom/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['an auth rejection', new HomerApiError('x', { status: 401, statusText: 'Unauthorized' }), /The API rejected the request — sign in/],
+    ['a 404', new HomerApiError('x', { status: 404, statusText: 'Not Found' }), /Failed to load runners: Not found\./],
+    ['a timeout', Object.assign(new HomerApiError('x'), { failure: 'timeout' as const }), /did not answer in time/],
+    ['an error carrying no message', new Error(''), /Failed to load runners: Unknown error/],
+  ])('shows the failed runner load as an alert on %s', (_case, error, message) => {
+    mockRunners({ data: undefined, isLoading: false, error });
+    render(<RunnersPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('shows the failed claim queue load as its own alert', () => {
+    mockRunners({ data: { runners: [] }, isLoading: false, error: null });
+    mockQueue({
+      data: undefined,
+      isLoading: false,
+      error: new HomerApiError('x', { status: 401, statusText: 'Unauthorized' }),
+    });
+    render(<RunnersPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /Failed to load the claim queue: The API rejected the request — sign in/,
+    );
+  });
+
+  it('keeps the API error message and token out of both load alerts', () => {
+    const error = new HomerApiError('boom at /api/v1/runners?token=tok-secret', {
+      status: 500,
+      statusText: 'Internal Server Error',
+    });
+    mockRunners({ data: undefined, isLoading: false, error });
+    mockQueue({ data: undefined, isLoading: false, error });
+    render(<RunnersPage />);
+
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    for (const alert of alerts) {
+      expect(alert.textContent).not.toContain('tok-secret');
+      expect(alert.textContent).not.toContain('/api/v1/runners');
+      expect(alert.textContent).toContain('HTTP 500 Internal Server Error');
+    }
   });
 
   it('refuses a non-admin and disables both queries', () => {

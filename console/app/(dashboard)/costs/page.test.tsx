@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import CostsPage from './page';
+import { HomerApiError } from '@/lib/api/client';
 import type { CostsResponse } from '@/types/homer';
 
 vi.mock('@/lib/api/queries', () => ({
@@ -65,6 +66,31 @@ describe('CostsPage', () => {
     });
     render(<CostsPage />);
     expect(screen.getByText(/failed to load costs: boom/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['an auth rejection', new HomerApiError('x', { status: 401, statusText: 'Unauthorized' }), /The API rejected the request — sign in/],
+    ['a 404', new HomerApiError('x', { status: 404, statusText: 'Not Found' }), /Failed to load costs: Not found\./],
+    ['a timeout', Object.assign(new HomerApiError('x'), { failure: 'timeout' as const }), /did not answer in time/],
+    ['an error carrying no message', new Error(''), /Failed to load costs: Unknown error/],
+  ])('shows the failed costs load as an alert on %s', (_case, error, message) => {
+    setMock({ data: undefined, isLoading: false, error });
+    render(<CostsPage />);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+
+  it('never renders the raw API error message of a failed costs load', () => {
+    setMock({
+      data: undefined,
+      isLoading: false,
+      error: new HomerApiError('boom at /api/v1/costs?token=tok-secret', { status: 500 }),
+    });
+    render(<CostsPage />);
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).not.toContain('tok-secret');
+    expect(alert.textContent).not.toContain('/api/v1/costs');
+    expect(alert.textContent).toContain('HTTP 500');
   });
 
   it('renders global spend and a row per agent when data is available', () => {

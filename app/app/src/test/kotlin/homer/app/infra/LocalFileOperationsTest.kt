@@ -46,13 +46,6 @@ class LocalFileOperationsTest {
     }
 
     @Test
-    fun `readText returns file content`() {
-        val file = tempDir.resolve("test.txt")
-        file.writeText("hello world")
-        assertEquals("hello world", ops.readText(file))
-    }
-
-    @Test
     fun `fileExists returns true for existing file, false for missing`() {
         val file = tempDir.resolve("exists.txt")
         file.writeText("x")

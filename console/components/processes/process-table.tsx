@@ -25,16 +25,9 @@ import { cn } from '@/lib/utils/cn';
 import { commandDotColor } from './workflow-dots';
 import { useNow } from '@/lib/hooks/use-now';
 import type { PodPhase } from '@/types/homer';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { useState } from 'react';
-import { useKillProcess, useRetryProcess } from '@/lib/api/queries';
+import { useRunActions } from '@/lib/hooks/use-run-actions';
+import { KillProcessDialog } from './kill-process-dialog';
+import { ActionErrorAlert } from './action-error-alert';
 import { useCan } from '@/lib/auth/use-can';
 
 interface ProcessTableProps {
@@ -192,56 +185,10 @@ function RunnerCell({ process }: { process: ProcessInfo }) {
   );
 }
 
-// The row actions' state and handlers: the kill confirmation and the retry that opens the new run.
-function useProcessActions() {
-  const router = useRouter();
-  const cap = useCan();
-  const [killDialogOpen, setKillDialogOpen] = useState(false);
-  const [selectedProcessId, setSelectedProcessId] = useState<number | null>(null);
-  const killProcess = useKillProcess();
-  const retryProcess = useRetryProcess();
-
-  const handleKillClick = (e: React.MouseEvent, processId: number) => {
-    e.stopPropagation();
-    setSelectedProcessId(processId);
-    setKillDialogOpen(true);
-  };
-
-  const handleRetryClick = async (e: React.MouseEvent, processId: number) => {
-    e.stopPropagation();
-    try {
-      const { processId: newId } = await retryProcess.mutateAsync(processId);
-      router.push(`/processes/${newId}`);
-    } catch (err) {
-      console.error('Retry failed:', err);
-    }
-  };
-
-  const handleConfirmKill = async () => {
-    if (selectedProcessId !== null) {
-      await killProcess.mutateAsync(selectedProcessId);
-      setKillDialogOpen(false);
-      setSelectedProcessId(null);
-    }
-  };
-
-  return {
-    cap,
-    openProcess: (processId: number) => router.push(`/processes/${processId}`),
-    killDialogOpen,
-    setKillDialogOpen,
-    selectedProcessId,
-    retryPending: retryProcess.isPending,
-    handleKillClick,
-    handleRetryClick,
-    handleConfirmKill,
-  };
-}
-
-type ProcessActions = ReturnType<typeof useProcessActions>;
+type ProcessActions = ReturnType<typeof useRunActions>;
 
 function RowActions({ process, actions }: { process: ProcessInfo; actions: ProcessActions }) {
-  const { cap } = actions;
+  const cap = useCan();
   return (
     <>
       {isActiveStatus(process.status) && cap.canKillProcess(process) && (
@@ -249,7 +196,11 @@ function RowActions({ process, actions }: { process: ProcessInfo; actions: Proce
           variant="destructive"
           size="icon"
           className="h-8 w-8"
-          onClick={(e) => actions.handleKillClick(e, process.id)}
+          onClick={(e) => {
+            // The row click opens the run; a kill click must only arm the dialog.
+            e.stopPropagation();
+            actions.requestKill(process.id);
+          }}
           title="Kill process"
           aria-label={`Kill process ${process.id}`}
         >
@@ -261,8 +212,11 @@ function RowActions({ process, actions }: { process: ProcessInfo; actions: Proce
           variant="outline"
           size="icon"
           className="h-8 w-8"
-          onClick={(e) => actions.handleRetryClick(e, process.id)}
-          disabled={actions.retryPending}
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.retry(process.id);
+          }}
+          disabled={actions.retryProcess.isPending}
           title="Retry process"
           aria-label={`Retry process ${process.id}`}
         >
@@ -284,10 +238,11 @@ interface ProcessRowProps {
 
 function DesktopRow({ process, onTagClick, flowSummary, actions, now }: ProcessRowProps) {
   const dots = commandDotStates(process);
+  const router = useRouter();
   return (
     <TableRow
       className="cursor-pointer"
-      onClick={() => actions.openProcess(process.id)}
+      onClick={() => router.push(`/processes/${process.id}`)}
     >
       <TableCell className="font-mono">
         <Link
@@ -405,31 +360,8 @@ function MobileCard({ process, onTagClick, flowSummary, actions, now }: ProcessR
   );
 }
 
-function KillDialog({ actions }: { actions: ProcessActions }) {
-  return (
-    <Dialog open={actions.killDialogOpen} onOpenChange={actions.setKillDialogOpen}>
-      <DialogContent aria-describedby="kill-process-desc">
-        <DialogHeader>
-          <DialogTitle>Confirm Kill Process</DialogTitle>
-          <DialogDescription id="kill-process-desc">
-            Are you sure you want to kill process {actions.selectedProcessId}? This action cannot be undone.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => actions.setKillDialogOpen(false)}>
-            Cancel
-          </Button>
-          <Button variant="destructive" onClick={actions.handleConfirmKill}>
-            Kill Process
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function ProcessTable({ processes, onTagClick, flowSummary }: ProcessTableProps) {
-  const actions = useProcessActions();
+  const actions = useRunActions();
   // The clock only ticks while some row is still running: a list of finished
   // runs has nothing to re-render for.
   const now = useNow(processes.some((process) => isActiveStatus(process.status)));
@@ -437,6 +369,10 @@ export function ProcessTable({ processes, onTagClick, flowSummary }: ProcessTabl
 
   return (
     <>
+      <ActionErrorAlert action="Kill" isError={actions.killProcess.isError} error={actions.killProcess.error} />
+
+      <ActionErrorAlert action="Retry" isError={actions.retryProcess.isError} error={actions.retryProcess.error} />
+
       <DesktopTable processes={processes} {...rowProps} />
 
       <div className="md:hidden space-y-3 p-2">
@@ -445,7 +381,7 @@ export function ProcessTable({ processes, onTagClick, flowSummary }: ProcessTabl
         ))}
       </div>
 
-      <KillDialog actions={actions} />
+      <KillProcessDialog {...actions.killDialogProps} />
     </>
   );
 }
