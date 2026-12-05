@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
-import { main, parseArgs, plan, rowsFor } from '../verify.mjs';
+import { main, parseArgs, plan, rowsFor, runStep } from '../verify.mjs';
 
 const SRC = 'app/app/src/main/kotlin/homer/app';
 const MODELS = `${SRC}/models`;
@@ -71,7 +75,7 @@ test('the first failing command stops the rest', () => {
     ran.push(step.argv.join(' '));
     return ran.length === 2 ? 1 : 0;
   };
-  assert.throws(() => main([], { files: ['console/lib/a.ts'], run, log: () => {} }), /exited 1/);
+  assert.throws(() => main([], { files: ['console/lib/a.ts'], run, log: () => {}, exists: () => true }), /exited 1/);
   assert.equal(ran.length, 2);
 });
 
@@ -101,4 +105,57 @@ test('parseArgs accepts --dry-run alone and rejects anything else', () => {
   assert.deepEqual(parseArgs(['--dry-run']), { dryRun: true });
   assert.deepEqual(parseArgs([]), { dryRun: false });
   assert.throws(() => parseArgs(['--fast']), /unknown argument --fast/);
+});
+
+test('a console change on a checkout without console/node_modules fails before any command runs', () => {
+  let called = 0;
+  assert.throws(
+    () => main([], { files: ['console/lib/a.ts'], exists: () => false, run: () => (called += 1, 0) }),
+    /console\/node_modules is missing: run `npm ci` in console\//,
+  );
+  assert.equal(called, 0);
+});
+
+test('runStep resolves a step cwd under the root and runs it there', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-step-'));
+  try {
+    fs.mkdirSync(path.join(root, 'sub'), { recursive: true });
+    const out = path.join(root, 'cwd.txt');
+    const status = runStep(
+      { cwd: 'sub', argv: [process.execPath, '-e', 'require("fs").writeFileSync(process.argv[1], process.cwd())', out] },
+      { root, env: process.env },
+    );
+    assert.equal(status, 0);
+    assert.equal(fs.readFileSync(out, 'utf8'), path.join(root, 'sub'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('runStep reports a non-zero exit as the status, and a command that never ran as a failure', () => {
+  const ctx = { root: process.cwd(), env: process.env };
+  assert.equal(runStep({ cwd: '', argv: [process.execPath, '-e', 'process.exit(3)'] }, ctx), 3);
+  assert.equal(runStep({ cwd: '', argv: ['verify-mjs-no-such-command'] }, ctx), 1);
+});
+
+test('the spawned script plans the repository it runs in', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-e2e-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, 'README.md'), 'x\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    git('branch', 'origin/main');
+    fs.mkdirSync(path.join(root, 'console'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'console', 'x.ts'), 'export const x = 1\n');
+
+    const result = spawnSync(process.execPath, [path.join(import.meta.dirname, '../verify.mjs'), '--dry-run'], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /verify\.mjs plan \(dry run\): 4 command\(s\)/);
+    assert.match(result.stdout, /console: cd console && npm run lint/);
+    assert.doesNotMatch(result.stdout, /README\.md/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

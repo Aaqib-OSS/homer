@@ -3,10 +3,11 @@
  * onto the table's rows, runs each row's command once in table order and stops at the first non-zero exit. The row
  * table lives here alone; CLAUDE.md §5 and CONTRIBUTING.md point at it. Usage: node tools/verify.mjs [--dry-run].
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { adrDir, assets, atlas, pages } from '../site/scripts/sources.mjs';
-import { changedFiles } from './quality/git-diff.mjs';
+import { requireConsoleModules } from './quality/changed.mjs';
+import { changedFiles, mergeBase, repoRoot } from './quality/git-diff.mjs';
 import { reads as infraReads } from './quality/infra-lint.mjs';
 import { runMain } from './quality/lib.mjs';
 
@@ -124,7 +125,8 @@ const command = ({ cwd, argv }) => (cwd ? `cd ${cwd} && ${argv.join(' ')}` : arg
 const planText = (steps) =>
   `verify.mjs plan (dry run): ${steps.length} command(s)\n\n${steps.map((step) => `${step.rows.join(', ')}: ${command(step)}`).join('\n')}\n`;
 
-function runStep(step, { root, env }) {
+/** Spawns `step` under `root` and returns its exit status; a command that never ran exits 1. */
+export function runStep(step, { root, env }) {
   const result = spawnSync(step.argv[0], step.argv.slice(1), { cwd: path.join(root, step.cwd), env, stdio: 'inherit' });
   return result.status ?? 1;
 }
@@ -141,17 +143,15 @@ function runPlan(steps, { root, env, run = runStep, log = (line) => process.stde
   return `verify: ${steps.length} command(s) green\n`;
 }
 
-// The change is read repo-relative, so the working directory is the repository root whatever the caller's cwd is.
-const gitRoot = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-const mergeBase = (root) => execFileSync('git', ['merge-base', 'origin/main', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-
-/** `deps.files`, `deps.run`, `deps.env`, `deps.root` and `deps.log` replace the change, the spawn, the environment and the output, for tests. */
+/** `deps.files`, `deps.run`, `deps.env`, `deps.root`, `deps.exists` and `deps.log` replace the change, the spawn, the environment, the root, the node_modules check and the output, for tests. */
 export function main(argv, deps = {}) {
   const options = parseArgs(argv);
-  const root = deps.root ?? gitRoot();
+  const root = deps.root ?? repoRoot();
   const steps = plan(deps.files ?? changedFiles(mergeBase(root), root));
   if (steps.length === 0) return 'No verify row matches the change since origin/main: nothing to run.\n';
   if (options.dryRun) return planText(steps);
+  // Before any spawn: a missing console/node_modules otherwise reads as an opaque tool error deep in the logs.
+  if (steps.some((step) => step.rows.includes('console'))) requireConsoleModules(root, deps.exists);
   return runPlan(steps, { root, env: deps.env ?? process.env, run: deps.run, log: deps.log });
 }
 

@@ -39,6 +39,12 @@ export function worktreeChanges(base, paths, cwd = process.cwd()) {
   return changed;
 }
 
+/** The repository root that contains `cwd`. */
+export const repoRoot = (cwd = process.cwd()) => git(['rev-parse', '--show-toplevel'], cwd).trim();
+
+/** The merge base of `origin/main` and `HEAD` in the repository at `root`. */
+export const mergeBase = (root) => git(['merge-base', 'origin/main', 'HEAD'], root).trim();
+
 const namesChanged = (revisions, cwd) => git(['diff', '--name-only', '-z', '--no-renames', ...revisions, '--'], cwd).split('\0').filter(Boolean);
 
 /** Repo-relative paths the working tree changes against `base`: edited, added, deleted and untracked. */

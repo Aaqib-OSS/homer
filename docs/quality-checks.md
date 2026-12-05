@@ -124,8 +124,15 @@ templates. A change matching no row says so and exits 0 without running anything
 Like the diff mode, `verify.mjs` is an approximation for the loop; the pull request's CI
 run is still the backstop (ADR-0084). It is a pre-commit helper, not a gate check: it has
 no `checks.json` entry and writes no report (ADR-0082). A console change on a checkout
-without `console/node_modules` makes `changed.mjs` exit non-zero telling you to run `npm ci`
-in `console/`, rather than failing deep inside a tool invocation.
+without `console/node_modules` makes `changed.mjs` and `verify.mjs` exit non-zero telling
+you to run `npm ci` in `console/`, rather than failing deep inside a tool invocation.
+
+The script sits at `tools/` rather than in `tools/quality/` on purpose, so the documented
+command stays the shorter `node tools/verify.mjs`; its tests live beside the other quality
+tools' (`tools/quality/verify.test.mjs`), and the quality row matches the script by name.
+It reads the site row's published-file list from `site/scripts/sources.mjs` — a `tools/`
+script importing into the site's module tree, so a rework of `sources.mjs` has a
+`tools/verify.mjs` consumer to keep working.
 
 ## Checks in the gate
 
