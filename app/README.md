@@ -288,9 +288,187 @@ Output:
 | POST | `/api/v1/auth/logout` | Clear the session cookie. Idempotent — returns 204 whether or not a cookie was present. Only mounted when `apiAuth: password` (or `combined` with `password`). | Not required |
 | GET | `/api/v1/auth/me` | Returns `{ username, role, grants }` for the caller's own principal — the console's capability source. When a `bearer` scheme is configured, a request carrying `Authorization: Bearer` is answered for that token (its name, role and grants; never the token itself) and gets `401` for an unknown token; without a `bearer` scheme the header is ignored. Any other request is answered for its session cookie, `401` for a missing, expired or revoked session. Mounted when `apiAuth` has a `bearer` or a `password` scheme. | Bearer token or session cookie |
 | POST | `/mcp` | Stateless Streamable HTTP MCP endpoint exposing opted-in agents as MCP tools. Only mounted when `server.mcp.enabled`. See [MCP Server](#mcp-server). | Any authenticated caller (open under `unsecured`) |
+| GET | `/mcp` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Any authenticated caller (open under `unsecured`) |
+| DELETE | `/mcp` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Any authenticated caller (open under `unsecured`) |
 | POST | `/mcp/questions` | MCP question tools (`ask_user`, `check_answer`, `ask_user_and_wait`, `ask_and_dispatch`, `ask_and_dispatch_group`) and `check_messages` for the running command's Claude process. Only mounted when `server.mcp.enabled`. See [MCP question tools](#mcp-question-tools). | Callback token (`HMR_CALLBACK_TOKEN`) |
+| GET | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Callback token (`HMR_CALLBACK_TOKEN`) |
+| DELETE | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Callback token (`HMR_CALLBACK_TOKEN`) |
 
-### `GET /api/v1/stream/processes/{processId}/llm-events`
+### `GET /api/v1/status/all`
+
+Get a list of all processes with optional filtering, ordering, and pagination.
+
+Filtered to the runs the caller can see (`admin` ∪ owner ∪ `read` grant on the agent — see [Process ownership and visibility](SERVER.md#process-ownership-and-visibility)); a run the caller cannot see is simply absent, and `total` counts only visible runs.
+
+**Query Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `types` | string | No | - | Comma-separated list of status types to filter. Valid values: CREATED, WORKING, FINISHED, KILLED, FAILED, UNKNOWN (case-insensitive) |
+| `order` | string | No | `desc` | Sort order by process ID. Valid values: `asc`, `desc` |
+| `limit` | integer | No | `100` | Maximum number of results to return. Must be between 1 and 1000 |
+| `offset` | integer | No | `0` | Number of results to skip. Must be >= 0 |
+| `agentName` | string | No | - | Exact-match filter on the agent name (case-sensitive) |
+| `parentProcessId` | integer | No | - | Only runs whose parent (the run that caused them) has this id. Must be a positive integer |
+| `rootProcessId` | integer | No | - | Only the runs belonging to the flow rooted at this run — its descendants at every depth, in one paginated read. Must be a positive integer. Rows with no stored root (pre-v22 rows, or a descendant whose root had already been evicted when the descendant started) are not matched. The id is also gated on visibility: a flow root the caller cannot see reads as an empty list, never as an unfiltered list |
+| `roots` | boolean | No | - | `true` returns only runs with no parent (`parent_process_id IS NULL`) — one row per flow. Composes with `types`, `agentName` and `tag` |
+| `tag` | string | No | - | Subject-tag filter `key:value`. Repeatable; repeated values AND together (a run must carry every one). At most 10, each at most 193 characters |
+
+**Request Examples**:
+
+```bash
+# Get all processes (default: desc order, limit 100)
+curl "http://localhost:8080/api/v1/status/all" \
+  -H "Authorization: Bearer your-token-here"
+
+# Filter by status types
+curl "http://localhost:8080/api/v1/status/all?types=WORKING,FINISHED" \
+  -H "Authorization: Bearer your-token-here"
+
+# Order ascending
+curl "http://localhost:8080/api/v1/status/all?order=asc" \
+  -H "Authorization: Bearer your-token-here"
+
+# Pagination
+curl "http://localhost:8080/api/v1/status/all?limit=50&offset=0" \
+  -H "Authorization: Bearer your-token-here"
+
+# Combine all parameters
+curl "http://localhost:8080/api/v1/status/all?types=WORKING&order=asc&limit=20&offset=10" \
+  -H "Authorization: Bearer your-token-here"
+
+# Case-insensitive status types
+curl "http://localhost:8080/api/v1/status/all?types=working,finished" \
+  -H "Authorization: Bearer your-token-here"
+
+# Filter by agent name (exact match)
+curl "http://localhost:8080/api/v1/status/all?agentName=deploy-service" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+**Success Response (200 OK)**:
+
+```json
+{
+  "processes": [
+    {
+      "id": 12345,
+      "status": "WORKING",
+      "agentName": "example-agent",
+      "history": [
+        {
+          "timestamp": 1700000000,
+          "status": "CREATED"
+        },
+        {
+          "timestamp": 1700000100,
+          "status": "WORKING"
+        }
+      ],
+      "executions": [
+        {
+          "label": "cmd",
+          "start": 1700000050,
+          "end": 1700000090,
+          "resultCode": 0,
+          "stdOut": "/tmp/homer/workspace-12345/artifacts/cmd_0.out",
+          "stdErr": "/tmp/homer/workspace-12345/artifacts/cmd_0.err",
+          "errMsg": null
+        }
+      ]
+    }
+  ],
+  "total": 150,
+  "offset": 0,
+  "limit": 100
+}
+```
+
+**Response Fields**:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `processes` | array | Array of process information objects (same format as `/status/{processId}`) |
+| `total` | integer | Total number of matching processes before pagination |
+| `offset` | integer | The offset that was applied |
+| `limit` | integer | The limit that was applied |
+
+**Error Responses (400 Bad Request)** — an invalid `types`, `order`, `limit` or `offset` value:
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid status types: INVALID"
+}
+```
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid order parameter. Must be 'asc' or 'desc'"
+}
+```
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid limit parameter. Must be between 1 and 1000"
+}
+```
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid offset parameter. Must be >= 0"
+}
+```
+
+**Usage Notes**:
+
+- Status types are case-insensitive (e.g., `working`, `WORKING`, or `Working` all work)
+- When no processes match the filter, returns an empty `processes` array with `total: 0`
+- The `total` field represents the count before pagination, useful for building pagination UI
+- Default ordering is descending (newest processes first)
+- Multiple status types can be specified as comma-separated values
+- Clients can calculate whether there are more results via `offset + limit < total`
+
+### Streaming endpoints (Server-Sent Events)
+
+Four read-only SSE endpoints under `/api/v1/stream/*` stream realtime updates to clients. All require the same bearer authentication as other `/api/v1/*` endpoints. All emit a `: ping` comment line immediately on connect — flushing the response headers, which Netty otherwise defers until the first body byte — and every 15 seconds thereafter to keep idle connections open through proxies.
+
+**Concurrent streams are capped per caller and server-wide.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints, and all callers together at most 1000; a further stream request gets `429 Too Many Requests` without opening the stream. The `429` is bodiless, `Cache-Control: no-store`, with `Retry-After: 1`. The server-wide slot is reserved first and rolled back when the per-caller cap refuses, rather than checked together with the per-caller count in one fused step: the fused form would put both counters behind one lock on the open path, so the reserve-and-rollback keeps the per-caller update lock-free at the cost of reserving a slot a refusal gives straight back — a refusal leaves neither count changed either way.
+
+**Single-instance only.** Events are broadcast in-process via a `MutableSharedFlow`; there is no cross-node pub/sub. Horizontal scaling (running multiple Homer replicas behind a load balancer) would require adding Redis/Kafka as a backplane — not currently supported.
+
+#### `GET /api/v1/stream/processes`
+
+Emits process lifecycle, question and run-message events, filtered to the runs the caller can see (see [Process ownership and visibility](SERVER.md#process-ownership-and-visibility)).
+
+| Event | Data |
+|-------|------|
+| `process.status` | `{"processId": int, "status": "CREATED"\|"WORKING"\|"FINISHED"\|"FAILED"\|"KILLED"\|"UNKNOWN", "agentName": string}` |
+| `process.cmd` | `{"processId": int, "label": string\|null, "startedAt": int\|null}` (Unix seconds) |
+| `question.asked` | `{"processId": int, "questionId": string, "agentName": string}` |
+| `question.answered` | `{"processId": int, "questionId": string}` |
+| `question.expired` | `{"processId": int, "questionId": string}` |
+| `message.queued` | `{"processId": int, "messageId": string}` |
+| `message.delivered` | `{"processId": int, "messageId": string}` |
+| `message.undelivered` | `{"processId": int, "messageId": string}` |
+
+```bash
+curl -N "http://localhost:8080/api/v1/stream/processes" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+#### `GET /api/v1/stream/agents`
+
+Emits an event every time the agent set is reloaded: after `POST /api/v1/agents/reload`, and after an agent file is written or deleted, or an agent created, through the agent files API. Each list is filtered to the agents the caller holds a grant on.
+
+| Event | Data |
+|-------|------|
+| `agent.reload` | `{"added": [string], "updated": [string], "removed": [string]}` |
+
+#### `GET /api/v1/stream/processes/{processId}/llm-events`
 
 Each `llm.event` frame carries one harness-neutral event, translated from the
 command's stdout by its harness adapter, except the starting `prompt`, which
@@ -312,7 +490,8 @@ written after the stream's last poll of a failed attempt may not appear before
 the file is truncated by the next attempt; a per-attempt template (with
 `{{HMR_CMD_ATTEMPT}}`) keeps each attempt's own file. `llm.end`
 (`{}`) closes the stream once the process is terminal (with `cmd`, also once a
-later command has started) and the files are drained.
+later command has started) and the files are drained. Poll latency is set by
+[`server.claudeStreamPollMs`](SERVER.md#server-fields).
 
 `event.type` is one of seven kinds — six translated from the CLI plus the
 Homer-injected `prompt` ([ADR-0070](../docs/adr/0070-llm-harness-adapter-boundary.md)) —
@@ -336,6 +515,35 @@ data: {"processId":12345,"cmdIndex":2,"attemptIndex":0,"event":{"type":"assistan
 event: llm.end
 data: {}
 ```
+
+#### `GET /api/v1/stream/processes/{processId}/logs`
+
+Tails a command's stdout or stderr file. New bytes are emitted as they are written.
+
+**Query Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `cmd` | integer | No | `0` | The command's index in the agent's `commands` (0-based); a step is matched by the index it recorded, or, for a run recorded before the field existed, by the row's position among the run's rows |
+| `stream` | string | No | `out` | `out` or `err` |
+
+**Headers**:
+
+| Header | Description |
+|--------|-------------|
+| `Last-Event-ID` | Byte offset to resume from on reconnect. Absent = start from byte 0 (the whole file so far). |
+
+| Event | Id | Data |
+|-------|-----|------|
+| `log.chunk` | `<new-byte-offset>` | `{"content": string}` — the offset travels only in the SSE `id`; content is at most 1 MiB, cut on a whole UTF-8 character, so chunks concatenate safely |
+| `log.end` | — | `{}` — emitted when the process reaches a terminal status and the final bytes have been flushed |
+
+```bash
+curl -N "http://localhost:8080/api/v1/stream/processes/12345/logs?cmd=0&stream=out" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+The tailer polls file length every 500 ms — sufficient latency for UI updates without relying on unreliable cross-platform filesystem watch APIs.
 
 ### `GET /api/v1/costs/monthly?month=YYYY-MM`
 
@@ -581,6 +789,83 @@ process's current status) and `X-File-Complete` (`false` while the process
 is still `WORKING`/`CREATED` and may still append to the file, `true`
 otherwise) headers.
 
+**Query Parameters**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `processId` | integer | Yes | Process identifier |
+| `path` | string | Yes | Relative path from the artifacts directory (e.g. `cmd_0.out`, `cmd_1.err`) |
+
+**Response Headers**:
+
+| Header | Type | Description |
+|--------|------|-------------|
+| `X-Process-Status` | string | Current process status (CREATED, WORKING, FINISHED, KILLED, FAILED, UNKNOWN) |
+| `X-File-Complete` | boolean | `true` if the file is complete, `false` if still being written by an active process |
+| `Content-Type` | string | `text/plain` (no `charset` parameter) |
+
+**Error Responses**:
+
+Missing or invalid `processId`, a missing `path`, or a path that traverses (`..`), is absolute or escapes the artifacts directory returns `400`:
+
+```json
+{ "err": 1, "msg": "Invalid or missing processId parameter" }
+```
+
+```json
+{ "err": 1, "msg": "Missing path parameter" }
+```
+
+```json
+{ "err": 1, "msg": "Invalid path: Path traversal (..) is not allowed" }
+```
+
+```json
+{ "err": 1, "msg": "Invalid path: Absolute paths are not allowed" }
+```
+
+```json
+{ "err": 1, "msg": "Invalid path: Path escapes the artifacts directory" }
+```
+
+An unknown process (also returned when the caller cannot see it), a missing artifact file, a path resolving outside the artifacts directory (e.g. through a symlink), a non-regular file, a hard link, or a process with no artifacts directory returns `404`:
+
+```json
+{ "err": 1, "msg": "Process not found" }
+```
+
+```json
+{ "err": 1, "msg": "Artifact file not found" }
+```
+
+```json
+{ "err": 1, "msg": "Artifact not found" }
+```
+
+```json
+{ "err": 1, "msg": "Process has no artifacts directory" }
+```
+
+An artifact over [`server.maxArtifactBytes`](SERVER.md#server-fields) returns `413` — checked before the download starts and again at open, so a file that grew past the cap after the first check answers the same `413`:
+
+```json
+{ "err": 1, "msg": "Artifact exceeds server.maxArtifactBytes (209715200 > 104857600)" }
+```
+
+**Usage Notes**:
+
+- All command stdout/stderr is automatically written to `<stem>.out` and `<stem>.err` files; the stem comes from the agent's `artifactNameTemplate` and defaults to `cmd_N`, where N is the command index
+- Agents can write custom artifacts to `HMR_ARTIFACTS_DIR` for retrieval via this endpoint
+- The `X-File-Complete` header indicates whether the file is still being written by an active process
+- If a file is incomplete (still being written), clients may poll this endpoint to get updated content
+
+**Example**:
+
+```bash
+curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=cmd_0.out" \
+  -H "Authorization: Bearer your-token-here"
+```
+
 ### `GET /api/v1/processes/{id}/langgraph`
 
 LangGraph run introspection for a process. Returns the run's thread id and
@@ -620,6 +905,71 @@ normally. Visibility-gated like other process-scoped routes. `404` with
 answered after the visibility check and before the run's identity and state are
 read, so a removed agent is never confused with a run that has no LangGraph
 state (which answers its own `404`).
+
+### `POST /api/v1/processes/{id}/retry`
+
+Retry a finished process (`FINISHED`, `FAILED` or `KILLED`) by launching a new execution of the same agent with the source process's captured `inputParams`. The stored inputs are re-validated against the agent's **current** definition first, exactly as a fresh request would be — plus one replay-specific refusal: a `cooldown.key` placeholder naming an input that was secret when the source run stored its values is refused, which no fresh request could trip over. An `UNKNOWN` run (interrupted by a restart) cannot be retried — use `POST /api/v1/processes/{id}/resume` for a LangGraph run; an `UNKNOWN` run of any other agent cannot be replayed through the API.
+
+The request body is ignored; parameters come from the source process. The returned `processId` identifies the newly started execution, and the source process is left untouched.
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/processes/12345/retry" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+```json
+{
+  "processId": 12346
+}
+```
+
+**Error Responses**:
+
+400 Bad Request — non-integer `id`:
+
+```json
+{ "err": 1, "msg": "Invalid process id" }
+```
+
+400 Bad Request — a stored input no longer satisfies the agent's current definition (for example a newly required input, or a value the current validation rejects):
+
+```json
+{ "err": 1, "msg": "Cannot retry: agent 'deploy-service' now requires input 'env' which is absent from the original run" }
+```
+
+400 Bad Request — an unusable `cooldown.key` (an unresolved placeholder, a rendered value that is empty, over 128 characters, or outside `[A-Za-z0-9._:/-]`, or a placeholder naming an input that was secret when the source run stored its values):
+
+```json
+{ "err": 1, "msg": "Agent 'deploy-service' has an unusable cooldown.key: placeholder {{MR}} names a secret input" }
+```
+
+404 Not Found — unknown source process, or one the caller cannot retry (see **Authorization** below):
+
+```json
+{ "err": 1, "msg": "Process 12345 not found" }
+```
+
+409 Conflict — source process is not `FINISHED`, `FAILED` or `KILLED` (still running, or `UNKNOWN`):
+
+```json
+{ "err": 1, "msg": "Cannot retry a non-terminal process (status: WORKING)" }
+```
+
+429 Too Many Requests — the agent's cost cap or `cooldown.minInterval` refuses the new run (`afterFailure` does not gate this path).
+
+503 Service Unavailable — [`server.maxProcesses`](SERVER.md#server-fields) is reached and no terminal row can be evicted to make room.
+
+404 Not Found — the agent the source process used is no longer registered:
+
+```json
+{ "err": 1, "msg": "Agent 'deploy-service' no longer exists" }
+```
+
+**Authorization**: the caller must be able to see the source run and hold a `run` grant on its agent. Otherwise the response is `404`, the same as not-found.
+
+**Record Retention Note**: retry replays the source process's `inputParams` from its record in the SQLite database. Once that record is gone — purged after the agent's `workspace.purgeAfter` (or `workspace.retain.recordFor`, when set), or evicted at [`server.maxProcesses`](SERVER.md#server-fields) — retrying that process id returns `404`.
+
+**Telemetry**: the retry handler opens a span named `agent_retry_request` with attribute `retry.of_process_id` set to the source process id, so the new execution trace can be linked back to the original.
 
 ### `POST /api/v1/processes/{id}/resume`
 
