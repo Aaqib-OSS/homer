@@ -131,7 +131,7 @@ services:
         condition: service_started
     environment:
       - E2E_BASE_URL=http://homer-backend:8080
-      - E2E_TOKEN=e2e-token
+      - E2E_TOKEN=e2e-token-0123456789abcdef0123456789
 
 volumes:
   e2e-agents:

@@ -34,7 +34,7 @@ private fun Route.runStartRoutes(deps: RunRouteDeps) {
         }
 
         post("/processes/{id}/retry") {
-            val sourceProcess = visibleProcess(call) ?: return@post
+            val sourceProcess = replaySource(call, call.processIdParameter("id")) ?: return@post
             val agent =
                 replayableAgent(call, sourceProcess, RETRYABLE_STATUSES) {
                     "Cannot retry a non-terminal process (status: ${it.name})"
@@ -48,7 +48,10 @@ private fun Route.runStartRoutes(deps: RunRouteDeps) {
 private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
     with(deps) {
         get("/processes/{id}/langgraph") {
-            val processInfo = visibleProcess(call) ?: return@get
+            val processId = call.processIdParameter("id")
+            val processInfo =
+                authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+                    ?: return@get call.respondProcessNotFound()
             val agent = agentsService.agents[processInfo.agentName]
             if (agent == null) {
                 call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Agent '${processInfo.agentName}' no longer exists"))
@@ -64,7 +67,7 @@ private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
         }
 
         post("/processes/{id}/resume") {
-            val sourceProcess = visibleProcess(call) ?: return@post
+            val sourceProcess = replaySource(call, call.processIdParameter("id")) ?: return@post
             val agent =
                 replayableAgent(call, sourceProcess, RESUMABLE_STATUSES) {
                     "Cannot resume a process in status ${it.name}"
@@ -74,6 +77,20 @@ private fun Route.processLangGraphRoutes(deps: RunRouteDeps) {
         }
     }
 }
+
+/**
+ * The run a retry or a resume replays, when the caller can see it; null after answering the one `404` a
+ * missing and a denied run share (ADR-0047 rule 3).
+ */
+private suspend fun RunRouteDeps.replaySource(
+    call: ApplicationCall,
+    processId: Int,
+): ProcessInfo? =
+    authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+        ?: run {
+            call.respondProcessNotFound()
+            null
+        }
 
 /** The statuses a retry replays from: terminal runs only. */
 private val RETRYABLE_STATUSES =
@@ -131,21 +148,6 @@ private suspend fun RunRouteDeps.startAgentRun(
 }
 
 /**
- * The process the `{id}` path parameter names, when the caller can see it. A non-integer id is a
- * `400`; otherwise responds `404` and returns null, the same for a missing and a hidden process
- * (ADR-0039) — so nothing a caller is not shown, terminal status or agent, is disclosed after it.
- */
-private suspend fun RunRouteDeps.visibleProcess(call: ApplicationCall): ProcessInfo? {
-    val processId = call.parameters["id"]?.toIntOrNull() ?: throw QueryParamValidationException("Invalid process id")
-    val processInfo = processManager.getProcessInfo(processId)
-    if (processInfo == null || !authorizer.canSee(call.principalName(), processInfo.owner, processInfo.agentName)) {
-        call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process $processId not found"))
-        return null
-    }
-    return processInfo
-}
-
-/**
  * The agent a retry or resume of the visible [sourceProcess] replays, when it is in one of [eligible] and the caller
  * may replay it. Otherwise responds and returns null: `409` with [conflict] for another status, `404` when the agent
  * is gone or the caller lacks RUN (ADR-0047 rule 3).
@@ -165,8 +167,9 @@ private suspend fun RunRouteDeps.replayableAgent(
         call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Agent '${sourceProcess.agentName}' no longer exists"))
         return null
     }
+    // The RETRY grant answers from the row replaySource already loaded; re-reading it is pure decode cost (ADR-0020).
     if (!authorizer.canRetry(call.principalName(), sourceProcess.owner, sourceProcess.agentName)) {
-        call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process ${sourceProcess.id} not found"))
+        call.respondProcessNotFound()
         return null
     }
     return agent

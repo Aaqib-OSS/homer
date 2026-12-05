@@ -271,8 +271,9 @@ private fun validateStartupConfig(config: AppConfig) {
     validateHmacSignatureScope(config)
     // Abort boot on a too-short session signing secret (checked post-resolution).
     validateSessionSecretStrength(config)
-    // Non-fatal: warn on HMAC keys with no replay window.
+    // Non-fatal: warn on HMAC keys with no replay window, and on operator secrets the next minor release refuses.
     warnOnHmacReplayWindow(config)
+    warnOnShortOperatorSecrets(config)
     // Abort boot unless a set langfuse.serverUrl is https:// or loopback http:// (CWE-319).
     validateLangfuseServerUrl(config)
     // Abort boot on an extraUploads entry whose local path is missing (ADR-0042).
@@ -468,8 +469,6 @@ private fun Application.apiDeps(
         agentRunStarter = get(),
         mcpToolFactory = get(),
         telemetryService = get(),
-        processFactory = get(),
-        processExecutor = get(),
         artifactService = get(),
         fileOperations = get(),
         cronSchedulerService = background.cronSchedulerService,

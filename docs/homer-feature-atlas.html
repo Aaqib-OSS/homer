@@ -2971,7 +2971,9 @@ apk add --no-cache tar gzip curl</code></pre>
           <p>Named tokens for CLI, CI and MCP callers. Unknown token → <code>401</code>; valid token missing the action on an
             agent route → <code>403</code>, or — on the run, debug, agent-file and LangGraph-inspect routes — <code>404</code> when it
             holds no grant on the agent at all. A missing control/run action on a run it can see (kill, retry, resume,
-            answer, cancel) is <code>404</code>.</p>
+            answer, cancel) is <code>404</code>. Each token must be at least 32 characters after <code>@SYSENV</code> resolution —
+            shorter tokens are deprecated, warned about at startup and refused from the next minor release
+            (<code>openssl rand -hex 32</code>).</p>
           <pre><code>apiAuth: !&lt;bearer&gt;
   tokens:
     admin: { token: "@SYSENV:ADMIN_TOKEN", role: admin }
@@ -2983,7 +2985,9 @@ apk add --no-cache tar gzip curl</code></pre>
           <h3>HMAC webhooks <span class="where">server config</span></h3>
           <p>Verifies a signature over the body (and optionally method, path, query, timestamp). Header, prefix,
             algorithm, encoding and payload template are configurable, covering Vikunja-, GitHub- and Stripe-style
-            signatures.</p>
+            signatures. Each key's secret must be at least 32 characters after <code>@SYSENV</code> resolution —
+            shorter secrets are deprecated, warned about at startup and refused from the next minor release
+            (<code>openssl rand -hex 32</code>).</p>
           <pre><code>apiAuth: !&lt;hmac&gt;
   keys:
     github:
@@ -3308,8 +3312,8 @@ globalEnv: { API_TOKEN: "@SYSENV:MY_TOKEN" }  # → *** too</code></pre>
         <article class="f">
           <h3>Cost caps <span class="where">server config</span></h3>
           <p>Rolling-window soft throttles checked at the request boundary: over-cap requests get <code>429</code> before
-            any tokens are spent. Debug runs (<code>POST /api/v1/agents/{name}/debug</code>) are never capped — scope
-            <code>debug</code> grants accordingly.</p>
+            any tokens are spent, on every start path — live runs, cron, dispatch, retry, resume and debug runs
+            (<code>POST /api/v1/agents/{name}/debug</code>) alike.</p>
           <pre><code>costLimits:
   globalUsdPerMin: 5.0
   perAgentUsdPerDay: { pr-reviewer: 50.0, nightly-batch: 200.0 }</code></pre>
@@ -3909,8 +3913,7 @@ docker compose up -d          # console :3000, API :8080</code></pre>
         <article class="f qa">
           <h3>How do I stop an agent burning money? <span class="where">cost</span></h3>
           <p>Three levels. Server-side <code>costLimits</code> refuse a run with <code>429</code> at the request
-            boundary once the rolling window is at the cap (debug runs are never capped, so scope <code>debug</code>
-            grants accordingly). Per-command, <code>maxBudgetUsd</code> and
+            boundary once the rolling window is at the cap, debug runs included. Per-command, <code>maxBudgetUsd</code> and
             <code>maxTurns</code> bound a single Claude invocation. And an agent's <code>cooldown</code> bounds how often
             it may start at all, which is what actually stops a fast-failing scheduled agent from retrying forever.</p>
           <pre><code>costLimits: { globalUsdPerMin: 5.0, perAgentUsdPerDay: { pr-reviewer: 50.0 } }</code></pre>

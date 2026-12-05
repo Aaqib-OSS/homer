@@ -1,7 +1,5 @@
 package homer.app.routes
 
-import homer.app.exceptions.QueryParamValidationException
-import homer.app.models.ErrorResponse
 import homer.app.models.RunMessagesListResponse
 import homer.app.models.SendRunMessageRequest
 import homer.app.toResponse
@@ -15,25 +13,19 @@ import io.ktor.server.routing.post
 internal fun Route.runMessageRoutes(deps: RunMessageDeps) {
     with(deps) {
         post("/status/{processId}/messages") {
-            val processId = call.pathParameter("processId").toIntOrNull() ?: throw QueryParamValidationException("Invalid process ID")
-            val info = processManager.getProcessInfo(processId)
+            val processId = call.processIdParameter("processId")
             val principal = call.principalName()
             // Authorize before the body is read or the service is called (ADR-0047 rule 3): a denial is the unknown-id 404.
-            if (info == null || !authorizer.canControl(principal, info.owner, info.agentName)) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@post
-            }
+            authorizedProcess(processManager, authorizer, principal, processId, ProcessAccess.CONTROL)
+                ?: return@post call.respondProcessNotFound()
             val request = call.receiveOr400<SendRunMessageRequest>("Invalid JSON body: expected { text }")
             call.respond(HttpStatusCode.Accepted, runMessagesService.send(processId, principal, request.text).toResponse())
         }
 
         get("/status/{processId}/messages") {
-            val processId = call.pathParameter("processId").toIntOrNull() ?: throw QueryParamValidationException("Invalid process ID")
-            val info = processManager.getProcessInfo(processId)
-            if (info == null || !authorizer.canSee(call.principalName(), info.owner, info.agentName)) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse(msg = "Process not found"))
-                return@get
-            }
+            val processId = call.processIdParameter("processId")
+            authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+                ?: return@get call.respondProcessNotFound()
             call.respond(RunMessagesListResponse(runMessagesService.list(processId).map { it.toResponse() }))
         }
     }

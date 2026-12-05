@@ -145,9 +145,9 @@ class BadRequestResponsesTest {
     fun `retry, langgraph and resume with a non-numeric process id`() =
         testApplication {
             mountApiV1Routes()
-            assertBadRequest(client.post("/api/v1/processes/abc/retry"), "Invalid process id")
-            assertBadRequest(client.get("/api/v1/processes/abc/langgraph"), "Invalid process id")
-            assertBadRequest(client.post("/api/v1/processes/abc/resume"), "Invalid process id")
+            assertBadRequest(client.post("/api/v1/processes/abc/retry"), "Invalid process ID")
+            assertBadRequest(client.get("/api/v1/processes/abc/langgraph"), "Invalid process ID")
+            assertBadRequest(client.post("/api/v1/processes/abc/resume"), "Invalid process ID")
         }
 
     private fun ApplicationTestBuilder.mountResume(

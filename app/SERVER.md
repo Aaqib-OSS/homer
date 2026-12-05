@@ -121,7 +121,7 @@ server:
   apiAuth: !<bearer>
     tokens:
       admin:
-        token: "secret-token-123"
+        token: "secret-token-0123456789abcdef0123456789"
         role: admin
 
 agentsSearchPath: "./agents"
@@ -156,7 +156,7 @@ llmPrice:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "secret-token-123", "role": "admin" }
+        "admin": { "token": "secret-token-0123456789abcdef0123456789", "role": "admin" }
       }
     }
   },
@@ -205,20 +205,15 @@ llmPrice:
 ## Cost Limits
 
 `costLimits` adds rolling-window caps on spend from any LLM harness command
-(`!<claude>`, `!<codex>`, `!<opencode>`). Caps are checked before a
-run starts on `POST/GET /api/v1/agent/{name}`, cron, MCP tools, `!<agent>`,
-dispatch, continuation fires (all via the shared preflight in
-`AgentRunStarter`), and on the retry and resume endpoints, which check
-explicitly.
+(`!<claude>`, `!<codex>`, `!<opencode>`). Caps are checked before a run starts on
+every start path — `POST/GET /api/v1/agent/{name}`, cron, MCP tools, `!<agent>`,
+dispatch, continuation fires, and the retry, resume and debug endpoints — all
+through the shared preflight in `AgentRunStarter`.
 
-**`POST /api/v1/agents/{name}/debug` is not capped.** It runs a single declared
-command by index, which may be a `!<claude>`, `!<codex>` or `!<opencode>` one, and it does not
-check spend caps. It honours the agent's `cooldown.minInterval`, which is
-enforced when the process row is inserted — but not `cooldown.afterFailure`,
-which a manual investigation is meant to bypass. Same for the retry and resume
-endpoints. A `debug` grant on an agent is therefore a way to spend past
-that agent's cap; scope the grant accordingly. If the
-relevant window already meets-or-exceeds the cap, the start is refused with
+Retry, resume and debug are manual recovery: they honour the agent's
+`cooldown.minInterval` (whose authoritative bound is the process-row insert), but
+not `cooldown.afterFailure`, which they are meant to bypass. If the relevant
+window already meets-or-exceeds the cap, the start is refused with
 `CostCapExceededException` (`429 Too Many Requests` over HTTP) before any
 process is launched, so no LLM tokens are spent and `ProcessManager` is not
 consumed. A run that has already passed the check runs to completion even if
@@ -476,10 +471,10 @@ server:
   apiAuth: !<bearer>
     tokens:
       admin:
-        token: "admin-token"
+        token: "admin-token-0123456789abcdef0123456789"
         role: admin
       user:
-        token: "user-token"
+        token: "user-token-0123456789abcdef0123456789"
         grants:
           - agents: ["*"]
             actions: [run]
@@ -495,8 +490,8 @@ server:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "admin-token", "role": "admin" },
-        "user":  { "token": "user-token",  "grants": [{ "agents": ["*"], "actions": ["run"] }] }
+        "admin": { "token": "admin-token-0123456789abcdef0123456789", "role": "admin" },
+        "user":  { "token": "user-token-0123456789abcdef0123456789",  "grants": [{ "agents": ["*"], "actions": ["run"] }] }
       }
     }
   }
@@ -1186,7 +1181,7 @@ apiAuth: !<bearer>
 </details>
 
 **Fields:**
-- `tokens`: Map of `username → TokenConfig` with `token` (non-blank string; blank values — including `@SYSENV` references resolving to blank — are rejected at startup), `role` (`"admin"` or unset), and `grants` (see [Grants and roles](#grants-and-roles)). The map key becomes the principal name verbatim, so it must **not** start with the reserved `session:`, `hmac:`, or `system:` prefixes (claimed by cookie/session principals, HMAC key principals, and internal synthetic owners such as `system:cron` respectively); such a key fails startup.
+- `tokens`: Map of `username → TokenConfig` with `token` (non-blank string; blank values — including `@SYSENV` references resolving to blank — are rejected at startup; at least 32 characters after `@SYSENV` resolution — shorter tokens are **deprecated**, warned about at startup and refused from the next minor release, so generate one with e.g. `openssl rand -hex 32`), `role` (`"admin"` or unset), and `grants` (see [Grants and roles](#grants-and-roles)). The map key becomes the principal name verbatim, so it must **not** start with the reserved `session:`, `hmac:`, or `system:` prefixes (claimed by cookie/session principals, HMAC key principals, and internal synthetic owners such as `system:cron` respectively); such a key fails startup.
 
 **Response Codes:**
 - `401 Unauthorized` — token not found in config
@@ -1252,7 +1247,7 @@ apiAuth: !<hmac>
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `secret` | `String` | Yes | — | Shared secret; must not be blank (a `@SYSENV:VAR` resolving to blank is rejected at startup). |
+| `secret` | `String` | Yes | — | Shared secret; must not be blank (a `@SYSENV:VAR` resolving to blank is rejected at startup). At least 32 characters after `@SYSENV` resolution — shorter secrets are **deprecated**, warned about at startup and refused from the next minor release, so generate one with e.g. `openssl rand -hex 32`. |
 | `role` | `String?` | No | `null` | `"admin"` or unset. See [Grants and roles](#grants-and-roles). |
 | `grants` | `List<Grant>` | No | `[]` | See [Grants and roles](#grants-and-roles). |
 | `signatureHeader` | `String` | No | `X-Homer-Signature` | Header carrying the signature. |
@@ -2815,7 +2810,7 @@ The returned `processId` identifies the newly started execution. The original so
 
 400 Bad Request — non-integer `id`:
 ```json
-{ "err": 1, "msg": "Invalid process id" }
+{ "err": 1, "msg": "Invalid process ID" }
 ```
 
 400 Bad Request — a stored input no longer satisfies the agent's current definition (for example a newly required input, or a value the current validation rejects):
@@ -2830,7 +2825,7 @@ The returned `processId` identifies the newly started execution. The original so
 
 404 Not Found — unknown source process, or one the caller cannot retry (see **Authorization** below):
 ```json
-{ "err": 1, "msg": "Process 12345 not found" }
+{ "err": 1, "msg": "Process not found" }
 ```
 
 409 Conflict — source process is not `FINISHED`, `FAILED` or `KILLED` (still running, or `UNKNOWN`):
