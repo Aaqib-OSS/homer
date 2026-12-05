@@ -4,12 +4,12 @@
 
 ### Console
 
-- **Changed: a failed page load and a refused run action show a worded alert** — The load query of the process list and detail, the Questions inbox, agents, schedules, costs and runners pages, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
+- **Changed: a failed page load and a refused run action show a worded alert** — The pages that load a query, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error.
 - **Added: a banner when live updates stop, with a Reconnect action** — A stalled SSE stream now says so on every dashboard page, offers Reconnect, and re-arms itself when the tab becomes visible or the browser comes back online (a stream stopped by an expired session never re-arms).
 ### Homer
 
 - **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.
-- **Security: reads of run-written stderr summaries and result files are bounded** — A run's stderr summary, result files and agent-directory files go through the descriptor-checked bounded read, so a linked or over-cap file is refused instead of loading unbounded bytes onto the server heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Security: reads of run-written stderr summaries and result files are bounded** — A linked or over-cap file is refused by the descriptor-checked bounded read (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 
 ## [1.47.0] - 2026-12-04
 
