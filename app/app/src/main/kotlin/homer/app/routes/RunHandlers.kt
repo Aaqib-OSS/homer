@@ -169,9 +169,7 @@ internal suspend fun RunRouteDeps.handleRetry(
     agent: Agent,
 ) {
     // The replaying caller may see the source run but not its flow root; the root is carried
-    // only when they can (CWE-200, ADR-0058).
-    val rootProcessId =
-        processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
+    // only when they can (CWE-200, ADR-0058). Decided inside the gate, at dequeue (ADR-0092).
     val processId =
         directStart.agentRunStarter.startReplay(
             ReplayStartRequest(
@@ -179,7 +177,9 @@ internal suspend fun RunRouteDeps.handleRetry(
                 sourceProcess = sourceProcess,
                 mode = ReplayMode.Retry,
                 owner = call.principalName(),
-                rootProcessId = rootProcessId,
+                resolveRootProcessId = {
+                    processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
+                },
                 // Re-validate the stored inputs against the CURRENT agent definition (a fresh request
                 // would); retry must not replay values the current input policy rejects.
                 resolveInputs = { directStart.agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams) },
@@ -196,9 +196,7 @@ internal suspend fun RunRouteDeps.handleResume(
     threadId: String,
 ) {
     // Same root-visibility gate as retry: the resuming caller may see the source
-    // run without being able to see the flow root it points at. See ADR-0058.
-    val rootProcessId =
-        processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
+    // run without seeing its flow root; decided at dequeue, inside the gate. ADR-0058, ADR-0092.
     val processId =
         directStart.agentRunStarter.startReplay(
             ReplayStartRequest(
@@ -206,7 +204,9 @@ internal suspend fun RunRouteDeps.handleResume(
                 sourceProcess = sourceProcess,
                 mode = ReplayMode.Resume(threadId),
                 owner = call.principalName(),
-                rootProcessId = rootProcessId,
+                resolveRootProcessId = {
+                    processManager.visibleRootProcessId(call.principalName(), authorizer, sourceProcess.rootProcessId)
+                },
                 // Re-validated like retry; the resume's own thread and recover markers are the mode's.
                 resolveInputs = { directStart.agentInputResolver.resolveRetryParams(agent, sourceProcess.inputParams) },
             ),

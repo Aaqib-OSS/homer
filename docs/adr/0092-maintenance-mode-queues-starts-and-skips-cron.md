@@ -280,13 +280,13 @@ take the gate themselves — `respondStartedUnderRootSpan` in
 is gone. `AgentRunStarter` grew `startReplay` and `startDebug`, which reach the
 gate and the root span through the same private `startUnderRootSpan` as `start`.
 The handlers keep what is theirs — parsing the request, the `commandIndex` and
-reserved-env checks, the visible flow root — and pass the input resolution as a
-lambda, so it still runs at dequeue, inside the gate.
+reserved-env checks — and pass the input resolution and the flow-root visibility
+decision as lambdas, so they still run at dequeue, inside the gate.
 
 `routes/` can no longer reach `ProcessFactory` or `ProcessExecutor` at all: a
-Konsist rule fails on the import. A fourth start path is therefore added inside
-`AgentRunStarter`, where the gate, the cost-cap preflight and the cooldown cannot
-be forgotten one at a time.
+Konsist rule fails on the import. Any fourth start path must therefore be added
+inside `AgentRunStarter`, where the gate, the cost-cap preflight and the cooldown
+cannot be forgotten one at a time.
 
 Two consequences elsewhere: a debug run takes the cost-cap preflight
 ([ADR-0007](0007-cost-meter-as-in-memory-soft-throttle.md)), and retry, resume

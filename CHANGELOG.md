@@ -5,10 +5,12 @@
 ### Homer
 
 - **Changed: debug runs take the cost cap** — A debug run over the agent's cap is refused with `429` instead of spending past it. See [ADR-0007](docs/adr/0007-cost-meter-as-in-memory-soft-throttle.md).
+
 ### Console
 
 - **Changed: a failed page load and a refused run action show a worded alert** — The load query of the process list and detail, the Questions inbox, agents, schedules, costs and runners pages, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
 - **Added: a banner when live updates stop, with a Reconnect action** — A stalled SSE stream now says so on every dashboard page, offers Reconnect, and re-arms itself when the tab becomes visible or the browser comes back online (a stream stopped by an expired session never re-arms).
+
 ### Homer
 
 - **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.

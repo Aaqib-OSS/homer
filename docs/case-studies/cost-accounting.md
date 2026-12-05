@@ -168,8 +168,9 @@ Know what a cap does before you switch it on:
 - An agent with no `!<claude>` or `!<codex>` command is never refused. Keep
   the agents that report outcomes and failures free of LLM steps, so they
   still work when the cap is hit.
-- `POST /api/v1/agents/{name}/debug` is not capped. A `debug` grant is a way
-  around the cap.
+- Debug runs (`POST /api/v1/agents/{name}/debug`) are capped like any other
+  start; they still skip the afterFailure cooldown. A `debug` grant is not a
+  way around the cap.
 - An under-count is the unsafe direction for a cap. Watch the `incomplete`
   reasons.
 

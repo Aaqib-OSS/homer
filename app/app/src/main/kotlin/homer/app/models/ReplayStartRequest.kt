@@ -39,7 +39,8 @@ sealed interface ReplayMode {
 
 /**
  * A retry or resume of [sourceProcess]: its stored inputs replayed for [agent] as a new run of the
- * same flow. [resolveInputs] runs inside the maintenance gate, at dequeue, never at enqueue. ADR-0092.
+ * same flow. [resolveInputs] and [resolveRootProcessId] run inside the maintenance gate, at dequeue,
+ * never at enqueue. ADR-0092.
  */
 data class ReplayStartRequest(
     val agent: Agent,
@@ -47,7 +48,7 @@ data class ReplayStartRequest(
     val mode: ReplayMode,
     val owner: String?,
     // The flow root the replaying caller may see; null when it is hidden. CWE-200, ADR-0058.
-    val rootProcessId: Int?,
+    val resolveRootProcessId: suspend () -> Int?,
     val resolveInputs: suspend () -> Map<String, String>,
 )
 

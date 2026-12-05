@@ -1088,6 +1088,7 @@ class AgentRunStarterTest {
         agent: Agent,
         mode: ReplayMode,
         source: ProcessInfo = sourceProcess(),
+        resolveRootProcessId: suspend () -> Int? = { null },
         resolveInputs: suspend () -> Map<String, String> = { emptyMap() },
     ): ReplayStartRequest =
         ReplayStartRequest(
@@ -1095,7 +1096,7 @@ class AgentRunStarterTest {
             sourceProcess = source,
             mode = mode,
             owner = "alice",
-            rootProcessId = null,
+            resolveRootProcessId = resolveRootProcessId,
             resolveInputs = resolveInputs,
         )
 
@@ -1188,12 +1189,41 @@ class AgentRunStarterTest {
             val gate = refusingGate()
             val starter = starterWithGate(gate, mockk(relaxed = true), processFactory = processFactory)
             val agent = AgentFixtures.simpleAgent(name = "child")
+            // The resolvers run at dequeue; while parked they must not have been called at all.
+            var resolverCalls = 0
+            val resolveInputs: suspend () -> Map<String, String> = {
+                resolverCalls++
+                emptyMap()
+            }
+            val resolveRoot: suspend () -> Int? = {
+                resolverCalls++
+                null
+            }
 
-            assertFailsWith<MaintenanceQueueFullException> { starter.startReplay(replay(agent, ReplayMode.Retry)) }
-            assertFailsWith<MaintenanceQueueFullException> { starter.startReplay(replay(agent, ReplayMode.Resume("t1"))) }
-            assertFailsWith<MaintenanceQueueFullException> { starter.startDebug(debug(agent)) }
+            assertFailsWith<MaintenanceQueueFullException> {
+                starter.startReplay(
+                    replay(
+                        agent,
+                        ReplayMode.Retry,
+                        resolveRootProcessId = resolveRoot,
+                        resolveInputs = resolveInputs,
+                    ),
+                )
+            }
+            assertFailsWith<MaintenanceQueueFullException> {
+                starter.startReplay(
+                    replay(
+                        agent,
+                        ReplayMode.Resume("t1"),
+                        resolveRootProcessId = resolveRoot,
+                        resolveInputs = resolveInputs,
+                    ),
+                )
+            }
+            assertFailsWith<MaintenanceQueueFullException> { starter.startDebug(debug(agent, resolveInputs = resolveInputs)) }
 
             coVerify(exactly = 3) { gate.awaitRelease("alice") }
+            assertEquals(0, resolverCalls)
             verify(exactly = 0) { processFactory.create(any()) }
         }
 

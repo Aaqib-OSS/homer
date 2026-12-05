@@ -63,6 +63,8 @@ internal class AgentRunStarter(
         val mode = request.mode
         return startUnderRootSpan(agent, mode.spanName, request.owner) { span, context ->
             checkPreflight(agent, emptyList(), withCooldown = false)
+            // Resolvers run inside the gate: both values are decided at dequeue, not enqueue (ADR-0092).
+            val rootProcessId = request.resolveRootProcessId()
             val params = request.resolveInputs() + mode.extraEnv
             // A replay keeps the SOURCE run's secret flags, unioned with the current ones; this drives the
             // trace tags and the new row's own snapshot (ADR-0052).
@@ -86,7 +88,7 @@ internal class AgentRunStarter(
                             extraSecretInputKeys = secretEnvNames,
                             // A replay is still part of the flow that caused the source run.
                             parentProcessId = request.sourceProcess.parentProcessId,
-                            rootProcessId = request.rootProcessId,
+                            rootProcessId = rootProcessId,
                             cooldownKey = cooldownKey,
                         ),
                     ),
@@ -99,7 +101,7 @@ internal class AgentRunStarter(
                     agent.name,
                     mode.tag,
                     request.sourceProcess.parentProcessId,
-                    request.rootProcessId,
+                    rootProcessId,
                 ) {
                     put(mode.ofProcessIdAttribute, request.sourceProcess.id.toLong())
                 },
