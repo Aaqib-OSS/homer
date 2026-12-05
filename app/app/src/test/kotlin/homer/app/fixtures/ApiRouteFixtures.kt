@@ -3,6 +3,9 @@ package homer.app.fixtures
 import homer.app.apiJson
 import homer.app.buildBearerProvider
 import homer.app.configureStatusPages
+import homer.app.executors.ProcessExecutor
+import homer.app.executors.ProcessFactory
+import homer.app.infra.TelemetryService
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.Server
@@ -13,9 +16,12 @@ import homer.app.routes.RunRouteDeps
 import homer.app.routes.apiV1Routes
 import homer.app.routes.callbackDeps
 import homer.app.routes.callbackRoutes
+import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
+import homer.app.services.CooldownGate
 import homer.app.services.CostMeter
 import homer.app.services.DispatchService
+import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
 import io.ktor.client.request.header
@@ -161,7 +167,6 @@ internal fun Application.installGrantsApp(
 internal fun replayRouteDeps(
     directStart: DirectStartDeps,
     processManager: ProcessManager = mockk(relaxed = true),
-    costMeter: CostMeter = mockk(relaxed = true),
     authorizer: Authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
 ): RunRouteDeps =
     RunRouteDeps(
@@ -169,7 +174,31 @@ internal fun replayRouteDeps(
         processManager = processManager,
         agentsService = mockk(relaxed = true),
         langGraphRunStatusService = mockk(relaxed = true),
-        agentRunStarter = mockk(relaxed = true),
-        costMeter = costMeter,
+        agentRunStarter = directStart.agentRunStarter,
         directStart = directStart,
+    )
+
+/**
+ * The [AgentRunStarter] a route test drives: the real preflight and start sequence over [processFactory] and
+ * [processExecutor], with the gates the test does not exercise left as relaxed mocks.
+ */
+internal fun routeAgentRunStarter(
+    processFactory: ProcessFactory,
+    processExecutor: ProcessExecutor,
+    telemetryService: TelemetryService,
+    costMeter: CostMeter = mockk(relaxed = true),
+    cooldownGate: CooldownGate = mockk(relaxed = true),
+    maintenanceGate: MaintenanceModeService = mockk(relaxed = true),
+    maxInvocationDepth: Int = 5,
+): AgentRunStarter =
+    AgentRunStarter(
+        serverId = "test-server",
+        processExecutor = processExecutor,
+        processFactory = processFactory,
+        telemetryService = telemetryService,
+        costMeter = costMeter,
+        maxInvocationDepth = maxInvocationDepth,
+        cooldownGate = cooldownGate,
+        maintenanceGate = maintenanceGate,
+        processReads = mockk(relaxed = true),
     )

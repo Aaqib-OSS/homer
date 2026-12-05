@@ -1,5 +1,6 @@
 package homer.app.services
 
+import homer.app.EnvConstants
 import homer.app.config.ExecutionConfig
 import homer.app.exceptions.CooldownActiveException
 import homer.app.exceptions.CooldownKeyInvalidException
@@ -14,6 +15,7 @@ import homer.app.exceptions.ServerDrainingException
 import homer.app.executors.ProcessDeps
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.RunSpec
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
@@ -21,10 +23,14 @@ import homer.app.infra.AgentInputResolver
 import homer.app.models.Agent
 import homer.app.models.AgentTelemetry
 import homer.app.models.Cooldown
+import homer.app.models.DebugStartRequest
 import homer.app.models.Param
 import homer.app.models.ParamType
 import homer.app.models.ProcessCreationResult
+import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
+import homer.app.models.ReplayMode
+import homer.app.models.ReplayStartRequest
 import homer.app.models.RunStartRequest
 import homer.app.services.persistence.ProcessInputs
 import homer.app.services.persistence.ProcessRecordReads
@@ -1060,10 +1066,232 @@ class AgentRunStarterTest {
             coVerify(exactly = 0) { processExecutor.execute(any(), any()) }
         }
 
+    // ===== replay and debug starts: the same preflight, gate and root span, in the service layer =====
+
+    /** The source run a retry or resume replays; only the fields those paths read are set. */
+    private fun sourceProcess(
+        id: Int = 42,
+        parentProcessId: Int? = null,
+        rootProcessId: Int? = null,
+        secretInputKeys: Set<String>? = null,
+    ): ProcessInfo =
+        ProcessInfo(
+            id = id,
+            status = ProcessStatus.FAILED,
+            agentName = "child",
+            secretInputKeys = secretInputKeys,
+            parentProcessId = parentProcessId,
+            rootProcessId = rootProcessId,
+        )
+
+    private fun replay(
+        agent: Agent,
+        mode: ReplayMode,
+        source: ProcessInfo = sourceProcess(),
+        resolveInputs: suspend () -> Map<String, String> = { emptyMap() },
+    ): ReplayStartRequest =
+        ReplayStartRequest(
+            agent = agent,
+            sourceProcess = source,
+            mode = mode,
+            owner = "alice",
+            rootProcessId = null,
+            resolveInputs = resolveInputs,
+        )
+
+    private fun debug(
+        agent: Agent,
+        commandIndex: Int = 0,
+        resolveInputs: suspend () -> Map<String, String> = { emptyMap() },
+    ): DebugStartRequest = DebugStartRequest(agent = agent, commandIndex = commandIndex, owner = "alice", resolveInputs = resolveInputs)
+
+    @Test
+    fun `a replay over the cost cap is refused with no run`() =
+        runBlocking {
+            val processFactory = mockk<ProcessFactory>(relaxed = true)
+            val costMeter = mockk<CostMeter>(relaxed = true)
+            coEvery { costMeter.checkCaps(any()) } throws CostCapExceededException("child", 1.0, 2.0)
+            val starter =
+                starterWithGate(
+                    mockk(relaxed = true),
+                    mockk(relaxed = true),
+                    costMeter = costMeter,
+                    processFactory = processFactory,
+                )
+
+            assertFailsWith<CostCapExceededException> {
+                starter.startReplay(replay(AgentFixtures.claudeAgent(name = "child"), ReplayMode.Retry))
+            }
+
+            verify(exactly = 0) { processFactory.create(any()) }
+        }
+
+    @Test
+    fun `a debug start over the cost cap is refused with no run`() =
+        runBlocking {
+            // The debug path takes the same cost-cap preflight as a live start, at the request
+            // boundary, so the refusal reaches the caller. See ADR-0007.
+            val processFactory = mockk<ProcessFactory>(relaxed = true)
+            val costMeter = mockk<CostMeter>(relaxed = true)
+            coEvery { costMeter.checkCaps(any()) } throws CostCapExceededException("child", 1.0, 2.0)
+            val starter =
+                starterWithGate(
+                    mockk(relaxed = true),
+                    mockk(relaxed = true),
+                    costMeter = costMeter,
+                    processFactory = processFactory,
+                )
+
+            assertFailsWith<CostCapExceededException> {
+                starter.startDebug(debug(AgentFixtures.claudeAgent(name = "child")))
+            }
+
+            verify(exactly = 0) { processFactory.create(any()) }
+        }
+
+    @Test
+    fun `an afterFailure cooldown refuses a start but not a retry, a resume or a debug run`() =
+        runBlocking {
+            // Manual recovery drops `afterFailure` only: `minInterval` still holds everywhere. See ADR-0051.
+            val processExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { processExecutor.execute(any(), any()) } returns ProcessCreationResult(processId = 7)
+            val cooldownGate = mockk<CooldownGate>()
+            coEvery { cooldownGate.check(match { it.cooldown == null }, any()) } returns Unit
+            coEvery { cooldownGate.check(match { it.cooldown != null }, any()) } throws
+                CooldownActiveException("child", 5, "cooling down")
+            val starter = starterWithGate(mockk(relaxed = true), processExecutor, cooldownGate = cooldownGate)
+            val agent = AgentFixtures.simpleAgent(name = "child").copy(cooldown = Cooldown(afterFailure = "5m"))
+
+            assertFailsWith<CooldownActiveException> {
+                starter.start(
+                    RunStartRequest(
+                        agent = agent,
+                        invocationChain = emptyList(),
+                        source = "http",
+                        resolveInputs = { emptyMap() },
+                    ),
+                )
+            }
+
+            assertEquals(7, starter.startReplay(replay(agent, ReplayMode.Retry)))
+            assertEquals(7, starter.startReplay(replay(agent, ReplayMode.Resume("t1"))))
+            assertEquals(7, starter.startDebug(debug(agent)))
+
+            coVerify(exactly = 3) { cooldownGate.check(match { it.cooldown == null }, any()) }
+        }
+
+    @Test
+    fun `a retry, a resume and a debug start each park at the maintenance gate`() =
+        runBlocking {
+            // Every start path converges on the gate, so a fourth one cannot be added without it (ADR-0092).
+            val processFactory = mockk<ProcessFactory>(relaxed = true)
+            val gate = refusingGate()
+            val starter = starterWithGate(gate, mockk(relaxed = true), processFactory = processFactory)
+            val agent = AgentFixtures.simpleAgent(name = "child")
+
+            assertFailsWith<MaintenanceQueueFullException> { starter.startReplay(replay(agent, ReplayMode.Retry)) }
+            assertFailsWith<MaintenanceQueueFullException> { starter.startReplay(replay(agent, ReplayMode.Resume("t1"))) }
+            assertFailsWith<MaintenanceQueueFullException> { starter.startDebug(debug(agent)) }
+
+            coVerify(exactly = 3) { gate.awaitRelease("alice") }
+            verify(exactly = 0) { processFactory.create(any()) }
+        }
+
+    @Test
+    fun `a resume carries the recover markers and keeps a stored resume marker`() =
+        runBlocking {
+            val processFactory = mockk<ProcessFactory>(relaxed = true)
+            val processExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { processExecutor.execute(any(), any()) } returns ProcessCreationResult(processId = 7)
+            val runSlot = slot<RunSpec>()
+            every { processFactory.create(capture(runSlot)) } returns mockk(relaxed = true)
+            val starter = starterWithGate(mockk(relaxed = true), processExecutor, processFactory = processFactory)
+
+            starter.startReplay(
+                replay(
+                    AgentFixtures.simpleAgent(name = "child"),
+                    ReplayMode.Resume("t1"),
+                    // A stored marker survives the merge and wins over recover, replaying a segment
+                    // that crashed mid-resume. See ADR-0044.
+                    resolveInputs = { mapOf(EnvConstants.LG_RESUME to "1") },
+                ),
+            )
+
+            assertEquals("t1", runSlot.captured.queryParams[EnvConstants.LG_THREAD])
+            assertEquals("1", runSlot.captured.queryParams[EnvConstants.LG_RECOVER])
+            assertEquals("1", runSlot.captured.queryParams[EnvConstants.LG_RESUME])
+        }
+
+    @Test
+    fun `a replay's secret union reaches the tags and the new row`() =
+        runBlocking {
+            // The union, not the current definition: an input flipped to `secret: false` since would be
+            // tagged and stored in the clear. See ADR-0052.
+            val span = TestFixtures.mockSpan()
+            val processFactory = mockk<ProcessFactory>(relaxed = true)
+            val processExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { processExecutor.execute(any(), any()) } returns ProcessCreationResult(processId = 7)
+            val runSlot = slot<RunSpec>()
+            every { processFactory.create(capture(runSlot)) } returns mockk(relaxed = true)
+            val starter =
+                AgentRunStarter(
+                    serverId = "test-server",
+                    processExecutor = processExecutor,
+                    processFactory = processFactory,
+                    telemetryService = TestFixtures.mockTelemetryService(span),
+                    costMeter = mockk(relaxed = true),
+                    maxInvocationDepth = 5,
+                    cooldownGate = mockk(relaxed = true),
+                    maintenanceGate = mockk(relaxed = true),
+                    processReads = mockk(relaxed = true),
+                )
+            val agent =
+                AgentFixtures
+                    .simpleAgent(name = "child")
+                    .copy(
+                        inputs = listOf(Param(paramName = "token", envName = "TOKEN", required = false)),
+                        telemetry = AgentTelemetry(traceTags = listOf("token")),
+                    )
+
+            starter.startReplay(
+                replay(
+                    agent,
+                    ReplayMode.Retry,
+                    sourceProcess(secretInputKeys = setOf("TOKEN")),
+                    resolveInputs = { mapOf("TOKEN" to "tok-secret") },
+                ),
+            )
+
+            val tags = slot<List<String>>()
+            verify { span.setAttribute(tagsKey, capture(tags)) }
+            assertEquals(listOf("retry"), tags.captured)
+            assertEquals(setOf("TOKEN"), runSlot.captured.extraSecretInputKeys)
+        }
+
+    @Test
+    fun `a replay key naming a then-secret input is refused before any row exists`() =
+        runBlocking {
+            val processFactory = mockk<ProcessFactory>(relaxed = true)
+            val starter = starterWithGate(mockk(relaxed = true), mockk(relaxed = true), processFactory = processFactory)
+
+            assertFailsWith<CooldownKeyInvalidException> {
+                starter.startReplay(
+                    replay(
+                        keyedAgent(),
+                        ReplayMode.Retry,
+                        sourceProcess(secretInputKeys = setOf("MR")),
+                        resolveInputs = { mapOf("MR" to "s3cr3t-value") },
+                    ),
+                )
+            }
+
+            verify(exactly = 0) { processFactory.create(any()) }
+        }
+
     /**
      * The shared start path over a real database and a real [ProcessExecutor], so the input cap is
-     * enforced where the row would be written. Every entry point but a manual retry, resume or debug
-     * — HTTP, MCP, `!<agent>` hops, dispatches, continuations and hook fires — starts through it.
+     * enforced where the row would be written. Every entry point — HTTP, MCP, `!<agent>` hops,
+     * dispatches, continuations, hook fires and the manual retry, resume and debug paths — uses it.
      */
     private inner class RealStart(
         maxInputBytes: Long = 1L * 1024 * 1024,

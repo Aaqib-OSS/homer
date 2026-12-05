@@ -1,12 +1,9 @@
 package homer.app.routes
 
 import homer.app.executors.ParallelRunsManager
-import homer.app.executors.ProcessExecutor
-import homer.app.executors.ProcessFactory
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
 import homer.app.infra.PasswordVerifier
-import homer.app.infra.TelemetryService
 import homer.app.models.AppConfig
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.kubernetes.SweepStatus
@@ -32,19 +29,15 @@ import homer.app.services.RunMessagesService
 import java.util.concurrent.atomic.AtomicBoolean
 
 // One dependency class per route file, built from ApiDeps by its `xxxDeps()` builder; field names match ApiDeps,
-// except `directStart`, the group the two files starting a run outside AgentRunStarter share.
+// except `directStart`, the group the retry, resume and debug handlers share.
 
 /**
- * What a run start that builds its process itself, not through AgentRunStarter, needs: retry and resume
- * (`RunRoutes.kt`) and debug (`AgentRoutes.kt`), which take the maintenance gate themselves (ADR-0092).
+ * What the run-start handlers of `RunRoutes.kt` and `AgentRoutes.kt` need beyond their own route's dependencies:
+ * the input resolver and the starter every start path goes through. ADR-0092.
  */
 internal data class DirectStartDeps(
-    val serverId: String,
     val agentInputResolver: AgentInputResolver,
-    val telemetryService: TelemetryService,
-    val processFactory: ProcessFactory,
-    val processExecutor: ProcessExecutor,
-    val maintenanceModeService: MaintenanceModeService,
+    val agentRunStarter: AgentRunStarter,
 )
 
 /** What `CallbackRoutes.kt` needs: the token-scoped services behind the `/api/v1/callback` endpoints. */
@@ -91,7 +84,6 @@ internal data class RunRouteDeps(
     val agentsService: AgentsService,
     val langGraphRunStatusService: LangGraphRunStatusService,
     val agentRunStarter: AgentRunStarter,
-    val costMeter: CostMeter,
     val directStart: DirectStartDeps,
 )
 
@@ -178,12 +170,8 @@ internal fun ApiDeps.agentRouteDeps(): AgentRouteDeps =
 
 internal fun ApiDeps.directStartDeps(): DirectStartDeps =
     DirectStartDeps(
-        serverId = serverId,
         agentInputResolver = agentInputResolver,
-        telemetryService = telemetryService,
-        processFactory = processFactory,
-        processExecutor = processExecutor,
-        maintenanceModeService = maintenanceModeService,
+        agentRunStarter = agentRunStarter,
     )
 
 internal fun ApiDeps.processRouteDeps(): ProcessRouteDeps =
@@ -204,7 +192,6 @@ internal fun ApiDeps.runRouteDeps(): RunRouteDeps =
         agentsService = agentsService,
         langGraphRunStatusService = langGraphRunStatusService,
         agentRunStarter = agentRunStarter,
-        costMeter = costMeter,
         directStart = directStartDeps(),
     )
 

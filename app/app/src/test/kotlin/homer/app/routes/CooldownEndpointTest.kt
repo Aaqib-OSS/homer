@@ -14,6 +14,7 @@ import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.replayRouteDeps
+import homer.app.fixtures.routeAgentRunStarter
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.QuestionsWorkspaceSetup
 import homer.app.infra.WorkspaceConfigFactory
@@ -145,16 +146,32 @@ class CooldownEndpointTest {
             agentName = agentName,
         )
 
+    private fun Route.mountAgentStart(deps: Deps) =
+        post("/api/v1/agent/{agentName}") {
+            handleAgentExecution(
+                call = call,
+                agent = deps.agent,
+                agentInputResolver = AgentInputResolver(),
+                agentRunStarter =
+                    routeAgentRunStarter(
+                        processFactory = deps.processFactory,
+                        processExecutor = deps.executor,
+                        telemetryService = TestFixtures.mockTelemetryService(),
+                    ),
+            )
+        }
+
     private fun Route.mountRetry(deps: Deps) =
         post("/api/v1/processes/{id}/retry") {
             replayRouteDeps(
                 DirectStartDeps(
-                    serverId = "test-server",
                     agentInputResolver = AgentInputResolver(),
-                    telemetryService = TestFixtures.mockTelemetryService(),
-                    processFactory = deps.processFactory,
-                    processExecutor = deps.executor,
-                    maintenanceModeService = mockk(relaxed = true),
+                    agentRunStarter =
+                        routeAgentRunStarter(
+                            processFactory = deps.processFactory,
+                            processExecutor = deps.executor,
+                            telemetryService = TestFixtures.mockTelemetryService(),
+                        ),
                 ),
                 processManager = deps.processManager,
             ).handleRetry(call, deps.source, deps.agent)
@@ -164,12 +181,13 @@ class CooldownEndpointTest {
         post("/api/v1/processes/{id}/resume") {
             replayRouteDeps(
                 DirectStartDeps(
-                    serverId = "test-server",
                     agentInputResolver = AgentInputResolver(),
-                    telemetryService = TestFixtures.mockTelemetryService(),
-                    processFactory = deps.processFactory,
-                    processExecutor = deps.executor,
-                    maintenanceModeService = mockk(relaxed = true),
+                    agentRunStarter =
+                        routeAgentRunStarter(
+                            processFactory = deps.processFactory,
+                            processExecutor = deps.executor,
+                            telemetryService = TestFixtures.mockTelemetryService(),
+                        ),
                 ),
                 processManager = deps.processManager,
             ).handleResume(call, deps.source, deps.agent, "thread-1")
@@ -178,14 +196,17 @@ class CooldownEndpointTest {
     private fun Route.mountDebug(deps: Deps) =
         post("/api/v1/agents/{agentName}/debug") {
             DirectStartDeps(
-                serverId = "test-server",
                 agentInputResolver = AgentInputResolver(),
-                telemetryService = TestFixtures.mockTelemetryService(),
-                processFactory = deps.processFactory,
-                processExecutor = deps.executor,
-                maintenanceModeService = mockk(relaxed = true),
+                agentRunStarter =
+                    routeAgentRunStarter(
+                        processFactory = deps.processFactory,
+                        processExecutor = deps.executor,
+                        telemetryService = TestFixtures.mockTelemetryService(),
+                    ),
             ).handleAgentDebug(call, deps.agent)
         }
+
+    private suspend fun ApplicationTestBuilder.postAgentStart() = client.post("/api/v1/agent/watcher")
 
     private suspend fun ApplicationTestBuilder.postRetry() = client.post("/api/v1/processes/42/retry")
 
@@ -248,6 +269,30 @@ class CooldownEndpointTest {
         }
 
     // ===== afterFailure is ignored: the start is admitted =====
+
+    @Test
+    fun `an agent start is refused with 429 inside the afterFailure window while a retry is admitted`() =
+        scenario(
+            agent = AgentFixtures.simpleAgent(name = "watcher").copy(cooldown = failureOnly),
+            source = failedSource(),
+            mount = { deps ->
+                mountAgentStart(deps)
+                mountRetry(deps)
+            },
+        ) { deps ->
+            deps.seedFailedRun()
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                postAgentStart().status,
+                "the failure backoff holds back a plain start",
+            )
+            assertEquals(
+                HttpStatusCode.OK,
+                postRetry().status,
+                "a manual retry is the way out of a failure backoff, not a repeat of it",
+            )
+            assertEquals(2, deps.processCount(), "the refused start must not create a run")
+        }
 
     @Test
     fun `retry is admitted despite a previous failure inside the afterFailure window`() =

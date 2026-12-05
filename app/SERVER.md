@@ -205,20 +205,15 @@ llmPrice:
 ## Cost Limits
 
 `costLimits` adds rolling-window caps on spend from any LLM harness command
-(`!<claude>`, `!<codex>`, `!<opencode>`). Caps are checked before a
-run starts on `POST/GET /api/v1/agent/{name}`, cron, MCP tools, `!<agent>`,
-dispatch, continuation fires (all via the shared preflight in
-`AgentRunStarter`), and on the retry and resume endpoints, which check
-explicitly.
+(`!<claude>`, `!<codex>`, `!<opencode>`). Caps are checked before a run starts on
+every start path — `POST/GET /api/v1/agent/{name}`, cron, MCP tools, `!<agent>`,
+dispatch, continuation fires, and the retry, resume and debug endpoints — all
+through the shared preflight in `AgentRunStarter`.
 
-**`POST /api/v1/agents/{name}/debug` is not capped.** It runs a single declared
-command by index, which may be a `!<claude>`, `!<codex>` or `!<opencode>` one, and it does not
-check spend caps. It honours the agent's `cooldown.minInterval`, which is
-enforced when the process row is inserted — but not `cooldown.afterFailure`,
-which a manual investigation is meant to bypass. Same for the retry and resume
-endpoints. A `debug` grant on an agent is therefore a way to spend past
-that agent's cap; scope the grant accordingly. If the
-relevant window already meets-or-exceeds the cap, the start is refused with
+Retry, resume and debug are manual recovery: they honour the agent's
+`cooldown.minInterval` (whose authoritative bound is the process-row insert), but
+not `cooldown.afterFailure`, which they are meant to bypass. If the relevant
+window already meets-or-exceeds the cap, the start is refused with
 `CostCapExceededException` (`429 Too Many Requests` over HTTP) before any
 process is launched, so no LLM tokens are spent and `ProcessManager` is not
 consumed. A run that has already passed the check runs to completion even if

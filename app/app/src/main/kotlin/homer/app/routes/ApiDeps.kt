@@ -1,8 +1,6 @@
 package homer.app.routes
 
 import homer.app.executors.ParallelRunsManager
-import homer.app.executors.ProcessExecutor
-import homer.app.executors.ProcessFactory
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
 import homer.app.infra.PasswordVerifier
@@ -63,8 +61,6 @@ internal data class ApiDeps(
     val agentRunStarter: AgentRunStarter,
     val mcpToolFactory: McpToolFactory,
     val telemetryService: TelemetryService,
-    val processFactory: ProcessFactory,
-    val processExecutor: ProcessExecutor,
     val artifactService: ArtifactService,
     val fileOperations: FileOperations,
     val cronSchedulerService: CronSchedulerService,

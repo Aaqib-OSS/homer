@@ -3,6 +3,7 @@ status: accepted
 date: 2026-10-23
 deciders: Lukáš Vlk
 consulted: ADR-0020, ADR-0047, ADR-0066, ADR-0080, ADR-0083
+amended: 2026-12-04
 ---
 
 # ADR-0092: Maintenance mode queues new starts and skips cron, above the claim queue
@@ -269,3 +270,26 @@ Each constraint has a test that asserts the denial path (root §12 rule 8):
   and not a table.
 - [ADR-0083](0083-backend-layers-through-ports-and-packages.md) — the Services
   layer `MaintenanceModeService` belongs to.
+
+## Amendment (2026-12-04): the retry, resume and debug paths start through `AgentRunStarter` too
+
+The gate covers every start path only because every start path converges on one
+place. The retry, resume and debug handlers no longer build their process and
+take the gate themselves — `respondStartedUnderRootSpan` in
+[`routes/RunHandlers.kt`](../../app/app/src/main/kotlin/homer/app/routes/RunHandlers.kt)
+is gone. `AgentRunStarter` grew `startReplay` and `startDebug`, which reach the
+gate and the root span through the same private `startUnderRootSpan` as `start`.
+The handlers keep what is theirs — parsing the request, the `commandIndex` and
+reserved-env checks, the visible flow root — and pass the input resolution as a
+lambda, so it still runs at dequeue, inside the gate.
+
+`routes/` can no longer reach `ProcessFactory` or `ProcessExecutor` at all: a
+Konsist rule fails on the import. A fourth start path is therefore added inside
+`AgentRunStarter`, where the gate, the cost-cap preflight and the cooldown cannot
+be forgotten one at a time.
+
+Two consequences elsewhere: a debug run takes the cost-cap preflight
+([ADR-0007](0007-cost-meter-as-in-memory-soft-throttle.md)), and retry, resume
+and debug keep their manual-recovery cooldown exemption — `afterFailure` dropped,
+`minInterval` and its rendered `key` unchanged
+([ADR-0051](0051-cooldown-is-enforced-in-the-insert-transaction.md)).

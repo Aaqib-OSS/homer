@@ -89,14 +89,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             costMeter = mockk(relaxed = true),
             maxInvocationDepth = 5,
             cooldownGate = mockk(relaxed = true),
-            maintenanceGate =
-                MaintenanceModeService(
-                    repository = mockk(relaxed = true),
-                    config = MaintenanceConfig(),
-                    initialEnabled = false,
-                    logger = logger,
-                    isDraining = homer.app.isDraining::get,
-                ),
+            maintenanceGate = drainingGate(),
             processReads = mockk(relaxed = true),
         )
 
@@ -163,8 +156,8 @@ class RunRoutesTest : ApiRouteTestBase() {
     @Test
     fun `POST retry answers 503 while the drain is running`() =
         testApplication {
-            // Retry takes the gate in `respondStartedUnderRootSpan`, not in `AgentRunStarter`, so the drain refusal
-            // needs its own HTTP proof here: the README row promises the 503 (ADR-0102).
+            // Retry takes the gate through `AgentRunStarter.startReplay`, so the drain refusal needs its own HTTP
+            // proof here: the README row promises the 503 (ADR-0102).
             val finished =
                 ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", inputParams = emptyMap())
             val executor = mockk<ProcessExecutor>(relaxed = true)
@@ -175,8 +168,8 @@ class RunRoutesTest : ApiRouteTestBase() {
                     every { agentsService } returns mockAgentsService
                     coEvery { mockProcessManager.getProcessInfo(42) } returns finished
                     every { mockAgentsService.agents } returns mapOf("deploy" to AgentFixtures.simpleAgent(name = "deploy"))
-                    every { maintenanceModeService } returns drainingGate()
                     stubRunDeps(mockk(relaxed = true), executor)
+                    every { agentRunStarter } returns drainingRunStarter(executor)
                 }
 
                 val response = client.post("/api/v1/processes/42/retry")

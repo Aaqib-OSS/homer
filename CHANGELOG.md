@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Changed: debug runs take the cost cap** — A debug run over the agent's cap is refused with `429` instead of spending past it. See [ADR-0007](docs/adr/0007-cost-meter-as-in-memory-soft-throttle.md).
+
 ## [1.47.0] - 2026-12-04
 
 ### Homer
