@@ -95,7 +95,8 @@ internal fun loadStartupConfig(
     env: Map<String, String> = System.getenv(),
     hardenJvm: () -> Unit,
 ): AppConfig? {
-    // A logger built before the override keeps its initial level, so apply it before any DI-created logger exists.
+    // A logger built before the override keeps its initial level, so apply it before any
+    // DI-created logger exists.
     applyLogLevelOverrides(env, LoggerFactory.getILoggerFactory())
     val config = readStartupConfig(args, sysEnvResolver, hardenJvm) ?: return null
     return resolveStartupConfig(config, sysEnvResolver)
