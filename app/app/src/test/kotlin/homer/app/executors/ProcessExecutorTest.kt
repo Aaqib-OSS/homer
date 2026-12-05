@@ -212,13 +212,18 @@ class ProcessExecutorTest {
                     minSize = 0,
                     maxSize = 4,
                 )
-            checkAll(300, params) { inputs ->
-                every { mockProcess.queryParams } returns inputs
-                coEvery { mockProcess.execute(any(), any()) } just Runs
+            // Recorded once, reading the current inputs at call time: re-recording a stub per
+            // checkAll iteration on the shared mock intermittently breaks MockK's recorder.
+            var inputs: Map<String, String> = emptyMap()
+            every { mockProcess.queryParams } answers { inputs }
+            coEvery { mockProcess.execute(any(), any()) } just Runs
+
+            checkAll(300, params) { generated ->
+                inputs = generated
 
                 val thrown = runCatching { executor.execute(mockProcess, testContext) }.exceptionOrNull()
 
-                val stored = encodedParamsBytes(inputs)
+                val stored = encodedParamsBytes(generated)
                 assertEquals(
                     stored > cap,
                     thrown is RunInputsTooLargeException,
