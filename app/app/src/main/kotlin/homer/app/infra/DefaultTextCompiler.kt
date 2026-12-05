@@ -10,8 +10,13 @@ import homer.app.models.templatePlaceholderPattern
 internal fun placeholderNames(template: String): Set<String> =
     templatePlaceholderPattern.findAll(template).mapTo(linkedSetOf()) { it.groupValues[1] }
 
-class DefaultTextCompiler : TextCompiler {
-    override fun replaceArguments(
+/**
+ * Replaces an agent template's `{{NAME}}` placeholders from the run's arguments. The `Default`
+ * prefix is the pre-inline implementation name kept as the class name — no `TextCompiler`
+ * interface survives to contrast it with, and a rename would churn every caller for nothing.
+ */
+class DefaultTextCompiler {
+    fun replaceArguments(
         template: String,
         arguments: Map<String, String>,
     ): String = templatePlaceholderPattern.replace(template) { match -> arguments[match.groupValues[1]] ?: match.value }

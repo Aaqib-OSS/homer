@@ -2,11 +2,20 @@ package homer.app.di
 
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.FileOperations
 import homer.app.models.AppConfig
+import homer.app.models.ProcessInfo
+import homer.app.models.ProcessStatus
 import homer.app.services.AgentFilesService
 import homer.app.services.AgentsService
+import homer.app.services.ProcessManager
+import homer.app.services.QuestionsService
+import homer.app.services.WorkspacePurgeService
+import io.mockk.coEvery
+import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.Koin
@@ -14,34 +23,40 @@ import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 
 /**
- * `ServicesWiring` is built only by the real boot. This resolves `AgentFilesService` from its module and
- * proves the read goes through the graph's `FileOperations` port, not a private instance (ADR-0083).
+ * `ServicesWiring` is built only by the real boot. This resolves its bindings from the module: `AgentFilesService`
+ * reads through the graph's `FileOperations` port, and `WorkspacePurgeService` takes its containment root from the
+ * graph's `DefaultTextCompiler` and `AppConfig` (ADR-0083).
  */
 class ServicesWiringTest {
-    /** The module under test over the definitions the boot's own graph supplies for this one binding. */
+    /** The module under test over the definitions the boot's own graph supplies for these bindings. */
     private fun koin(
-        agentsService: AgentsService,
-        fileOperations: FileOperations,
+        agentsService: AgentsService = mockk(),
+        fileOperations: FileOperations = TestFixtures.mockFileOperations(),
+        processManager: ProcessManager = mockk(relaxed = true),
+        config: AppConfig =
+            AppConfig(
+                agentsSearchPath = "unused-in-this-test",
+                workspaceRootPath = "unused-in-this-test",
+                databasePath = "unused-in-this-test",
+            ),
     ): Koin =
         koinApplication {
             allowOverride(true)
             modules(
                 servicesModule,
-                // Last, so this stub of the loaded agents wins over the module's own definition.
+                // Last, so these stubs of the boot's own definitions win over the module's.
                 module {
                     factory { (_: String) -> TestFixtures.mockLogger() }
-                    single {
-                        AppConfig(
-                            agentsSearchPath = "unused-in-this-test",
-                            workspaceRootPath = "unused-in-this-test",
-                            databasePath = "unused-in-this-test",
-                        )
-                    }
+                    single { config }
                     single<FileOperations> { fileOperations }
                     single { agentsService }
+                    single { processManager }
+                    single { mockk<QuestionsService>(relaxed = true) }
+                    single { DefaultTextCompiler() }
                 },
             )
         }.koin
@@ -63,5 +78,36 @@ class ServicesWiringTest {
         verify {
             fileOperations.readTextBounded(match { it.fileName.toString() == "agent.json" }, any())
         }
+    }
+
+    @Test
+    fun `WorkspacePurgeService takes its containment root from the graph's compiler and config`(
+        @TempDir root: Path,
+    ) = runTest {
+        val projectRoot = Files.createDirectories(root.resolve("ws/agent"))
+        val process =
+            ProcessInfo(
+                id = 1,
+                status = ProcessStatus.FINISHED,
+                agentName = "agent",
+                artifactsDir = Files.createDirectories(projectRoot.resolve("artifacts")),
+            )
+        val processManager = mockk<ProcessManager>(relaxed = true)
+        coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+        coEvery { processManager.getRecordPurgeableProcesses(any(), any()) } returns emptyList()
+
+        koin(
+            processManager = processManager,
+            config =
+                AppConfig(
+                    agentsSearchPath = "unused-in-this-test",
+                    workspaceRootPath = "{{BASE}}/ws",
+                    databasePath = "unused-in-this-test",
+                    globalEnv = mapOf("BASE" to root.toString()),
+                ),
+        ).get<WorkspacePurgeService>()
+            .purgeExpired()
+
+        assertFalse(Files.exists(projectRoot), "the purge deletes under the root the wiring resolved")
     }
 }

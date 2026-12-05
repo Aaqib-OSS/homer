@@ -9,7 +9,7 @@ import homer.app.exceptions.RunInputsTooLargeException
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.BoundedJsonPath
-import homer.app.infra.TextCompiler
+import homer.app.infra.DefaultTextCompiler
 import homer.app.models.Agent
 import homer.app.models.AgentCommandParam
 import homer.app.models.Command
@@ -47,7 +47,7 @@ import ch.qos.logback.classic.Logger as LogbackLogger
 
 class RunAgentExecutorTest {
     private lateinit var executionContext: ExecutionContext
-    private lateinit var textCompiler: TextCompiler
+    private lateinit var textCompiler: DefaultTextCompiler
     private lateinit var agentRunStarter: AgentRunStarter
     private lateinit var agentsService: AgentsService
     private lateinit var agentInputResolver: AgentInputResolver

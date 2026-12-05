@@ -12,7 +12,11 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** Runs the `homer_langgraph inspect` subprocess for one LangGraph command. */
+/**
+ * Runs the `homer_langgraph inspect` subprocess for one LangGraph command; the port
+ * [LangGraphInspectService] declares. A test seam, because `LangGraphInspectServiceTest`
+ * builds it from lambdas. See ADR-0083.
+ */
 fun interface GraphInspectRunner {
     suspend fun run(
         python: String,

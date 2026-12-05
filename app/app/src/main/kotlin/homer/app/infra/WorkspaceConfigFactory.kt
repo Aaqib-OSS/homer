@@ -16,7 +16,7 @@ import kotlin.io.path.Path
 class WorkspaceConfigFactory(
     private val workspaceRoot: String,
     private val globalEnv: Map<String, String>,
-    private val textCompiler: TextCompiler,
+    private val textCompiler: DefaultTextCompiler,
     private val parentEnvAllowlist: List<String> = emptyList(),
     // Injected for testability; production wiring passes `System::getenv`.
     private val hostEnvSupplier: () -> Map<String, String> = { emptyMap() },
@@ -163,7 +163,7 @@ class WorkspaceConfigFactory(
 internal fun renderTemplatedKey(
     template: String,
     env: Map<String, String>,
-    compiler: TextCompiler,
+    compiler: DefaultTextCompiler,
 ): String {
     val unresolved = placeholderNames(template).filterNot { it in env }
     if (unresolved.isNotEmpty()) throw UnresolvedLockKeyPlaceholderException(unresolved)

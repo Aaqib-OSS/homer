@@ -4,10 +4,10 @@ import homer.app.executors.llm.ClaudeHarness
 import homer.app.executors.llm.CodexHarness
 import homer.app.executors.llm.OpencodeHarness
 import homer.app.infra.AgentInputResolver
+import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.GraphStateRunner
 import homer.app.infra.ProcessGraphStateRunner
 import homer.app.infra.QuestionsWorkspaceSetup
-import homer.app.infra.TextCompiler
 import homer.app.models.AppConfig
 import homer.app.models.RunnerConfig
 import homer.app.runners.RunnerRegistry
@@ -288,7 +288,7 @@ internal val servicesModule =
             WorkspacePurgeService(
                 processManager = get(),
                 questionsService = get(),
-                workspaceRoot = Path(get<TextCompiler>().replaceArguments(config.workspaceRootPath, config.globalEnv)),
+                workspaceRoot = Path(get<DefaultTextCompiler>().replaceArguments(config.workspaceRootPath, config.globalEnv)),
                 maxRetainedArtifactBytes = config.server.maxRetainedArtifactBytes,
                 logger = get { parametersOf("homer.app.services.WorkspacePurgeService") },
             )

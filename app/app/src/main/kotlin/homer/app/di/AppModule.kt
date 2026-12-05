@@ -7,7 +7,6 @@ import homer.app.infra.FileOperations
 import homer.app.infra.InputSchemaValidator
 import homer.app.infra.LocalFileOperations
 import homer.app.infra.PasswordVerifier
-import homer.app.infra.TextCompiler
 import homer.app.runners.ActiveSessionsRegistry
 import homer.app.runners.kubernetes.RunnerStateSink
 import homer.app.services.Authorizer
@@ -32,7 +31,7 @@ val appModule =
         // Configuration
         single { ExecutionConfig() }
 
-        single<TextCompiler> { DefaultTextCompiler() }
+        single { DefaultTextCompiler() }
 
         // Eager, so DescriptorOpen's status line is logged at boot (ADR-0047, amendment 2026-11-21).
         single<FileOperations>(createdAtStart = true) {

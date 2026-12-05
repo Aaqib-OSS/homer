@@ -2,7 +2,11 @@ package homer.app.infra
 
 import kotlin.time.Duration
 
-/** Runs the `homer_langgraph state` subprocess for one LangGraph run. */
+/**
+ * Runs the `homer_langgraph state` subprocess for one LangGraph run; the Services→Infra port
+ * `LangGraphRunStatusService` declares. A test seam, because `LangGraphRunStatusServiceTest`
+ * substitutes lambdas. See ADR-0083.
+ */
 fun interface GraphStateRunner {
     suspend fun run(
         python: String,

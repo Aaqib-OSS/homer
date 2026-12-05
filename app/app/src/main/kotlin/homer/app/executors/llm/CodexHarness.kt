@@ -1,7 +1,6 @@
 package homer.app.executors.llm
 
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.TextCompiler
 import homer.app.models.Command
 import homer.app.models.LlmEscalation
 import homer.app.models.LlmEvent
@@ -18,7 +17,7 @@ import kotlinx.serialization.json.longOrNull
 
 /** OpenAI Codex CLI (`codex exec --json`). Every accessor is untyped and total. */
 class CodexHarness(
-    textCompiler: TextCompiler = DefaultTextCompiler(),
+    textCompiler: DefaultTextCompiler = DefaultTextCompiler(),
 ) : LlmHarness<Command.Codex> {
     override val id: String = "codex"
     override val reportsCost: Boolean = false

@@ -2,8 +2,8 @@ package homer.app.executors
 
 import homer.app.EnvConstants
 import homer.app.exceptions.CommandExecutionException
+import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.SecretRedactor
-import homer.app.infra.TextCompiler
 import java.nio.file.Path
 
 /**
@@ -13,7 +13,7 @@ import java.nio.file.Path
  */
 class ArtifactNameResolver(
     private val template: String,
-    private val textCompiler: TextCompiler,
+    private val textCompiler: DefaultTextCompiler,
     private val artifactsDir: Path,
     private val cmdIndex: Int,
     private val envProvider: () -> Map<String, String>,

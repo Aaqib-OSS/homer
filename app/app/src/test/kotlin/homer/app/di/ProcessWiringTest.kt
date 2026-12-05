@@ -5,7 +5,6 @@ import homer.app.fixtures.PersistenceTestSupport
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.ProcessJobRegistry
-import homer.app.infra.TextCompiler
 import homer.app.models.Agent
 import homer.app.models.AgentHook
 import homer.app.models.AppConfig
@@ -86,7 +85,7 @@ class ProcessWiringTest {
                             databasePath = "unused-in-this-test",
                         )
                     }
-                    single<TextCompiler> { DefaultTextCompiler() }
+                    single { DefaultTextCompiler() }
                     single { db }
                     single { registry }
                     single<CoroutineScope>(named("applicationScope")) { hookFireScope }

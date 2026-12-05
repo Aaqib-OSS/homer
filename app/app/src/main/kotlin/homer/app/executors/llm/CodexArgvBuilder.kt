@@ -4,7 +4,6 @@ import homer.app.executors.addBoolOpt
 import homer.app.executors.addRepeatableOpt
 import homer.app.executors.addStringOpt
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.TextCompiler
 import homer.app.models.CodexCmdOptions
 
 /**
@@ -14,7 +13,7 @@ import homer.app.models.CodexCmdOptions
  * Template resolution (`{{VAR}}`, see AGENT.md) is applied here against [env].
  */
 class CodexArgvBuilder(
-    private val textCompiler: TextCompiler = DefaultTextCompiler(),
+    private val textCompiler: DefaultTextCompiler = DefaultTextCompiler(),
 ) {
     fun build(
         cmd: String,

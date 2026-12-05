@@ -1,7 +1,6 @@
 package homer.app.di
 
 import homer.app.executors.CommandExecutorFactory
-import homer.app.executors.DefaultLockManager
 import homer.app.executors.DefaultParallelRunsManager
 import homer.app.executors.LangGraphExecutor
 import homer.app.executors.LockManager
@@ -56,8 +55,10 @@ internal val executionModule =
             )
         }
 
-        single<LockManager> {
-            DefaultLockManager(get<ProcessManager>(), get { parametersOf("homer.app.executors.DefaultLockManager") })
+        single {
+            // The logger category names the pre-inline class on purpose: renaming it would silently
+            // drop what operators filter `app.log` by. See ADR-0117.
+            LockManager(get<ProcessManager>(), get { parametersOf("homer.app.executors.DefaultLockManager") })
         }
 
         single<ParallelRunsManager> {
