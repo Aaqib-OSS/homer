@@ -56,12 +56,9 @@ internal class AgentRunStarter(
             val processId =
                 maintenanceGate.gated(request.owner, admitted) {
                     startGated(
-                        request = request,
+                        AdmittedStart(request, admitted, extraSecretInputKeys, extraAttributes),
                         span = span,
                         context = context,
-                        admitted = admitted,
-                        extraSecretInputKeys = extraSecretInputKeys,
-                        extraAttributes = extraAttributes,
                     )
                 }
             span.setStatus(StatusCode.OK)
@@ -76,15 +73,13 @@ internal class AgentRunStarter(
         }
     }
 
-    /** Preflight, input resolution, record creation and launch of one admitted start. */
+    /** Preflight, input resolution, record creation and launch of one admitted start [start]. */
     private suspend fun startGated(
-        request: RunStartRequest,
+        start: AdmittedStart,
         span: Span,
         context: Context,
-        admitted: Boolean,
-        extraSecretInputKeys: Set<String>,
-        extraAttributes: Attributes,
     ): Int {
+        val request = start.request
         val agent = request.agent
         val source = request.source
         // A keyed cooldown is checked after inputs resolve (its key is a template over them);
@@ -95,10 +90,10 @@ internal class AgentRunStarter(
         val queryParamsEnv = request.resolveInputs()
         // Rendered before `create`: an unusable key fails with no row to clean up, and one
         // value goes to both the gate and the row. See ADR-0106.
-        val cooldownKey = if (keyedCooldown) agent.renderCooldownKey(queryParamsEnv, extraSecretInputKeys) else null
+        val cooldownKey = if (keyedCooldown) agent.renderCooldownKey(queryParamsEnv, start.extraSecretInputKeys) else null
         if (keyedCooldown) cooldownGate.check(agent, cooldownKey)
         // Current flags for a fresh run, unioned with a replay's snapshot.
-        val secretEnvNames = agent.secretEnvNames + extraSecretInputKeys
+        val secretEnvNames = agent.secretEnvNames + start.extraSecretInputKeys
         val traceTags = listOf(source) + langfuseTraceTags(agent, queryParamsEnv, secretEnvNames)
         span.stampLangfuseTrace(agent, traceTags)
 
@@ -121,17 +116,7 @@ internal class AgentRunStarter(
                 context,
             )
 
-        span.setAllAttributes(
-            runAttributes(
-                result.processId,
-                agent,
-                source,
-                request.parentProcessId,
-                request.rootProcessId,
-                admitted,
-                extraAttributes,
-            ),
-        )
+        span.setAllAttributes(runAttributes(result.processId, start))
         return result.processId
     }
 
@@ -167,29 +152,32 @@ internal class AgentRunStarter(
         if (withCooldown) cooldownGate.check(agent)
     }
 
-    /** The `agent_request` span's attributes for the started run [processId]. */
+    /** The `agent_request` span's attributes for the started run [processId], from the start [start] that carried it. */
     private fun runAttributes(
         processId: Int,
-        agent: Agent,
-        source: String,
-        parentProcessId: Int?,
-        rootProcessId: Int?,
-        admitted: Boolean,
-        extraAttributes: Attributes,
+        start: AdmittedStart,
     ): Attributes =
         Attributes
             .builder()
             .put(SpanAttributes.PROCESS_ID, processId.toLong())
             .put(SpanAttributes.SERVER_ID, serverId)
-            .put(SpanAttributes.AGENT_NAME, agent.name)
-            .put(SpanAttributes.REQUEST_SOURCE, source)
-            .apply { parentProcessId?.let { put(SpanAttributes.PARENT_PROCESS_ID, it.toLong()) } }
-            .apply { rootProcessId?.let { put(SpanAttributes.ROOT_PROCESS_ID, it.toLong()) } }
+            .put(SpanAttributes.AGENT_NAME, start.request.agent.name)
+            .put(SpanAttributes.REQUEST_SOURCE, start.request.source)
+            .apply { start.request.parentProcessId?.let { put(SpanAttributes.PARENT_PROCESS_ID, it.toLong()) } }
+            .apply { start.request.rootProcessId?.let { put(SpanAttributes.ROOT_PROCESS_ID, it.toLong()) } }
             // Boolean only, never a parent's inputs: true only for a start admitted while the mode was on.
-            .put("maintenance.bypassed", admitted)
-            .putAll(extraAttributes)
+            .put("maintenance.bypassed", start.admitted)
+            .putAll(start.extraAttributes)
             .build()
 }
+
+/** One start that reached the gate: its request, whether a live parent admitted it, and the span inputs it carries. */
+private data class AdmittedStart(
+    val request: RunStartRequest,
+    val admitted: Boolean,
+    val extraSecretInputKeys: Set<String>,
+    val extraAttributes: Attributes,
+)
 
 // Flow-root id a write path may carry: [candidate] only when the root row exists and [principal]
 // can see it under the read union (ADR-0037); a missing root fails closed (null). ADR-0047 rule 3.

@@ -126,6 +126,39 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
         }
 
     @Test
+    fun `a when-skipped stop step records a skip row carrying onStop and its index`() =
+        runTest {
+            // The regular step times out into the stop phase; the stop step's own `when:` predicate
+            // evaluates false, so it is skipped — its row still names the stop step's index and onStop.
+            val agent =
+                stoppableAgent(
+                    listOf(saveReport().copy(whenClause = When(When.Operator.ALL, listOf("false-expr")))),
+                )
+            coEvery { mockExecutor.execute(any(), any(), any()) } coAnswers {
+                throw CancellationException("Timeout reached. 60s.")
+            }
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
+            }
+
+            assertThrows<CancellationException> { executor(agent).execute() }
+
+            val skippedStop = executionInfos.last()
+            assertTrue(skippedStop.skipped)
+            assertTrue(skippedStop.onStop)
+            // The agent's one command is 0, its stop step 1.
+            assertEquals(1, skippedStop.commandIndex)
+            assertTrue(
+                skippedStop.errMsg!!.contains("when.all"),
+                "expected the skip reason to reach the row, got: ${skippedStop.errMsg}",
+            )
+        }
+
+    @Test
     fun `the stop steps receive the HMR_STOP context and no other step does`() =
         runTest {
             val agent = stoppableAgent(listOf(saveReport()))

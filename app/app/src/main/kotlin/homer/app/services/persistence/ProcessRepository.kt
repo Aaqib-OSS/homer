@@ -166,23 +166,19 @@ class ProcessRepository(
                 ?: ProcessStatus.UNKNOWN
         }
 
-    /** One transaction: [accepts] judges the current status, then writes [newStatus] and records hooks; a rejection records none. */
+    /** One transaction: [accepts] judges the current status, then writes [transition]'s status and records hooks; a rejection records none. */
     private suspend fun guardedTransition(
-        processId: Int,
-        newStatus: ProcessStatus,
-        nowSec: Long,
-        hookRecording: HookRecording?,
-        clearCommand: Boolean,
+        transition: StatusTransition,
         reportAgentOnReject: Boolean,
         accepts: (ProcessStatus) -> Boolean,
     ): TransitionResult =
         db.query {
-            val row = transitionRowTx(processId) ?: return@query TransitionResult(updated = false, agentName = null)
+            val row = transitionRowTx(transition.processId) ?: return@query TransitionResult(updated = false, agentName = null)
             if (!accepts(ProcessStatus.valueOf(row[Processes.status]))) {
                 return@query TransitionResult(updated = false, agentName = if (reportAgentOnReject) row[Processes.agentName] else null)
             }
-            writeStatusTx(processId, row, newStatus, nowSec, clearCommand)
-            settledTransitionTx(processId, row, newStatus, hookRecording, nowSec)
+            writeStatusTx(transition.processId, row, transition.newStatus, transition.nowSec, transition.clearCommand)
+            settledTransitionTx(transition.processId, row, transition.newStatus, transition.hookRecording, transition.nowSec)
         }
 
     /** Appends [newStatus] to history and writes status (`endedAt` when terminal) in the caller's transaction. */
@@ -218,7 +214,10 @@ class ProcessRepository(
         guard: Set<ProcessStatus>?,
         hookRecording: HookRecording? = null,
     ): TransitionResult =
-        guardedTransition(processId, newStatus, nowSec, hookRecording, clearCommand = false, reportAgentOnReject = true) {
+        guardedTransition(
+            StatusTransition(processId, newStatus, nowSec, hookRecording, clearCommand = false),
+            reportAgentOnReject = true,
+        ) {
             guard == null || it in guard
         }
 
@@ -232,7 +231,10 @@ class ProcessRepository(
         nowSec: Long,
         hookRecording: HookRecording? = null,
     ): TransitionResult =
-        guardedTransition(processId, ProcessStatus.KILLED, nowSec, hookRecording, clearCommand = true, reportAgentOnReject = false) {
+        guardedTransition(
+            StatusTransition(processId, ProcessStatus.KILLED, nowSec, hookRecording, clearCommand = true),
+            reportAgentOnReject = false,
+        ) {
             it == ProcessStatus.WORKING || it == ProcessStatus.CREATED
         }
 
@@ -377,3 +379,12 @@ class ProcessRepository(
             unstamped.size
         }
 }
+
+/** One guarded status write: the run, the status to write, its time, the hooks to record and whether to clear the current command. */
+private data class StatusTransition(
+    val processId: Int,
+    val newStatus: ProcessStatus,
+    val nowSec: Long,
+    val hookRecording: HookRecording?,
+    val clearCommand: Boolean,
+)

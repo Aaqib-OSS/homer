@@ -162,7 +162,7 @@ class SizeLimitsTest {
         const val SOURCE_FILE = "app/architecture/src/test/kotlin/homer/architecture/SizeLimitsTest.kt"
         const val MAX_FILE_LINES = 514
         const val MAX_TEST_FILE_LINES = 3_300
-        const val MAX_CLASS_LINES = 400
+        const val MAX_CLASS_LINES = 377
         const val MAX_BODY_LINES = 60
 
         /**

@@ -373,6 +373,44 @@ class AgentRunStarterTest {
         assertRunIdentity(attributes.captured)
     }
 
+    @Test
+    fun `extra attributes reach the request span next to the run's identity`() {
+        val span = TestFixtures.mockSpan()
+        val processExecutor = mockk<ProcessExecutor>(relaxed = true)
+        coEvery { processExecutor.execute(any(), any()) } returns ProcessCreationResult(processId = 8)
+        val starter =
+            AgentRunStarter(
+                serverId = "test-server",
+                processExecutor = processExecutor,
+                processFactory = mockk(relaxed = true),
+                telemetryService = TestFixtures.mockTelemetryService(span),
+                costMeter = mockk(relaxed = true),
+                maxInvocationDepth = 5,
+                cooldownGate = mockk(relaxed = true),
+                maintenanceGate = mockk(relaxed = true),
+                processReads = mockk(relaxed = true),
+            )
+
+        runBlocking {
+            starter.start(
+                RunStartRequest(
+                    agent = AgentFixtures.simpleAgent(name = "child"),
+                    invocationChain = emptyList(),
+                    source = "agent",
+                    resolveInputs = { emptyMap() },
+                ),
+                // What DispatchService stamps on a dispatched start; the start must carry it through
+                // the gate to the span, not drop it on the way.
+                extraAttributes = Attributes.builder().put("referer.process.id", 42L).build(),
+            )
+        }
+
+        val attributes = slot<Attributes>()
+        verify { span.setAllAttributes(capture(attributes)) }
+        assertEquals(42L, attributes.captured.get(AttributeKey.longKey("referer.process.id")))
+        assertRunIdentity(attributes.captured)
+    }
+
     /** The identity attributes every `agent_request` root span carries, whatever the start path. */
     private fun assertRunIdentity(attributes: Attributes) {
         assertEquals(8L, attributes.get(AttributeKey.longKey("process.id")))
