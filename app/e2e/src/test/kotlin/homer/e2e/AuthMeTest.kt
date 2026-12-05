@@ -27,7 +27,7 @@ class AuthMeTest : E2eTestBase() {
         }
 
     private suspend fun scopedMe(): HttpResponse =
-        E2e.unauthClient.get("/api/v1/auth/me") { header(HttpHeaders.Authorization, "Bearer echo-scoped-token") }
+        E2e.unauthClient.get("/api/v1/auth/me") { header(HttpHeaders.Authorization, "Bearer echo-scoped-token-0123456789abcdef0123456789") }
 
     @Test
     fun `a scoped token gets its own grants and no role`() =
@@ -42,7 +42,7 @@ class AuthMeTest : E2eTestBase() {
         runBlocking {
             val response = scopedMe()
             assertEquals(HttpStatusCode.OK, response.status)
-            assertFalse("echo-scoped-token" in response.bodyAsText())
+            assertFalse("echo-scoped-token-0123456789abcdef0123456789" in response.bodyAsText())
         }
 
     @Test
