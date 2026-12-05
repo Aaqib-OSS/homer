@@ -137,7 +137,15 @@ class DenialBodyParityTest {
                 Probe(HttpMethod.Post) { "/api/v1/status/$it/messages" },
             ),
         )
-        assertSameDenial(mapOf("alice" to ownerToken), "owner-token", listOf(Probe(HttpMethod.Post) { "/api/v1/processes/$it/retry" }))
+        // The owner lacks RUN: the denial is the canRetry branch both replays share, so both are probed.
+        assertSameDenial(
+            mapOf("alice" to ownerToken),
+            "owner-token",
+            listOf(
+                Probe(HttpMethod.Post) { "/api/v1/processes/$it/retry" },
+                Probe(HttpMethod.Post) { "/api/v1/processes/$it/resume" },
+            ),
+        )
     }
 
     @Test

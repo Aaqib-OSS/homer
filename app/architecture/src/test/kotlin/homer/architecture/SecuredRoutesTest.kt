@@ -48,6 +48,15 @@ class SecuredRoutesTest {
             authorizer: Authorizer,
         ): Boolean = authorizer.canSee(call.principalName(), null, "x")
 
+        // The load-and-authorize helper: its Authorizer call lives here, at the definition site.
+        private suspend fun authorizedProcess(
+            processManager: ProcessManager,
+            authorizer: Authorizer,
+            principal: String?,
+            id: Int,
+            access: ProcessAccess,
+        ): ProcessInfo? = null.takeIf { authorizer.canSee(principal, null, "x") }
+
         private fun log(authorizer: Authorizer) {
             println(authorizer)
         }
