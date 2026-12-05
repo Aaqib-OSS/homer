@@ -92,6 +92,48 @@ backend and console suites. It prints one table like the gate's, then each findi
 The diff mode is an approximation for the loop. The pull request's CI run still runs every
 check in full.
 
+### verify.mjs: the §5 table as one command
+
+Root `CLAUDE.md` §5 maps a changed path to the command to run before committing, and
+`tools/verify.mjs` is that table as a command:
+
+```bash
+export JAVA_HOME=<path to a JDK 25>   # the Gradle rows need it
+node tools/verify.mjs                 # every row the change since origin/main selects
+node tools/verify.mjs --dry-run       # print the plan without running it
+```
+
+It reads the same change as the diff mode — the working tree against the merge base with
+`origin/main`, uncommitted and untracked files included — matches each changed path against
+the row table, and runs each selected row's command once, in table order, printing the row
+each command came from and stopping at the first non-zero exit. Two rows that share a
+command (the backend verify row shares `app/**`'s) run it once. The row table lives in
+`tools/verify.mjs` alone, so `CLAUDE.md` §5 and `CONTRIBUTING.md` keep no copy to drift
+from. Each command is spawned as an argv array, never through a shell, so a changed path
+that reads as an option or as shell text cannot alter it.
+
+The rows are the §5 table: `app/**` and `app/buildSrc/**` (a separate Gradle build),
+`console/**`, `clients/python/**` (its venv is in
+[`clients/python/homer_langgraph/CLAUDE.md`](../clients/python/homer_langgraph/CLAUDE.md)),
+`tools/quality/**` and `tools/verify.mjs` itself, a `*.sh` file, a workflow, a `Dockerfile`
+or `.hadolint.yaml` (the `infra-lint` row, whose four tools must be on the `PATH`),
+`site/**` and any tracked `*.md` or published file, the contract paths (`app/schemas/**`,
+`app/AGENT.md`, `app/SERVER.md`, `Agent.kt`, `AppConfig.kt`) and the `.github/` community
+templates. A change matching no row says so and exits 0 without running anything.
+
+Like the diff mode, `verify.mjs` is an approximation for the loop; the pull request's CI
+run is still the backstop (ADR-0084). It is a pre-commit helper, not a gate check: it has
+no `checks.json` entry and writes no report (ADR-0082). A console change on a checkout
+without `console/node_modules` makes `changed.mjs` and `verify.mjs` exit non-zero telling
+you to run `npm ci` in `console/`, rather than failing deep inside a tool invocation.
+
+The script sits at `tools/` rather than in `tools/quality/` on purpose, so the documented
+command stays the shorter `node tools/verify.mjs`; its tests live beside the other quality
+tools' (`tools/quality/verify.test.mjs`), and the quality row matches the script by name.
+It reads the site row's published-file list from `site/scripts/sources.mjs` — a `tools/`
+script importing into the site's module tree, so a rework of `sources.mjs` has a
+`tools/verify.mjs` consumer to keep working.
+
 ## Checks in the gate
 
 | Check | Mode | What it catches | Tool / source of the rule | Run locally |

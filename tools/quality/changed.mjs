@@ -3,7 +3,7 @@
  * Usage (repository root, JDK 25 JAVA_HOME): node tools/quality/changed.mjs [--base <rev>] [--only <check>[,<check>…]]
  * Exit codes as the gate's: 0 clean; 3 warn-mode findings only; 1 a required finding, failed build or test, tool error.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { main as commentPolicy, reads as commentPolicyReads } from './comment-policy.mjs';
@@ -15,7 +15,7 @@ import { parseSarif } from './detekt.mjs';
 import { parseJUnit } from './architecture-backend.mjs';
 import { main as infraLint, reads as infraReads } from './infra-lint.mjs';
 import { exitCode, formatTable } from './gate.mjs';
-import { changedFiles, worktreeChanges } from './git-diff.mjs';
+import { changedFiles, mergeBase, repoRoot, worktreeChanges } from './git-diff.mjs';
 import { diagnostic, parseLog } from './kotlin-warnings.mjs';
 import { escapeRegExp, repoRelative, runMain } from './lib.mjs';
 import { parseReport as queryPlans } from './query-plans.mjs';
@@ -212,7 +212,6 @@ export function formatFindings(results) {
 // --- running the tools ------------------------------------------------------------------------
 
 const progress = (message) => process.stderr.write(`changed: ${message}\n`);
-const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const readCodeQuality = (file) => (fs.existsSync(file) ? fromCodeQuality(readJson(file)) : []);
 const kotlinTests = (root) =>
@@ -383,6 +382,16 @@ function tool(consoleDir, name, args) {
   return { name, status: result.error ? -1 : result.status, stdout: result.stdout ?? '' };
 }
 
+/**
+ * Refuses a console run on a checkout without `console/node_modules`: every console step spawns from there, and the
+ * missing directory surfaces as an opaque tool error. `exists` replaces the filesystem check, for tests.
+ */
+export function requireConsoleModules(root, exists = fs.existsSync) {
+  if (!exists(path.join(root, 'console', 'node_modules'))) {
+    throw new Error('console/node_modules is missing: run `npm ci` in console/');
+  }
+}
+
 function consoleChecks(ctx) {
   const { root, changed, selected, report } = ctx;
   if (!ctx.only) consoleBuild(ctx);
@@ -468,14 +477,16 @@ export function results(checks, found, errors, changed) {
 
 export function main(argv) {
   const options = parseArgs(argv);
-  const root = git(['rev-parse', '--show-toplevel'], process.cwd());
+  const root = repoRoot();
   process.chdir(root);
-  const base = options.base ?? git(['merge-base', 'origin/main', 'HEAD'], root);
+  const base = options.base ?? mergeBase(root);
   const files = changedFiles(base, root);
   const head = `Diff mode against ${base.slice(0, 12)}: ${files.length} changed file(s)`;
   if (files.length === 0) return `${head}\n`;
   const { checks } = readJson(path.join(import.meta.dirname, 'checks.json'));
   const selected = selectChecks(files, checks, options.only);
+  // Before any spawn: a missing console/node_modules otherwise reads as a tool error deep in the logs.
+  if (files.some((f) => CONSOLE.test(f))) requireConsoleModules(root);
   const changed = changedLinesOf(base, root);
   fs.mkdirSync(OUT, { recursive: true });
   const found = new Map();

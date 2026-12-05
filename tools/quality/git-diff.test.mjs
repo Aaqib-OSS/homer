@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { changedFiles, changedLines, committedFiles, gitDiff, worktreeChanges } from './git-diff.mjs';
+import { changedFiles, changedLines, committedFiles, gitDiff, mergeBase, repoRoot, worktreeChanges } from './git-diff.mjs';
 
 const section = (file, ...rest) => [`diff --git a/${file} b/${file}`, 'index 1..2 100644', `--- a/${file}`, `+++ b/${file}`, ...rest];
 
@@ -117,6 +117,25 @@ test('committedFiles lists what base..head edits, adds, deletes and renames, unq
 
     assert.deepEqual(committedFiles(base, 'HEAD', root), ['a.ts', 'café.ts', 'gone.ts', 'new.ts', 'old.ts']);
     assert.deepEqual(committedFiles(base, base, root), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('repoRoot resolves the repository root and mergeBase the fork point with origin/main', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-diff-root-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' });
+  try {
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, 'a.ts'), 'a\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    git('branch', 'origin/main');
+    fs.writeFileSync(path.join(root, 'a.ts'), 'b\n');
+    git('commit', '-q', '-am', 'change');
+
+    assert.equal(repoRoot(root), root);
+    assert.equal(mergeBase(root), git('rev-parse', 'origin/main').trim());
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
