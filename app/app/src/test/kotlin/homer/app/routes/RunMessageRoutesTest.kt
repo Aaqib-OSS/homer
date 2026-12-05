@@ -133,8 +133,11 @@ class RunMessageRoutesTest {
             val path = "/api/v1/status/${f.processId}/messages"
 
             val post = client.send(path, "read-token")
+            val missing = client.send("/api/v1/status/9999/messages", "owner-token")
 
             assertEquals(HttpStatusCode.NotFound, post.status)
+            assertEquals(missing.status, post.status)
+            assertEquals(missing.bodyAsText(), post.bodyAsText())
             assertEquals("Process not found", apiJson.decodeFromString<ErrorResponse>(post.bodyAsText()).msg)
             assertEquals(HttpStatusCode.OK, client.list(path, "read-token").status)
             assertTrue(runBlocking { f.service.list(f.processId) }.isEmpty(), "a denied send must store nothing")
@@ -197,9 +200,9 @@ class RunMessageRoutesTest {
             val missing = listOf(client.send(unknown, "owner-token"), client.list(unknown, "owner-token"))
 
             (denied + missing).forEach { assertEquals(HttpStatusCode.NotFound, it.status) }
-            val bodies = (denied + missing).map { apiJson.decodeFromString<ErrorResponse>(it.bodyAsText()) }
+            val bodies = (denied + missing).map { it.bodyAsText() }
             assertEquals(1, bodies.toSet().size)
-            assertEquals("Process not found", bodies.first().msg)
+            assertEquals("Process not found", apiJson.decodeFromString<ErrorResponse>(bodies.first()).msg)
         }
 
     @Test

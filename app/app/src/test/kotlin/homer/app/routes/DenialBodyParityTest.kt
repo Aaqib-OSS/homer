@@ -118,7 +118,14 @@ class DenialBodyParityTest {
 
     @Test
     fun `a caller who may see but not control or retry the run gets the same 404 as for an absent one`() {
-        assertSameDenial(mapOf("reader" to readToken), "read-token", listOf(Probe(HttpMethod.Delete) { "/api/v1/kill/$it" }))
+        assertSameDenial(
+            mapOf("reader" to readToken),
+            "read-token",
+            listOf(
+                Probe(HttpMethod.Delete) { "/api/v1/kill/$it" },
+                Probe(HttpMethod.Post) { "/api/v1/status/$it/messages" },
+            ),
+        )
         assertSameDenial(mapOf("alice" to ownerToken), "owner-token", listOf(Probe(HttpMethod.Post) { "/api/v1/processes/$it/retry" }))
     }
 
