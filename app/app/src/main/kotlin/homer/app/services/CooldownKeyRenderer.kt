@@ -2,7 +2,6 @@ package homer.app.services
 
 import homer.app.exceptions.CooldownKeyInvalidException
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.TextCompiler
 import homer.app.models.Agent
 
 // Rendered once at start and stored on the process row inside the INSERT's transaction, never
@@ -15,7 +14,7 @@ internal object CooldownKeyRenderer {
     // `%`/`_` for a later LIKE, or brace that would let a placeholder-looking value pass as a template.
     private val allowedKeyChars = Regex("^[A-Za-z0-9._:/-]+$")
 
-    private val compiler: TextCompiler = DefaultTextCompiler()
+    private val compiler: DefaultTextCompiler = DefaultTextCompiler()
 
     // The rendered key for [agent] with [env] in scope, or null when it sets no key.
     // [extraSecretInputKeys] keeps names that were secret for the source run secret on retry/resume/fire. See ADR-0052.

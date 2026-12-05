@@ -1,6 +1,6 @@
 package homer.app.di
 
-import homer.app.infra.TextCompiler
+import homer.app.infra.DefaultTextCompiler
 import homer.app.models.AppConfig
 import homer.app.services.HookService
 import homer.app.services.ProcessManager
@@ -26,7 +26,7 @@ internal val processModule =
                 jobRegistry = get(),
                 logger = get { parametersOf("homer.app.services.ProcessManager") },
                 broadcaster = get(),
-                workspaceRoot = Path(get<TextCompiler>().replaceArguments(config.workspaceRootPath, config.globalEnv)),
+                workspaceRoot = Path(get<DefaultTextCompiler>().replaceArguments(config.workspaceRootPath, config.globalEnv)),
                 onProcessEvicted = questionsService::removeForProcess,
                 maxProcesses = config.server.maxProcesses,
                 // Both resolved at call time to break the cycle ProcessManager → HookService → AgentRunStarter →

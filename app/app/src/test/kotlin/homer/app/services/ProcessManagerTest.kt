@@ -316,7 +316,7 @@ class ProcessManagerTest {
     @Test
     fun `compareAndSetStatus should refuse to overwrite KILLED with FINISHED`() =
         runTest {
-            // DefaultLockManager set KILLED while ProcessExecutor is about to write FINISHED: KILLED must win.
+            // LockManager set KILLED while ProcessExecutor is about to write FINISHED: KILLED must win.
             val id = processManager.obtainProcessId(NewRunRecord("test-agent"))
             processManager.setProcessStatus(id, ProcessStatus.WORKING)
             processManager.setProcessStatus(id, ProcessStatus.KILLED)

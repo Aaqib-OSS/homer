@@ -7,7 +7,6 @@ import homer.app.exceptions.OutputCapExceededException
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
-import homer.app.infra.TextCompiler
 import homer.app.infra.WhenEvaluator
 import homer.app.infra.Workspace
 import homer.app.infra.screenFailure
@@ -55,8 +54,7 @@ class AgentExecutor(
     /** The flow's first run id, handed to the runner so `runnerAffinity` can key on it. See ADR-0099. */
     private val rootProcessId: Int? = null,
 ) {
-    // Not a constructor parameter — no caller has ever needed a different TextCompiler.
-    private val textCompiler: TextCompiler = DefaultTextCompiler()
+    private val textCompiler: DefaultTextCompiler = DefaultTextCompiler()
 
     @OptIn(ExperimentalTime::class)
     @Suppress("SuspendFunSwallowedCancellation") // rethrows; failsTheRun tells a kill from a failure

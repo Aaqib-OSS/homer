@@ -10,8 +10,8 @@ import homer.app.models.templatePlaceholderPattern
 internal fun placeholderNames(template: String): Set<String> =
     templatePlaceholderPattern.findAll(template).mapTo(linkedSetOf()) { it.groupValues[1] }
 
-class DefaultTextCompiler : TextCompiler {
-    override fun replaceArguments(
+class DefaultTextCompiler {
+    fun replaceArguments(
         template: String,
         arguments: Map<String, String>,
     ): String = templatePlaceholderPattern.replace(template) { match -> arguments[match.groupValues[1]] ?: match.value }

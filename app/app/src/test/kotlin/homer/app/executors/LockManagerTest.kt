@@ -56,11 +56,11 @@ private suspend fun LockManager.holderOf(
     }.message
 
 /**
- * Unit tests for DefaultLockManager
+ * Unit tests for LockManager
  * Tests lock acquisition, release, and collision strategies
  */
-class DefaultLockManagerTest {
-    private lateinit var lockManager: DefaultLockManager
+class LockManagerTest {
+    private lateinit var lockManager: LockManager
     private lateinit var mockProcessManager: ProcessManager
     private lateinit var mockLogger: Logger
 
@@ -68,7 +68,7 @@ class DefaultLockManagerTest {
     fun setup() {
         mockProcessManager = mockk(relaxed = true)
         mockLogger = mockk(relaxed = true)
-        lockManager = DefaultLockManager(mockProcessManager, mockLogger)
+        lockManager = LockManager(mockProcessManager, mockLogger)
     }
 
     @AfterEach
@@ -678,7 +678,7 @@ class DefaultLockManagerTest {
 
             // Hold the manager's own mutex across the cancel, as a concurrent release would.
             val mutex =
-                DefaultLockManager::class.java
+                LockManager::class.java
                     .getDeclaredField("mutex")
                     .apply { isAccessible = true }
                     .get(lockManager) as Mutex
@@ -1149,14 +1149,14 @@ class DefaultLockManagerTest {
 
     /** The manager's own mutex, so a test can hold it across a cancel, as a release would. */
     private fun managerMutex(): Mutex =
-        DefaultLockManager::class.java
+        LockManager::class.java
             .getDeclaredField("mutex")
             .apply { isAccessible = true }
             .get(lockManager) as Mutex
 
     /** The per-key entries, so a test can assert a key was dropped or a queue left empty. */
     private fun lockEntries(): Map<*, *> =
-        DefaultLockManager::class.java
+        LockManager::class.java
             .getDeclaredField("locks")
             .apply { isAccessible = true }
             .get(lockManager) as Map<*, *>

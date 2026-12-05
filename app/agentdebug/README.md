@@ -361,11 +361,11 @@ The `agentdebug` module depends on `:app` and reuses all production executor cla
 - `CmdExecutor`, `ScriptExecutor`, `LlmHarnessExecutor` (+ `ClaudeHarness` · `CodexHarness`) — run as-is (codex commands execute for real, same as claude)
 - `CommandExecutorFactory` — wired with debug stubs
 - `Workspace`, `ShellExecutor`, `WorkspaceConfigFactory` — used directly
-- `ResultToEnvMapper`, `TextCompiler`, `SysEnvResolver` — used directly
+- `ResultToEnvMapper`, `DefaultTextCompiler`, `SysEnvResolver` — used directly
 
 Five thin stubs replace production services:
 - `DebugFileOperations` — delegates to `kotlin.io.path` extensions; `readTextBounded` delegates to `LocalFileOperations` (size cap, no-follow open)
-- `DebugLangfuseClient` — uses `TextCompiler` for templates; warns on Langfuse fetches
+- `DebugLangfuseClient` — uses `DefaultTextCompiler` for templates; warns on Langfuse fetches
 - `SkipRunAgentExecutor` / `SkipLangGraphExecutor` / `SkipRunnerCmdExecutor` —
   placeholders that satisfy `CommandExecutorFactory`; the runner prints `[SKIP]`
   for these command types before any executor is called

@@ -3,11 +3,11 @@ package homer.app.executors
 import homer.app.EnvConstants
 import homer.app.SpanAttributes
 import homer.app.exceptions.CommandExecutionException
+import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.FileOperations
 import homer.app.infra.ResultToEnvMapper
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
-import homer.app.infra.TextCompiler
 import homer.app.infra.WhenEvaluator
 import homer.app.infra.Workspace
 import homer.app.models.Agent
@@ -28,7 +28,7 @@ import kotlin.io.path.relativeTo
  */
 internal fun stepArtifacts(
     agent: Agent,
-    textCompiler: TextCompiler,
+    textCompiler: DefaultTextCompiler,
     workspace: Workspace,
     index: Int,
 ): StepArtifacts {

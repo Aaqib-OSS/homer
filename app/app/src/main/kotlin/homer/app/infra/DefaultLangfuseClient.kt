@@ -10,7 +10,7 @@ import com.langfuse.client.LangfuseClient as LangfuseSdkClient
 
 class DefaultLangfuseClient(
     config: LangfuseConfig,
-    private val textCompiler: TextCompiler,
+    private val textCompiler: DefaultTextCompiler,
 ) : LangfuseClient {
     private val client: LangfuseSdkClient =
         LangfuseSdkClient

@@ -1,7 +1,6 @@
 package homer.app.di
 
 import homer.app.executors.CommandExecutorFactory
-import homer.app.executors.DefaultLockManager
 import homer.app.executors.DefaultParallelRunsManager
 import homer.app.executors.LangGraphExecutor
 import homer.app.executors.LockManager
@@ -56,8 +55,8 @@ internal val executionModule =
             )
         }
 
-        single<LockManager> {
-            DefaultLockManager(get<ProcessManager>(), get { parametersOf("homer.app.executors.DefaultLockManager") })
+        single {
+            LockManager(get<ProcessManager>(), get { parametersOf("homer.app.executors.DefaultLockManager") })
         }
 
         single<ParallelRunsManager> {
