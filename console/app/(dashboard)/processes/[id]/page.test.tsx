@@ -571,6 +571,73 @@ describe('ProcessDetailPage artifact download', () => {
   });
 });
 
+describe('ProcessDetailPage workflow panel routing', () => {
+  // Two finished executions: the second is the one the LangGraph view tracks.
+  const finishedProcess: ProcessInfo = {
+    ...runningProcess,
+    status: 'FINISHED',
+    currentCommand: null,
+    currentCommandStart: null,
+    executions: runningProcess.executions.map((execution, index) => ({
+      ...execution,
+      label: index === 0 ? 'first-cmd' : 'lg-run',
+    })),
+  };
+
+  const expandRow = (label: string) => {
+    fireEvent.click(screen.getByText(label).closest('[role="button"]')!);
+  };
+
+  beforeEach(() => {
+    useProcessMock.mockReturnValue({ data: finishedProcess });
+    useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });
+    flowUseProcessesMock.mockReturnValue({ data: undefined });
+  });
+
+  it('shows the tracked workflow status only in the tracked row', () => {
+    // The probe (`graph: false`) carries the label; the status (`graph: true`) a
+    // loaded graph with no nodes, so the panel renders the thread line only.
+    langGraphMock.mockImplementation((_id: number, opts: { graph?: boolean } | undefined) =>
+      opts?.graph
+        ? { data: { label: 'lg-run', module: 'demo', threadId: 't-1', topology: null, nodes: {}, errors: {}, subs: {} } }
+        : { data: { label: 'lg-run' } },
+    );
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    expandRow('first-cmd');
+    expect(screen.queryByText('Workflow:')).not.toBeInTheDocument();
+    expandRow('lg-run');
+    expect(screen.getAllByText('Workflow:')).toHaveLength(1);
+    expect(screen.getByText('thread t-1')).toBeInTheDocument();
+  });
+
+  it('shows the loading handoff in the tracked row while the first status fetch runs', () => {
+    langGraphMock.mockImplementation((_id: number, opts: { graph?: boolean } | undefined) =>
+      opts?.graph ? { data: undefined, isFetching: true } : { data: { label: 'lg-run' } },
+    );
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+
+    expandRow('lg-run');
+    expect(screen.getByText('Loading workflow status…')).toBeInTheDocument();
+  });
+
+  it('shows the live command workflow toggle only when the running command is the LangGraph one', () => {
+    useProcessMock.mockReturnValue({ data: runningProcess });
+    // The live command's own label: the toggle appears.
+    langGraphMock.mockImplementation((_id: number, opts: { graph?: boolean } | undefined) =>
+      opts?.graph ? { data: null } : { data: { label: 'third-cmd' } },
+    );
+    const { unmount } = render(<ProcessDetailPage params={fulfilledParams('7')} />);
+    expect(screen.getByRole('button', { name: 'Show workflow' })).toBeInTheDocument();
+    unmount();
+
+    // A live command the LangGraph view does not track: no toggle at all.
+    langGraphMock.mockReturnValue({ data: null });
+    render(<ProcessDetailPage params={fulfilledParams('7')} />);
+    expect(screen.queryByRole('button', { name: 'Show workflow' })).not.toBeInTheDocument();
+  });
+});
+
 describe('ProcessDetailPage before the process loads', () => {
   beforeEach(() => {
     useProcessesMock.mockReturnValue({ data: { processes: [], total: 0, offset: 0, limit: 20 } });

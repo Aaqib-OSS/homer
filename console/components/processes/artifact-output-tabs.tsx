@@ -13,11 +13,23 @@ import { LlmConversationView } from './llm-conversation-view';
 import { isLlmKind } from '@/types/homer';
 import type { LlmAccounting, LlmEvent } from '@/types/homer';
 
-interface ArtifactOutputTabsProps {
+/** The artifact download behind the toolbar's link: the callback and its in-flight state. */
+export interface ArtifactDownloader {
+  onDownload: (artifactPath: string | null) => void;
+  pending: boolean;
+}
+
+/** The command execution whose artifacts the tabs read. */
+export interface CommandArtifacts {
   processId: number;
+  executionIndex: number;
   stdoutPath: string | null;
   stderrPath: string | null;
-  executionIndex: number;
+}
+
+interface ArtifactOutputTabsProps {
+  artifacts: CommandArtifacts;
+  download: ArtifactDownloader;
   defaultTab?: 'stdout' | 'stderr';
   commandStart?: number | null;
   enabled?: boolean;
@@ -26,8 +38,6 @@ interface ArtifactOutputTabsProps {
   kind?: string | null;
   // The step's resolved LLM cost, shown in the Conversation view's summary.
   accounting?: LlmAccounting | null;
-  onDownload: (artifactPath: string | null) => void;
-  downloadPending: boolean;
 }
 
 const jsonStyles = {
@@ -192,33 +202,35 @@ function TextMode({
   );
 }
 
+/** An LLM step's conversation inputs: its event stream, liveness, timing and cost. */
+interface ConversationInput {
+  llm: LlmEventStreamState;
+  streaming: boolean;
+  commandStart: number | null;
+  accounting: LlmAccounting | null;
+}
+
 /** The conversation of an LLM step in `conversation` mode, its text otherwise. */
 function ContentBody({
   isLlm,
   mode,
   content,
   truncated,
-  llm,
-  streaming,
-  commandStart,
-  accounting,
+  conversation,
 }: {
   isLlm: boolean;
   mode: ViewMode;
   content: string;
   truncated: boolean;
-  llm: LlmEventStreamState;
-  streaming: boolean;
-  commandStart: number | null;
-  accounting: LlmAccounting | null;
+  conversation: ConversationInput;
 }) {
   return isLlm && mode === 'conversation' ? (
     <ConversationMode
-      events={llm.events}
-      live={streaming && !llm.ended}
-      commandStart={commandStart}
-      truncated={llm.truncated}
-      accounting={accounting}
+      events={conversation.llm.events}
+      live={conversation.streaming && !conversation.llm.ended}
+      commandStart={conversation.commandStart}
+      truncated={conversation.llm.truncated}
+      accounting={conversation.accounting}
     />
   ) : (
     <TextMode mode={isLlm ? mode : 'raw'} content={content} truncated={truncated} />
@@ -440,10 +452,7 @@ function OutputContent({
           mode={effectiveMode}
           content={content}
           truncated={truncated}
-          llm={output.llm}
-          streaming={isStreaming}
-          commandStart={commandStart}
-          accounting={accounting}
+          conversation={{ llm: output.llm, streaming: isStreaming, commandStart, accounting }}
         />
       </div>
     </div>
@@ -451,23 +460,19 @@ function OutputContent({
 }
 
 export const ArtifactOutputTabs = memo(function ArtifactOutputTabs({
-  processId,
-  stdoutPath,
-  stderrPath,
-  executionIndex,
+  artifacts,
+  download,
   defaultTab = 'stdout',
   commandStart = null,
   enabled = true,
   kind = null,
   accounting = null,
-  onDownload,
-  downloadPending,
 }: ArtifactOutputTabsProps) {
   const output = useArtifactOutput({
-    processId,
-    stdoutPath,
-    stderrPath,
-    executionIndex,
+    processId: artifacts.processId,
+    stdoutPath: artifacts.stdoutPath,
+    stderrPath: artifacts.stderrPath,
+    executionIndex: artifacts.executionIndex,
     defaultTab,
     enabled,
     kind,
@@ -479,8 +484,8 @@ export const ArtifactOutputTabs = memo(function ArtifactOutputTabs({
       <OutputToolbar
         currentPath={output.currentPath}
         currentQuery={output.currentQuery}
-        onDownload={onDownload}
-        downloadPending={downloadPending}
+        onDownload={download.onDownload}
+        downloadPending={download.pending}
       />
 
       <TabsContent value="stdout" className="mt-4 flex flex-col">

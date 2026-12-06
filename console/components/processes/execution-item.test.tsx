@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { axe } from 'vitest-axe';
 import { ExecutionItem } from './execution-item';
 import { formatTimestamp, formatDuration } from '@/lib/utils/format';
+import type { WorkflowPanelState } from './workflow-status';
 import type { ProcessExecution, LangGraphRunStatus } from '@/types/homer';
 
 vi.mock('./workflow-status', () => ({
@@ -43,9 +44,15 @@ function makeExecution(overrides: Partial<ProcessExecution> = {}): ProcessExecut
   };
 }
 
+const NO_WORKFLOW: WorkflowPanelState = { status: null, loading: false };
+
+function workflowState(overrides: Partial<WorkflowPanelState> = {}): WorkflowPanelState {
+  return { status: null, loading: false, ...overrides };
+}
+
 function renderItem(props: Partial<React.ComponentProps<typeof ExecutionItem>> = {}) {
   const onToggle = vi.fn();
-  const onDownloadArtifact = vi.fn();
+  const download = { onDownload: vi.fn(), pending: false };
   render(
     <ExecutionItem
       execution={makeExecution()}
@@ -53,12 +60,12 @@ function renderItem(props: Partial<React.ComponentProps<typeof ExecutionItem>> =
       expanded={false}
       onToggle={onToggle}
       processId={42}
-      onDownloadArtifact={onDownloadArtifact}
-      downloadPending={false}
+      download={download}
+      workflow={NO_WORKFLOW}
       {...props}
     />
   );
-  return { onToggle, onDownloadArtifact };
+  return { onToggle, download };
 }
 
 describe('ExecutionItem', () => {
@@ -132,14 +139,16 @@ describe('ExecutionItem', () => {
     const tabs = screen.getByTestId('artifact-output-tabs');
     const props = JSON.parse(tabs.getAttribute('data-props') ?? '{}');
     expect(props).toMatchObject({
-      processId: 99,
-      stdoutPath: 'cmd_1.out',
-      stderrPath: 'cmd_1.err',
-      executionIndex: 1,
+      artifacts: {
+        processId: 99,
+        stdoutPath: 'cmd_1.out',
+        stderrPath: 'cmd_1.err',
+        executionIndex: 1,
+      },
       defaultTab: 'stdout',
       kind: 'codex',
       enabled: true,
-      downloadPending: false,
+      download: { pending: false },
     });
   });
 
@@ -152,13 +161,13 @@ describe('ExecutionItem', () => {
       execution: makeExecution({ kind: 'codex', commandIndex: 2 }),
     });
     const props = JSON.parse(screen.getByTestId('artifact-output-tabs').getAttribute('data-props') ?? '{}');
-    expect(props.executionIndex).toBe(2);
+    expect(props.artifacts.executionIndex).toBe(2);
   });
 
   it('falls back to the list position for a row written before commandIndex existed', () => {
     renderItem({ expanded: true, index: 1, execution: makeExecution({ commandIndex: null }) });
     const props = JSON.parse(screen.getByTestId('artifact-output-tabs').getAttribute('data-props') ?? '{}');
-    expect(props.executionIndex).toBe(1);
+    expect(props.artifacts.executionIndex).toBe(1);
   });
 
   it('hands the step accounting to ArtifactOutputTabs', () => {
@@ -201,7 +210,7 @@ describe('ExecutionItem', () => {
     expect(screen.queryByTestId('artifact-output-tabs')).not.toBeInTheDocument();
   });
 
-  it('renders the workflow overlay only when expanded and workflow given', () => {
+  it('renders the workflow overlay only when expanded and a status is given', () => {
     const { rerender } = render(
       <ExecutionItem
         execution={makeExecution()}
@@ -209,9 +218,8 @@ describe('ExecutionItem', () => {
         expanded={false}
         onToggle={vi.fn()}
         processId={42}
-        onDownloadArtifact={vi.fn()}
-        downloadPending={false}
-        workflow={makeWorkflow()}
+        download={{ onDownload: vi.fn(), pending: false }}
+        workflow={workflowState({ status: makeWorkflow() })}
       />
     );
     expect(screen.queryByTestId('workflow-status')).not.toBeInTheDocument();
@@ -223,9 +231,8 @@ describe('ExecutionItem', () => {
         expanded={true}
         onToggle={vi.fn()}
         processId={42}
-        onDownloadArtifact={vi.fn()}
-        downloadPending={false}
-        workflow={makeWorkflow()}
+        download={{ onDownload: vi.fn(), pending: false }}
+        workflow={workflowState({ status: makeWorkflow() })}
       />
     );
     expect(screen.getByTestId('workflow-status')).toBeInTheDocument();
@@ -237,15 +244,14 @@ describe('ExecutionItem', () => {
         expanded={true}
         onToggle={vi.fn()}
         processId={42}
-        onDownloadArtifact={vi.fn()}
-        downloadPending={false}
-        workflow={undefined}
+        download={{ onDownload: vi.fn(), pending: false }}
+        workflow={NO_WORKFLOW}
       />
     );
     expect(screen.queryByTestId('workflow-status')).not.toBeInTheDocument();
   });
 
-  it('shows a loading indicator when expanded with workflowLoading and no workflow yet', () => {
+  it('shows a loading indicator when expanded while the first fetch runs and no status has landed', () => {
     const { rerender } = render(
       <ExecutionItem
         execution={makeExecution()}
@@ -253,10 +259,8 @@ describe('ExecutionItem', () => {
         expanded={true}
         onToggle={vi.fn()}
         processId={42}
-        onDownloadArtifact={vi.fn()}
-        downloadPending={false}
-        workflow={undefined}
-        workflowLoading={true}
+        download={{ onDownload: vi.fn(), pending: false }}
+        workflow={workflowState({ loading: true })}
       />
     );
     expect(screen.getByText(/loading workflow status/i)).toBeInTheDocument();
@@ -269,10 +273,8 @@ describe('ExecutionItem', () => {
         expanded={true}
         onToggle={vi.fn()}
         processId={42}
-        onDownloadArtifact={vi.fn()}
-        downloadPending={false}
-        workflow={makeWorkflow()}
-        workflowLoading={true}
+        download={{ onDownload: vi.fn(), pending: false }}
+        workflow={workflowState({ status: makeWorkflow(), loading: true })}
       />
     );
     expect(screen.queryByText(/loading workflow status/i)).not.toBeInTheDocument();
@@ -286,10 +288,8 @@ describe('ExecutionItem', () => {
         expanded={false}
         onToggle={vi.fn()}
         processId={42}
-        onDownloadArtifact={vi.fn()}
-        downloadPending={false}
-        workflow={undefined}
-        workflowLoading={true}
+        download={{ onDownload: vi.fn(), pending: false }}
+        workflow={workflowState({ loading: true })}
       />
     );
     expect(screen.queryByText(/loading workflow status/i)).not.toBeInTheDocument();
@@ -391,7 +391,6 @@ describe('ExecutionItem', () => {
   describe('a11y', () => {
     it('has no violations when expanded with stdout/stderr output tabs', async () => {
       const onToggle = vi.fn();
-      const onDownloadArtifact = vi.fn();
       const { container } = render(
         <ExecutionItem
           execution={makeExecution({ stdOut: 'cmd_0.out', stdErr: 'cmd_0.err' })}
@@ -399,8 +398,8 @@ describe('ExecutionItem', () => {
           expanded={true}
           onToggle={onToggle}
           processId={42}
-          onDownloadArtifact={onDownloadArtifact}
-          downloadPending={false}
+          download={{ onDownload: vi.fn(), pending: false }}
+          workflow={NO_WORKFLOW}
         />
       );
       expect(await axe(container)).toHaveNoViolations();
@@ -409,7 +408,7 @@ describe('ExecutionItem', () => {
 });
 
 describe('ExecutionItem memoization', () => {
-  it('skips a parent re-render whose props are unchanged', () => {
+  it('skips a parent re-render whose download and workflow props hold still', () => {
     // The process detail page re-renders every second for its live timer; an
     // expanded item must not redraw its output tabs on each tick.
     const props = {
@@ -418,8 +417,8 @@ describe('ExecutionItem memoization', () => {
       expanded: true,
       onToggle: vi.fn(),
       processId: 42,
-      onDownloadArtifact: vi.fn(),
-      downloadPending: false,
+      download: { onDownload: vi.fn(), pending: false },
+      workflow: NO_WORKFLOW,
     };
     tabsRenders.count = 0;
     const { rerender } = render(<ExecutionItem {...props} />);
@@ -428,7 +427,7 @@ describe('ExecutionItem memoization', () => {
     rerender(<ExecutionItem {...props} />);
     expect(tabsRenders.count).toBe(1);
 
-    rerender(<ExecutionItem {...props} downloadPending />);
+    rerender(<ExecutionItem {...props} download={{ ...props.download, pending: true }} />);
     expect(tabsRenders.count).toBe(2);
   });
 });

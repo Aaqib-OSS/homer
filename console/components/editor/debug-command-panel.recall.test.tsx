@@ -9,8 +9,10 @@ vi.mock('./debug-run-dialog', () => ({
   DebugRunDialog: ({
     open,
     onStarted,
+    initial,
   }: {
     open: boolean;
+    initial?: { env: { key: string; value: string }[]; params: { key: string; value: string }[] };
     onStarted: (
       processId: number,
       env: { key: string; value: string }[],
@@ -20,6 +22,8 @@ vi.mock('./debug-run-dialog', () => ({
     open ? (
       <button
         type="button"
+        data-testid="start-run"
+        data-initial={JSON.stringify(initial ?? null)}
         onClick={() =>
           onStarted(
             41,
@@ -62,8 +66,27 @@ function startFirstCommandRun() {
   fireEvent.click(screen.getByText('start-run'));
 }
 
+function shownInitial(): unknown {
+  return JSON.parse(screen.getByTestId('start-run').getAttribute('data-initial') ?? 'null');
+}
+
 describe('DebugCommandPanel recall', () => {
   beforeEach(() => mutateAsync.mockReset());
+
+  it('hands the dialog the params last submitted for that command when it reopens', () => {
+    render(<DebugCommandPanel agentName="a" agent={agent} />);
+    fireEvent.click(screen.getByLabelText('Debug command 2'));
+    expect(shownInitial()).toBeNull();
+
+    fireEvent.click(screen.getByText('start-run'));
+    expect(screen.queryByTestId('start-run')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Debug command 2'));
+    expect(shownInitial()).toEqual({
+      env: [{ key: ' TOKEN ', value: 'abc' }],
+      params: [{ key: 'branch', value: 'main' }, { key: ' ', value: 'dropped' }],
+    });
+  });
 
   it('enables recall once a run started and replays its last params', async () => {
     mutateAsync.mockResolvedValue({ processId: 99 });

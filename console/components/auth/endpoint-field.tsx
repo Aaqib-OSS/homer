@@ -51,14 +51,18 @@ function EndpointSummary({ endpoint, onShow }: { endpoint: string; onShow: () =>
   );
 }
 
+/** The confirmation an operator gives for a link-seeded endpoint; absent when none is required. */
+export interface TrustConfirmationState {
+  confirmed: boolean;
+  onConfirmedChange: (checked: boolean) => void;
+}
+
 interface EndpointFieldProps {
   visible: boolean;
   endpoint: string;
   onEndpointChange: (value: string) => void;
   onShow: () => void;
-  requiresTrustConfirmation: boolean;
-  trustConfirmed: boolean;
-  onTrustConfirmedChange: (checked: boolean) => void;
+  trust: TrustConfirmationState | null;
   bearerMode: boolean;
   mixed: boolean;
 }
@@ -73,9 +77,7 @@ export function EndpointField({
   endpoint,
   onEndpointChange,
   onShow,
-  requiresTrustConfirmation,
-  trustConfirmed,
-  onTrustConfirmedChange,
+  trust,
   bearerMode,
   mixed,
 }: EndpointFieldProps) {
@@ -94,12 +96,12 @@ export function EndpointField({
             onChange={(e) => onEndpointChange(e.target.value)}
             required
           />
-          {requiresTrustConfirmation && (
+          {trust && (
             <TrustConfirmation
               endpoint={endpoint}
               bearerMode={bearerMode}
-              trustConfirmed={trustConfirmed}
-              onTrustConfirmedChange={onTrustConfirmedChange}
+              trustConfirmed={trust.confirmed}
+              onTrustConfirmedChange={trust.onConfirmedChange}
             />
           )}
           {mixed && (

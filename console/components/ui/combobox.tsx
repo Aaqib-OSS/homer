@@ -23,13 +23,17 @@ export interface ComboboxOption {
   label: string
 }
 
+export interface ComboboxTexts {
+  placeholder?: string
+  search?: string
+  empty?: string
+}
+
 export interface ComboboxProps {
   options: ComboboxOption[]
   value: string
   onChange: (value: string) => void
-  placeholder?: string
-  searchPlaceholder?: string
-  emptyText?: string
+  texts?: ComboboxTexts
   disabled?: boolean
   className?: string
   "aria-label"?: string
@@ -45,13 +49,14 @@ export function Combobox({
   options,
   value,
   onChange,
-  placeholder = "Select…",
-  searchPlaceholder = "Search…",
-  emptyText = "No results found.",
+  texts,
   disabled,
   className,
   "aria-label": ariaLabel,
 }: ComboboxProps) {
+  const placeholder = texts?.placeholder ?? "Select…"
+  const searchPlaceholder = texts?.search ?? "Search…"
+  const emptyText = texts?.empty ?? "No results found."
   const [open, setOpen] = React.useState(false)
   const selected = options.find((option) => option.value === value)
 
