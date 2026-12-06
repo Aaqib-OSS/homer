@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { axe } from 'vitest-axe';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ArtifactOutputTabs } from './artifact-output-tabs';
+import { ArtifactOutputTabs, type CommandArtifacts } from './artifact-output-tabs';
 import { MAX_TREE_VIEW_CHARS } from '@/lib/api/streams';
 import type { LlmEvent } from '@/types/homer';
 
@@ -31,25 +31,25 @@ vi.mock('@/lib/api/streams', async (orig) => ({
   useLlmEventStream: (...a: unknown[]) => llmEventStreamMock(...a),
 }));
 
+function artifacts(overrides: Partial<CommandArtifacts> = {}): CommandArtifacts {
+  return { processId: 1, executionIndex: 0, stdoutPath: 'cmd_0.out', stderrPath: 'cmd_0.err', ...overrides };
+}
+
 function renderTabs(overrides: Partial<React.ComponentProps<typeof ArtifactOutputTabs>> = {}) {
   const qc = new QueryClient();
   const onDownload = vi.fn();
   const utils = render(
     <QueryClientProvider client={qc}>
       <ArtifactOutputTabs
-        processId={1}
-        stdoutPath="cmd_0.out"
-        stderrPath="cmd_0.err"
-        executionIndex={0}
+        artifacts={artifacts()}
+        download={{ onDownload, pending: false }}
         defaultTab="stdout"
         commandStart={null}
-        onDownload={onDownload}
-        downloadPending={false}
         {...overrides}
       />
     </QueryClientProvider>
   );
-  return { ...utils, onDownload };
+  return { ...utils, onDownload, qc };
 }
 
 // Raw harness NDJSON, used as opaque raw/log content that must load past the
@@ -349,14 +349,14 @@ describe('ArtifactOutputTabs — download button', () => {
   });
 
   it('hides the download button when the active tab path is null', async () => {
-    renderTabs({ stdoutPath: null });
+    renderTabs({ artifacts: artifacts({ stdoutPath: null }) });
     // Content is loaded but the stdout path is null, so no filename or button
     // can be derived.
     expect(screen.queryByRole('button', { name: /cmd_0\.out/ })).not.toBeInTheDocument();
   });
 
   it('disables the download button while a download is pending', async () => {
-    renderTabs({ downloadPending: true });
+    renderTabs({ download: { onDownload: vi.fn(), pending: true } });
     const downloadButton = await screen.findByRole('button', { name: /cmd_0\.out/ });
     expect(downloadButton).toBeDisabled();
   });
@@ -404,7 +404,7 @@ describe('ArtifactOutputTabs — content states and view modes', () => {
 
   it('says so when the active tab has no artifact', () => {
     content('ignored');
-    renderTabs({ stdoutPath: null });
+    renderTabs({ artifacts: artifacts({ stdoutPath: null }) });
     expect(screen.getByText('No stdout available')).toBeInTheDocument();
   });
 
@@ -547,14 +547,10 @@ describe('ArtifactOutputTabs — truncation', () => {
     const view = render(
       <QueryClientProvider client={new QueryClient()}>
         <ArtifactOutputTabs
-          processId={1}
-          stdoutPath="cmd_0.out"
-          stderrPath="cmd_0.err"
-          executionIndex={0}
+          artifacts={artifacts()}
+          download={{ onDownload: vi.fn(), pending: false }}
           defaultTab="stdout"
           commandStart={null}
-          onDownload={vi.fn()}
-          downloadPending={false}
           kind="claude"
         />
       </QueryClientProvider>,
@@ -567,14 +563,10 @@ describe('ArtifactOutputTabs — truncation', () => {
     view.rerender(
       <QueryClientProvider client={new QueryClient()}>
         <ArtifactOutputTabs
-          processId={1}
-          stdoutPath="cmd_0.out"
-          stderrPath="cmd_0.err"
-          executionIndex={0}
+          artifacts={artifacts()}
+          download={{ onDownload: vi.fn(), pending: false }}
           defaultTab="stdout"
           commandStart={null}
-          onDownload={vi.fn()}
-          downloadPending={false}
           kind="claude"
         />
       </QueryClientProvider>,
@@ -582,5 +574,48 @@ describe('ArtifactOutputTabs — truncation', () => {
 
     expect(await screen.findByText('late:')).toBeInTheDocument();
     expect(screen.queryByText('early:')).not.toBeInTheDocument();
+  });
+});
+
+describe('ArtifactOutputTabs — memoization', () => {
+  beforeEach(() => {
+    artifactContentMock.mockReset();
+    artifactContentMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    });
+    logStreamMock.mockReset();
+    logStreamMock.mockReturnValue({ content: '', offset: 0, ended: false });
+    llmEventStreamMock.mockReset();
+    llmEventStreamMock.mockReturnValue({ events: [], ended: false });
+  });
+
+  it('skips a rerender whose artifacts and download props are unchanged', () => {
+    const qc = new QueryClient();
+    const props = { artifacts: artifacts(), download: { onDownload: vi.fn(), pending: false } };
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <ArtifactOutputTabs {...props} />
+      </QueryClientProvider>,
+    );
+    const calls = artifactContentMock.mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <ArtifactOutputTabs {...props} />
+      </QueryClientProvider>,
+    );
+    expect(artifactContentMock.mock.calls.length).toBe(calls);
+
+    // A fresh `artifacts` object re-renders, so the count above means something.
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <ArtifactOutputTabs {...props} artifacts={artifacts()} />
+      </QueryClientProvider>,
+    );
+    expect(artifactContentMock.mock.calls.length).toBeGreaterThan(calls);
   });
 });

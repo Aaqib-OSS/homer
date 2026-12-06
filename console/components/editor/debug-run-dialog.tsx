@@ -24,8 +24,8 @@ interface DebugRunDialogProps {
   agentName: string;
   agent: AgentInfo;
   commandIndex: number;
-  initialEnv?: KV[];
-  initialParams?: KV[];
+  // The env and params a previous run of this command used, to prefill instead of the declared inputs.
+  initial?: { env: KV[]; params: KV[] };
   onStarted: (processId: number, env: KV[], params: KV[]) => void;
 }
 
@@ -46,8 +46,7 @@ function useDebugRunForm({
   agentName,
   agent,
   commandIndex,
-  initialEnv,
-  initialParams,
+  initial,
   onStarted,
 }: Omit<DebugRunDialogProps, 'onOpenChange'>) {
   const [env, setEnv] = useState<KV[]>([]);
@@ -58,16 +57,16 @@ function useDebugRunForm({
   useEffect(() => {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional form reset when dialog opens
-      setEnv(initialEnv ?? []);
-      if (initialParams) {
-        setParams(initialParams);
+      setEnv(initial?.env ?? []);
+      if (initial) {
+        setParams(initial.params);
       } else {
         const declared = getAgentInputs(agent);
         setParams(declared.map((p) => ({ key: p.paramName, value: '' })));
       }
       resetDebugMutation();
     }
-  }, [open, agent, initialEnv, initialParams, resetDebugMutation]);
+  }, [open, agent, initial, resetDebugMutation]);
 
   const handleRun = async () => {
     try {

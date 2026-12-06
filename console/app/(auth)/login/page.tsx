@@ -243,9 +243,10 @@ function useEndpointField(instances: Instance[], endpointParam: string | null, a
       setTrustConfirmed(false);
     },
     onShow: reveal,
-    requiresTrustConfirmation,
-    trustConfirmed,
-    onTrustConfirmedChange: setTrustConfirmed,
+    // Only a link-seeded endpoint needs the operator's confirmation.
+    trust: requiresTrustConfirmation
+      ? { confirmed: trustConfirmed, onConfirmedChange: setTrustConfirmed }
+      : null,
     mixed,
   };
   return { endpoint, blocked, reveal, fieldProps };

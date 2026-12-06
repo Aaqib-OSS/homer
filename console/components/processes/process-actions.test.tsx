@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { axe } from 'vitest-axe';
-import { ProcessActions } from './process-actions';
+import { ProcessActions, type RunAction } from './process-actions';
 import type { ProcessInfo } from '@/types/homer';
 
 vi.mock('@/lib/auth/use-can', () => ({ useCan: vi.fn() }));
@@ -27,28 +27,29 @@ function makeProcess(overrides: Partial<ProcessInfo> = {}): ProcessInfo {
   };
 }
 
+function action(overrides: Partial<RunAction> = {}): RunAction {
+  return { onClick: vi.fn(), pending: false, ...overrides };
+}
+
 function renderActions(
   process: ProcessInfo,
   props: Partial<React.ComponentProps<typeof ProcessActions>> = {}
 ) {
   const onDownloadArtifactClick = vi.fn();
-  const onRetryClick = vi.fn();
   const onKillClick = vi.fn();
-  const onResumeClick = vi.fn();
+  const retry = action();
+  const resume = action();
   render(
     <ProcessActions
       process={process}
       onDownloadArtifactClick={onDownloadArtifactClick}
-      onRetryClick={onRetryClick}
       onKillClick={onKillClick}
-      retryPending={false}
-      canResume={false}
-      onResumeClick={onResumeClick}
-      resumePending={false}
+      retry={retry}
+      resume={null}
       {...props}
     />
   );
-  return { onDownloadArtifactClick, onRetryClick, onKillClick, onResumeClick };
+  return { onDownloadArtifactClick, onKillClick, retry, resume };
 }
 
 describe('ProcessActions', () => {
@@ -74,12 +75,9 @@ describe('ProcessActions', () => {
       <ProcessActions
         process={makeProcess({ status: 'FAILED' })}
         onDownloadArtifactClick={vi.fn()}
-        onRetryClick={vi.fn()}
         onKillClick={vi.fn()}
-        retryPending={false}
-        canResume={false}
-        onResumeClick={vi.fn()}
-        resumePending={false}
+        retry={action()}
+        resume={null}
       />
     );
     expect(screen.getByLabelText('Retry process 42')).toBeInTheDocument();
@@ -88,12 +86,9 @@ describe('ProcessActions', () => {
       <ProcessActions
         process={makeProcess({ status: 'KILLED' })}
         onDownloadArtifactClick={vi.fn()}
-        onRetryClick={vi.fn()}
         onKillClick={vi.fn()}
-        retryPending={false}
-        canResume={false}
-        onResumeClick={vi.fn()}
-        resumePending={false}
+        retry={action()}
+        resume={null}
       />
     );
     expect(screen.getByLabelText('Retry process 42')).toBeInTheDocument();
@@ -104,12 +99,9 @@ describe('ProcessActions', () => {
       <ProcessActions
         process={makeProcess({ status: 'WORKING' })}
         onDownloadArtifactClick={vi.fn()}
-        onRetryClick={vi.fn()}
         onKillClick={vi.fn()}
-        retryPending={false}
-        canResume={false}
-        onResumeClick={vi.fn()}
-        resumePending={false}
+        retry={action()}
+        resume={null}
       />
     );
     expect(screen.getByLabelText('Kill process 42')).toBeInTheDocument();
@@ -119,12 +111,9 @@ describe('ProcessActions', () => {
       <ProcessActions
         process={makeProcess({ status: 'CREATED' })}
         onDownloadArtifactClick={vi.fn()}
-        onRetryClick={vi.fn()}
         onKillClick={vi.fn()}
-        retryPending={false}
-        canResume={false}
-        onResumeClick={vi.fn()}
-        resumePending={false}
+        retry={action()}
+        resume={null}
       />
     );
     expect(screen.getByLabelText('Kill process 42')).toBeInTheDocument();
@@ -132,9 +121,9 @@ describe('ProcessActions', () => {
   });
 
   it('fires retry and kill callbacks', () => {
-    const { onRetryClick } = renderActions(makeProcess({ status: 'FAILED' }));
+    const { retry } = renderActions(makeProcess({ status: 'FAILED' }));
     fireEvent.click(screen.getByLabelText('Retry process 42'));
-    expect(onRetryClick).toHaveBeenCalledOnce();
+    expect(retry.onClick).toHaveBeenCalledOnce();
 
     const { onKillClick } = renderActions(makeProcess({ status: 'WORKING' }));
     fireEvent.click(screen.getByLabelText('Kill process 42'));
@@ -142,7 +131,7 @@ describe('ProcessActions', () => {
   });
 
   it('disables the retry button while a retry is pending', () => {
-    renderActions(makeProcess({ status: 'FAILED' }), { retryPending: true });
+    renderActions(makeProcess({ status: 'FAILED' }), { retry: action({ pending: true }) });
     expect(screen.getByLabelText('Retry process 42')).toBeDisabled();
   });
 
@@ -170,29 +159,28 @@ describe('ProcessActions', () => {
     expect(screen.getByLabelText('Retry process 42')).toBeInTheDocument();
   });
 
-  it('shows Resume only when canResume', () => {
-    const { onResumeClick } = renderActions(makeProcess({ status: 'FAILED' }), {
-      canResume: true,
-    });
+  it('shows Resume and fires its callback when the caller offers the action', () => {
+    const resume = action();
+    renderActions(makeProcess({ status: 'FAILED' }), { resume });
     const button = screen.getByLabelText('Resume process 42');
     expect(button).toBeInTheDocument();
     fireEvent.click(button);
-    expect(onResumeClick).toHaveBeenCalledOnce();
+    expect(resume.onClick).toHaveBeenCalledOnce();
   });
 
-  it('hides Resume when canResume is false', () => {
-    renderActions(makeProcess({ status: 'FAILED' }), { canResume: false });
+  it('hides Resume when the caller offers no action', () => {
+    renderActions(makeProcess({ status: 'FAILED' }), { resume: null });
     expect(screen.queryByLabelText('Resume process 42')).not.toBeInTheDocument();
   });
 
-  it('hides Resume when the user may not retry, even if canResume is true', () => {
+  it('hides Resume when the user may not retry, even if the caller offers it', () => {
     mockCan({ canRetryProcess: () => false });
-    renderActions(makeProcess({ status: 'FAILED' }), { canResume: true });
+    renderActions(makeProcess({ status: 'FAILED' }), { resume: action() });
     expect(screen.queryByLabelText('Resume process 42')).not.toBeInTheDocument();
   });
 
   it('disables the resume button while a resume is pending', () => {
-    renderActions(makeProcess({ status: 'FAILED' }), { canResume: true, resumePending: true });
+    renderActions(makeProcess({ status: 'FAILED' }), { resume: action({ pending: true }) });
     expect(screen.getByLabelText('Resume process 42')).toBeDisabled();
   });
 
@@ -202,12 +190,9 @@ describe('ProcessActions', () => {
         <ProcessActions
           process={makeProcess({ status: 'FAILED' })}
           onDownloadArtifactClick={vi.fn()}
-          onRetryClick={vi.fn()}
           onKillClick={vi.fn()}
-          retryPending={false}
-          canResume={true}
-          onResumeClick={vi.fn()}
-          resumePending={false}
+          retry={action()}
+          resume={action()}
         />
       );
       expect(await axe(container)).toHaveNoViolations();
