@@ -62,7 +62,10 @@ later rename.
 ### Consequences
 
 - Good: the runner jar drops the server, SQLite, Kubernetes, fabric8 and SSH classes; the runner
-  image carries only what the runner runs.
+  image carries only what the runner runs. `unzip -l` over the fat jar, main against this change:
+  108,834,708 bytes and 56,543 entries against 14,448,986 bytes and 7,451, with the entries under
+  `io/ktor/server`, `org/sqlite`, `io/kubernetes`, `io/fabric8`, `org/apache/sshd` and `net/schmizz`
+  falling from 12,207 to 0.
 - Good: the moved code is a real module with its own tests, coverage floor and CRAP report
   (ADR-0082); `:homer-runner` cannot silently re-acquire `:app`.
 - Bad: `homer.app.*` is split across `:app` and `:runner-protocol`. The classpath is still
