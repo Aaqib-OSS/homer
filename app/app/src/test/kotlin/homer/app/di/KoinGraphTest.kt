@@ -21,6 +21,7 @@ import homer.app.runners.ConfiguredRunners
 import homer.app.runners.RunnerLookup
 import homer.app.runners.kubernetes.ActiveRunIds
 import homer.app.runners.queue.RegisteredRunner
+import homer.app.services.QuestionWaitPolicy
 import homer.app.services.persistence.ProcessRecordReads
 import org.junit.jupiter.api.Test
 import org.koin.core.annotation.KoinExperimentalAPI
@@ -73,6 +74,8 @@ class KoinGraphTest {
                 MaintenanceConfig::class,
                 McpServerConfig::class,
                 QuestionsConfig::class,
+                // The question tools' ask-and-wait timing, built inline from `server.questions`.
+                QuestionWaitPolicy::class,
                 RunMessagesConfig::class,
                 SessionSpendConfig::class,
                 CostRecorder::class,
