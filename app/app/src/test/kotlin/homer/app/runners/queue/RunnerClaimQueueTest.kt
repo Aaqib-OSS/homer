@@ -665,6 +665,11 @@ class RunnerClaimQueueTest {
             waiter.cancel()
         }
 
+    @Test
+    fun `the nowMs accessor reads the injected source, not itself`() {
+        assertEquals(7_000L, RunnerClaimQueue(maxPending = 10, nowMs = { 7_000L }).nowMs())
+    }
+
     // ---- runnerAffinity (ADR-0099): the queue clock and the memory clock are the same virtual one.
 
     private fun TestScope.affinityQueue(memory: RunnerAffinityMemory): RunnerClaimQueue =

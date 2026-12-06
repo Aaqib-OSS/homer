@@ -4,6 +4,7 @@
 
 ### Homer
 
+- **Fixed: the local command wait is timed on a monotonic clock** — A wall-clock step (NTP sync, VM resume) can no longer end a local command's wait early or stretch it past its timeout.
 - **Changed: JSON process routes answer one fixed `404` and one fixed `400` body** — A run the caller may not see now reads exactly like a run that does not exist, and a non-numeric process id reads `Invalid process ID`. See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Changed: debug runs take the cost cap** — A debug run over the agent's cap is refused with `429` instead of spending past it. See [ADR-0007](docs/adr/0007-cost-meter-as-in-memory-soft-throttle.md).
 - **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.

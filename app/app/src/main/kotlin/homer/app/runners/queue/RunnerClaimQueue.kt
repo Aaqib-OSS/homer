@@ -103,7 +103,10 @@ class RunnerClaimQueue(
 
     suspend fun pendingCount(): Int = mutex.withLock { pending.count { it.isPending } }
 
-    /** The clock that stamps [PendingClaim.enqueuedAtMs]; ages must be measured against it. */
+    /**
+     * The clock that stamps [PendingClaim.enqueuedAtMs]; ages must be measured against it.
+     * `.invoke()`: a bare `nowMs()` here resolves to this function itself and recurses.
+     */
     fun nowMs(): Long = nowMs.invoke()
 
     /** Waiting requests, oldest first; the deque is FIFO so its order is enqueue order. */
