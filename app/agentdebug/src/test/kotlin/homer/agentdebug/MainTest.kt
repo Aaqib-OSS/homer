@@ -13,7 +13,7 @@ import kotlin.io.path.writeText
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 /** The root command: its help, and its `--config` / `--env` loading through the `list` subcommand. */
 class MainTest {
@@ -96,16 +96,34 @@ class MainTest {
     ) {
         val config = configFile(tempDir)
         val env = tempDir.resolve("vars.env").also { it.writeText("AGENTDEBUG_MAIN_TEST_TOKEN=s3cr3t\n") }
+        val envWithExtra =
+            tempDir.resolve("extra.env").also { it.writeText("AGENTDEBUG_MAIN_TEST_TOKEN=s3cr3t\nEXTRA=one\n") }
+        val input = tempDir.resolve("inputs.env").also { it.writeText("first=a\nsecond=b\n") }
 
-        val output =
-            capture {
-                AgentdebugCli()
-                    .subcommands(RunSubcommand())
-                    .parse(listOf("--config", config.toString(), "--env", env.toString(), "run", "hello", "--dry-run"))
-            }
+        val output = dryRun(config.toString(), env.toString(), input.toString())
 
         assertContains(output, "[INFO] Agent: hello (1 command)")
+        assertContains(output, "+ 2 input = ")
+        assertContains(output, "[DRY ] cmd: echo hi")
+        assertFalse("[INFO] Done:" in output, output)
+        // The env file's entries are layered into the workspace env, so a second entry raises the printed total.
+        assertEquals(envVarCount(output) + 1, envVarCount(dryRun(config.toString(), envWithExtra.toString(), input.toString())))
     }
+
+    /** Runs `run hello --dry-run` through the root CLI with [config] as `--config`, [env] as `--env`, [input] as `--input`. */
+    private fun dryRun(
+        config: String,
+        env: String,
+        input: String,
+    ): String =
+        capture {
+            AgentdebugCli()
+                .subcommands(RunSubcommand())
+                .parse(listOf("--config", config, "--env", env, "run", "hello", "--input", input, "--dry-run"))
+        }
+
+    /** The total var count the run's `[INFO] Env:` line reports. */
+    private fun envVarCount(output: String): Int = Regex("""= (\d+) vars""").find(output)!!.groupValues[1].toInt()
 
     @Test
     fun `the help has one usage line per registered subcommand and no other`() {
