@@ -302,11 +302,15 @@ a verified one a bucket of its own:
   token;
 - a session cookie signed by the configured `AuthConfig.Password` scheme →
   `PrincipalLimitKey("session:<user>")`, the same identity `passwordSessionProvider` sets;
-- a callback token that resolves to a live run → `RunLimitKey(processId)`, never the token.
+- a callback token that resolves to a live run → `RunLimitKey(processId)`, never the token —
+  resolved before the bearer principal, in `callbackWhoamiRoutes`' precedence (the callback
+  header, else the bearer form of it).
 
 Everything else keeps the `global` key, exactly as before. The key space is now the four constants
-plus one key per configured principal and per live run, so the per-key limiter cache stays bounded
-(§12 rule 4): principals are config-bounded, and a run's key exists only while its registration
+plus one key per configured runner domain, configured principal and live run, so the per-key
+limiter cache stays bounded
+(§12 rule 4): domains and principals are config-bounded, and a run's key exists only while its
+registration
 does — the resolver is `QuestionsService.resolveToken`, the digest-indexed lookup
 `GET /api/v1/callback/whoami` already authenticates with, and `removeForProcess` is its liveness
 source. Ktor drops a cached limiter once it refills, so a key nothing touches within one refill

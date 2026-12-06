@@ -126,20 +126,24 @@ internal fun globalRateLimitKey(
         }
     }
 
-// The key a verified credential earns, or null for the shared bucket. Verification runs before any key is
-// chosen, so a credential that does not verify never keys to a name it carries; HMAC stays out (ADR-0014).
+// The key a verified credential earns, or null for the shared bucket: verification runs before any key is
+// chosen, in `callbackWhoamiRoutes`' order — callback token, then bearer principal, then session (ADR-0014).
 private fun GlobalLimitCredentials.verifiedKey(): Any? {
+    callbackToken?.takeIf { it.isNotEmpty() }?.let(callbackProcess)?.let { return RunLimitKey(it) }
     matchRunnerDomain(principals, bearerToken) { it.token }?.let { return PrincipalLimitKey(it.name) }
     sessionLimit?.sessionLimitUser(sessionCookie)?.let { return PrincipalLimitKey(SESSION_PRINCIPAL_PREFIX + it) }
-    return callbackToken?.let(callbackProcess)?.let(::RunLimitKey)
+    return null
 }
 
 // The caller identity the `perCaller` limiter keys on, shared with the per-caller SSE stream cap:
 // the authenticated principal's name, else the TCP peer host (unsecured mode). See ADR-0014.
 internal fun ApplicationCall.callerKey(): String = principal<UserIdPrincipal>()?.name ?: request.local.remoteHost
 
-// Installs the global + per-route RateLimit plugin; install order relative to the other plugins is preserved by
-// the caller. [callbackTokenResolver] resolves a presented callback token to its live run's id, or null.
+/**
+ * Installs the global + per-route RateLimit plugin; install order relative to the other plugins is preserved by the caller.
+ * [callbackTokenResolver] resolves a presented callback token to its live run's id, or null; the `{ null }` default is
+ * test-only — a caller omitting it keys every live run's callback token to the shared bucket, giving up run isolation.
+ */
 internal fun Application.configureRateLimiting(
     config: AppConfig,
     callbackTokenResolver: (String) -> Int? = { null },

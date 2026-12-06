@@ -70,6 +70,16 @@ internal fun multiKeyMacTransformer(scheme: AuthConfig.Password): MultiKeyMacTra
             },
     )
 
+// One session verdict for the auth provider and the limiter's pre-auth check, so the contract (unexpired,
+// username still configured) cannot drift between the two paths (ADR-0014).
+internal fun sessionUser(
+    session: HomerSession?,
+    scheme: AuthConfig.Password,
+): String? =
+    session
+        ?.takeIf { it.exp > Instant.now().epochSecond && scheme.users.containsKey(it.username) }
+        ?.username
+
 /**
  * Verifies a password scheme's session cookie without the auth pipeline, so the global limiter can key a
  * signed-in operator to its own bucket before authentication runs; every other outcome is null, which keys the
@@ -86,12 +96,8 @@ internal class SessionLimitVerifier(
     /** The configured username [cookieValue] verifies to, or null. */
     fun sessionLimitUser(cookieValue: String?): String? {
         if (cookieValue.isNullOrEmpty()) return null
-        val payload = transformer.transformRead(cookieValue)
-        if (payload == null) return null
-        val session = decodeSession(payload)
-        if (session == null) return null
-        if (session.exp <= Instant.now().epochSecond) return null
-        return session.username.takeIf { scheme.users.containsKey(it) }
+        val payload = transformer.transformRead(cookieValue) ?: return null
+        return sessionUser(decodeSession(payload), scheme)
     }
 
     private fun decodeSession(payload: String): HomerSession? =
@@ -133,6 +139,7 @@ fun AuthenticationConfig.passwordSessionProvider(
         authenticate { context ->
             val call = context.call
             val session = call.sessions.get<HomerSession>()
+            val user = sessionUser(session, scheme)
             if (session == null) {
                 context.challenge("SessionAuth", AuthenticationFailedCause.NoCredentials) { challenge, c ->
                     c.respond(HttpStatusCode.Unauthorized)
@@ -140,14 +147,6 @@ fun AuthenticationConfig.passwordSessionProvider(
                 }
                 return@authenticate
             }
-            if (session.exp <= Instant.now().epochSecond) {
-                context.challenge("SessionAuth", AuthenticationFailedCause.InvalidCredentials) { challenge, c ->
-                    c.respond(HttpStatusCode.Unauthorized)
-                    challenge.complete()
-                }
-                return@authenticate
-            }
-            val user = scheme.users[session.username]
             if (user == null) {
                 context.challenge("SessionAuth", AuthenticationFailedCause.InvalidCredentials) { challenge, c ->
                     c.respond(HttpStatusCode.Unauthorized)
@@ -155,7 +154,7 @@ fun AuthenticationConfig.passwordSessionProvider(
                 }
                 return@authenticate
             }
-            context.principal(UserIdPrincipal("$SESSION_PRINCIPAL_PREFIX${session.username}"))
+            context.principal(UserIdPrincipal("$SESSION_PRINCIPAL_PREFIX$user"))
         }
     }
 }

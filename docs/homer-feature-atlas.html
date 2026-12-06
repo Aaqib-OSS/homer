@@ -3091,7 +3091,8 @@ sessionSecretPrevious: "@SYSENV:OLD_SECRET"</code></pre>
 
         <article class="f">
           <h3>Rate limiting <span class="where">server config</span></h3>
-          <p>Layered buckets: a global ceiling shared by requests that present no verified credential, one bucket per
+          <p>Layered buckets: a global ceiling shared by requests that present no credential the limiter can verify (HMAC
+            traffic included, since its signature verifies only with the request body), one bucket per
             verified operator token, signed-in session and live run, a per-identity bucket on secured routes, a stricter
             per-IP one on login under an aggregate login ceiling, one per runner domain, and an aggregate one for runner
             requests without a valid domain token. Login, runner and verified-credential requests use their own buckets

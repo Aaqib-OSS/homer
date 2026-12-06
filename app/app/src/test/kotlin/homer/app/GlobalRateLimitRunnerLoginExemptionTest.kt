@@ -1,6 +1,9 @@
 package homer.app
 
 import homer.app.auth.CSRF_HEADER
+import homer.app.auth.HomerSession
+import homer.app.auth.SessionLimitVerifier
+import homer.app.auth.multiKeyMacTransformer
 import homer.app.infra.PasswordVerifier
 import homer.app.infra.WorkspaceConfig
 import homer.app.models.AppConfig
@@ -38,12 +41,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import org.koin.ktor.ext.get
 import java.io.File
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -353,6 +358,42 @@ class GlobalRateLimitRunnerLoginExemptionTest {
             .first { it.startsWith("${password.cookieName}=") }
             .substringBefore(';')
 
+    @Test
+    fun `a run presenting a blank callback header with its bearer token keys its own bucket, not the shared one`() =
+        testApplication {
+            lateinit var questions: QuestionsService
+            application {
+                configureServer(config(apiAuth = twoOperators, globalLimit = 3))
+                questions = get<QuestionsService>()
+            }
+            startApp()
+            val runToken = runBlocking { questions.registerProcess(7, "agent-a") }
+
+            // Exactly the request `callbackWhoamiRoutes` answers from the bearer form when the callback header
+            // is blank: the limiter must key it to the run's bucket, the same way the route authenticates it.
+            suspend fun blankHeaderWhoami(): HttpResponse =
+                client.get("/api/v1/callback/whoami") {
+                    header(HomerHeaders.CALLBACK_TOKEN, " ")
+                    header(HttpHeaders.Authorization, "Bearer $runToken")
+                }
+
+            assertEquals(HttpStatusCode.OK, whoami(runToken).status)
+            val first = blankHeaderWhoami()
+            assertEquals(HttpStatusCode.OK, first.status, first.bodyAsText())
+            val second = blankHeaderWhoami()
+            assertEquals(HttpStatusCode.OK, second.status, second.bodyAsText())
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                blankHeaderWhoami().status,
+                "a run's blank-header-plus-bearer request must be shed from its own exhausted bucket",
+            )
+
+            // The shared bucket never saw that flood: an unauthenticated request is still refused by its route
+            // (401), not shed by the shared bucket (429), and an operator is served.
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/heartbeat").status)
+            assertEquals(HttpStatusCode.OK, operatorHeartbeat(ALICE_TOKEN).status)
+        }
+
     private suspend fun ApplicationTestBuilder.heartbeatWithCookie(cookieHeader: String): HttpResponse =
         client.get("/api/v1/heartbeat") {
             header(HttpHeaders.Cookie, cookieHeader)
@@ -420,6 +461,51 @@ class GlobalRateLimitRunnerLoginExemptionTest {
     }
 
     @Test
+    fun `globalRateLimitKey resolves a request's credentials in the callback route's precedence`() {
+        val verifier = SessionLimitVerifier(password)
+        // A cookie as the `Sessions` plugin mints one, signed with the scheme's current secret.
+        val cookie =
+            multiKeyMacTransformer(password.copy(sessionSecretPrevious = null))
+                .transformWrite(
+                    Json.encodeToString(HomerSession.serializer(), HomerSession(username = "carol", exp = Instant.now().epochSecond + 600)),
+                )
+        val principals = listOf(PrincipalToken("operator", ALICE_TOKEN))
+        val liveRuns = mapOf(RUN_CALLBACK_TOKEN to 7)
+
+        fun key(
+            bearer: String? = null,
+            callbackToken: String? = null,
+            sessionCookie: String? = null,
+        ) = globalRateLimitKey(
+            HttpMethod.Get,
+            "/api/v1/callback/whoami",
+            null,
+            emptyList(),
+            loginMounted = false,
+            GlobalLimitCredentials(
+                bearerToken = bearer,
+                callbackToken = callbackToken,
+                sessionCookie = sessionCookie,
+                principals = principals,
+                sessionLimit = verifier,
+                callbackProcess = { liveRuns[it] },
+            ),
+        )
+
+        // A blank `X-Homer-Callback-Token` header falls back to the bearer form before the key is chosen, so a
+        // run presenting both keeps its own bucket and an operator presenting both keys its principal's.
+        assertEquals(RunLimitKey(7), key(bearer = RUN_CALLBACK_TOKEN, callbackToken = RUN_CALLBACK_TOKEN))
+        assertEquals(PrincipalLimitKey("operator"), key(bearer = ALICE_TOKEN, callbackToken = ALICE_TOKEN))
+
+        // Precedence when several credentials verify: the run's token wins over the bearer principal, the
+        // bearer principal over the session — the same order `callbackWhoamiRoutes` reads them in.
+        assertEquals(RunLimitKey(7), key(bearer = ALICE_TOKEN, callbackToken = RUN_CALLBACK_TOKEN))
+        assertEquals(RunLimitKey(7), key(callbackToken = RUN_CALLBACK_TOKEN, sessionCookie = cookie))
+        assertEquals(PrincipalLimitKey("operator"), key(bearer = ALICE_TOKEN, sessionCookie = cookie))
+        assertEquals(RunLimitKey(7), key(bearer = ALICE_TOKEN, callbackToken = RUN_CALLBACK_TOKEN, sessionCookie = cookie))
+    }
+
+    @Test
     fun `the domain bucket scales with the configured slots and saturates instead of overflowing`() {
         val defaults = RunnerConfig.External(token = WORKERS_TOKEN)
         assertEquals(32 * 16 * RUNNER_SLOT_REQUESTS_PER_MINUTE, runnerDomainRateLimit(defaults))
@@ -433,5 +519,6 @@ class GlobalRateLimitRunnerLoginExemptionTest {
         const val OTHER_TOKEN = "other-token-0123456789abcdef0123"
         const val ALICE_TOKEN = "alice-token-0123456789abcdef012345"
         const val BOB_TOKEN = "bob-token-0123456789abcdef01234567"
+        const val RUN_CALLBACK_TOKEN = "run-callback-token-0123456789abcdef"
     }
 }
