@@ -339,6 +339,27 @@ class ContinuationServiceTest {
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
 
+    // ADR-0039: the registration re-evaluates the hop on state as of create time — create runs its own
+    // gate and never trusts an earlier validate's allow.
+    @Test
+    fun `create refuses the registration when the hop re-check after validate denies it`() =
+        runTest {
+            every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
+            val agent = mockk<Agent>(relaxed = true)
+            every { agent.dispatch } returns AgentDispatchConfig(enabled = true)
+            every { agents.agents } returns mapOf("h" to agent)
+            coEvery { processManager.getProcessInfo(7) } returns
+                mockk(relaxed = true) { every { owner } returns "alice" }
+            every { authorizer.canDispatchHop("alice", "asker", "h") } returns true
+            val svc = service()
+            svc.validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+            every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
+            assertFailsWith<DispatchAgentNotFoundException> {
+                svc.create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
+            }
+            coVerify(exactly = 0) { repo.create(any(), any()) }
+        }
+
     @Test
     fun `create rejects when the target's required input cannot be satisfied by params or resumeParam`() =
         runTest {

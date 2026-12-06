@@ -9,8 +9,8 @@ import java.util.UUID
 
 /**
  * The registration gates a single and a grouped dispatch share: authorized, opted-in target, satisfiable
- * inputs (inherited ones count, ADR-0101), positive TTL. It also builds the rows both create paths
- * write and serves the answer the ADR-0052 snapshot masks, so they cannot drift. See ADR-0021, ADR-0109.
+ * inputs (inherited ones count, ADR-0101), positive TTL. It builds the rows the two dispatch create paths
+ * write and serves their ADR-0052-masked answer, so they cannot drift; a continuation's registration shares [check] through [ContinuationRegistrationGate], which builds its own row. See ADR-0021, ADR-0109.
  */
 internal class DispatchTargetGate(
     private val authorizer: Authorizer,
