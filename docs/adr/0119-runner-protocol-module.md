@@ -66,6 +66,15 @@ later rename.
   108,834,708 bytes and 56,543 entries against 14,448,986 bytes and 7,451, with the entries under
   `io/ktor/server`, `org/sqlite`, `io/kubernetes`, `io/fabric8`, `org/apache/sshd` and `net/schmizz`
   falling from 12,207 to 0.
+- Good: the `homer-runner` image target still builds from this tree and its jar still starts. The
+  image build runs in CI on every pull request — the e2e job's `docker compose build` builds
+  `app/Dockerfile` at `target: homer-runner` for its runner containers (`docker-compose.e2e.yml`),
+  and the nightly dependency scan builds the same target — so a builder COPY set or jar glob the
+  module split broke fails the run, not a release. The build's steps were also run by hand at this
+  head: the builder stage copies `app/runner-protocol` (`app/Dockerfile`), its `gradlew
+  dependencies` and `shadowJar` steps succeed, the jar the runner stage's glob copies is produced
+  (`homer-runner/build/libs/homer-runner-*-all.jar`), and started the way the image's ENTRYPOINT
+  starts it, that jar prints its usage and exits 0.
 - Good: the moved code is a real module with its own tests, coverage floor and CRAP report
   (ADR-0082); `:homer-runner` cannot silently re-acquire `:app`.
 - Bad: `homer.app.*` is split across `:app` and `:runner-protocol`. The classpath is still
