@@ -85,7 +85,7 @@ function headingMismatches(docs) {
 }
 
 // A hole in 0001..max needs a reason here; docs/adr/README.md never reuses a number, so there is none.
-const GAP_REASONS = new Map()
+const GAP_REASONS = new Map([['0118', 'reserved by a draft that is not on main; the runner module took 0119']])
 
 function numberingGaps(docs, reasons = GAP_REASONS) {
   const found = []

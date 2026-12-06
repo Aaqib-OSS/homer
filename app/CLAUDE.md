@@ -74,7 +74,7 @@ kotest-property inside a plain JUnit test (`checkAll` in `runTest`, no Kotest en
 
 One line per service: what it owns, plus the ADR holding the reasoning. Only the constraints an
 editor could break without noticing are spelled out, each marked `Constraint:`.
-A `Constraint:` bullet ends with `Enforced by` and the backticked `Class#test name` of the test (in `:app`, `:architecture`, `:homer-runner` or `agentdebug`) that fails
+A `Constraint:` bullet ends with `Enforced by` and the backticked `Class#test name` of the test (in `:app`, `:architecture`, `:homer-runner`, `:runner-protocol` or `agentdebug`) that fails
 when it is broken (a bare `Class` names a whole class; several are joined by `,` or `and`), and a constraint no test
 fails on gets one first; `ConstraintsNameTheirTestsTest` fails on a bullet that names none or names one that does not exist.
 
@@ -202,6 +202,7 @@ app/gradlew -p app ktlintFormat :app:test          # pre-commit
 app/gradlew -p app :app:shadowJar                  # fat jar → app/build/libs/homer-<version>-all.jar
 app/gradlew -p app :agentdebug:shadowJar           # CLI debugger
 app/gradlew -p app :homer-runner:shadowJar         # external runner binary
+app/gradlew -p app :runner-protocol:test           # the module :app and :homer-runner share (ADR-0119)
 app/gradlew -p app :app:generateThirdPartyNotices  # regenerate NOTICE + THIRD-PARTY-LICENSES.md
 app/gradlew -p app --refresh-dependencies --no-configuration-cache --write-verification-metadata pgp,sha256 --export-keys check koverVerify crapReport :app:queryPlanReport detektMain shadowJar dependencyCheckAnalyze :app:pitest  # regenerate gradle/verification-* (ADR-0115) — every task CI runs, the nightly's dependency-check and PIT included
 app/gradlew -p app/buildSrc --refresh-dependencies --no-configuration-cache --write-verification-metadata pgp,sha256 --export-keys check  # regenerate buildSrc/gradle/verification-* (separate build)
@@ -256,11 +257,13 @@ cache (ADR-0084): those runners reach no key server.
   and `--no-configuration-cache`, so the run resolves everything CI resolves cold and records the
   trust or checksum each newly seen artifact needs.
 
-Two sibling modules: [`agentdebug/`](agentdebug/) is a Clikt CLI running agents locally without the Ktor server via thin stubs ([`agentdebug/README.md`](agentdebug/README.md)) — `:app:test` does not compile it, so build `:agentdebug:shadowJar` after changing an `:app` signature it uses; and [`homer-runner/`](homer-runner/) is the reference pull-mode runner instance (ADR-0066), wrapped by [`homer-runner.sh`](homer-runner.sh) with options in [`SERVER.md`](SERVER.md) § *External runners (pull mode)*. It reuses the protocol DTOs, `TarStreams` and `ProcessGroupSupport` from `:app`.
+Two sibling modules and the shared one they sit on: [`agentdebug/`](agentdebug/) is a Clikt CLI running agents locally without the Ktor server via thin stubs ([`agentdebug/README.md`](agentdebug/README.md)) — `:app:test` does not compile it, so build `:agentdebug:shadowJar` after changing an `:app` signature it uses; [`homer-runner/`](homer-runner/) is the reference pull-mode runner instance (ADR-0066), wrapped by [`homer-runner.sh`](homer-runner.sh) with options in [`SERVER.md`](SERVER.md) § *External runners (pull mode)*; and [`runner-protocol/`](runner-protocol/) holds what the two share — the protocol DTOs, the tar pack/apply code, `UploadWalk`, `DownloadMode`, `PathSafety`, `ProcessGroupSupport` and `Dumpability` — in `homer.app.*` packages that stay split across the two jars (ADR-0119).
+
+- **Constraint:** `:homer-runner` imports no `homer.app` code `:runner-protocol` does not declare, so its jar carries no Ktor server, SQLite, Kubernetes-client or SSH class. Enforced by `RunnerBoundaryTest#the runner imports no homer app code the runner protocol module does not declare`.
 
 ## Architecture tests
 
-[`architecture/`](architecture/) is a test-only module: Konsist rules over the `:app`, `agentdebug` and `homer-runner` sources, one `@Test` per rule, each failure listing `VIOLATION <repo path>:<line> <text>`. It runs in `check`, a required check (ADR-0082). Add a rule only for a convention a doc already states, and name that doc here.
+[`architecture/`](architecture/) is a test-only module: Konsist rules over the `:app`, `agentdebug`, `homer-runner` and `runner-protocol` sources, one `@Test` per rule, each failure listing `VIOLATION <repo path>:<line> <text>`. It runs in `check`, a required check (ADR-0082). Add a rule only for a convention a doc already states, and name that doc here.
 
 A new rule whose code still has findings is tagged `@Tag(REPORT_ONLY)` and is *pending*: `:architecture:test` skips it and `:architecture:architectureReportOnly` (also in `check`) runs it without ever failing, the warn-mode `architecture-backend-pending` check reporting its findings. Promote a rule by deleting its tag once it reports 0, in the commit that fixes its last finding; that commit also removes the check from [`../tools/quality/checks.json`](../tools/quality/checks.json) and its line from the `quality-gate` job, because a lane that writes no report reads as missing. The lane has been empty since the cycle rule became required (ADR-0083 step 3); a rule tagged again brings both back.
 
@@ -276,6 +279,7 @@ A new rule whose code still has findings is tagged `@Tag(REPORT_ONLY)` and is *p
 | Services, executors, runners, infra, models, config, exceptions don't import `routes`, `auth` or `io.ktor.server` | "Layered architecture" |
 | `routes/` doesn't import the run-creation types (`ProcessFactory`, `ProcessExecutor`) — start the run through `AgentRunStarter` | "Layered architecture" |
 | `*Response` DTOs live in `models/` (`runners/external/` protocol excepted) | "Directory layout" |
+| `:homer-runner` imports no `homer.app` code `:runner-protocol` does not declare | ADR-0119 |
 | Declared types use `TelemetryService`, not `OtelTelemetryService` (outside `di/`) | "Key service responsibilities" |
 | Tests mock with MockK, not Mockito | root §6 |
 | Every handler under `apiV1Routes` makes a denying call — `authorizer.<method>(`, `deniedUnlessAdmin(`, or a `routes/` function every overload of which makes one; a bare `authorizer` argument does not count. A builder mounted under two prefixes is checked under both, an expression-body builder like a block one; a `::fn` handler is checked through `fn` when that name is unambiguous; a route shape the walk cannot read, or a registration-named call on an explicit receiver outside handlers and route-free helpers, is a finding; `GET /heartbeat` and `GET /schemas/agent` are open to any authenticated caller ([`README.md`](README.md)) | root §12 rule 3, "Adding a new HTTP endpoint" |

@@ -25,7 +25,7 @@ const OUT = 'reports/quality/changed';
 // Above this many related test classes in a module its whole test task runs: the filter saves little.
 const MAX_RELATED_TESTS = 40;
 // Modules whose tests the diff mode runs; :architecture:test always runs whole, e2e needs Docker.
-const TESTED_MODULES = new Set(['app', 'agentdebug', 'homer-runner']);
+const TESTED_MODULES = new Set(['app', 'agentdebug', 'homer-runner', 'runner-protocol']);
 const KOTLIN_FILE = /^app\/([\w-]+)\/src\/(main|test)\/kotlin\/(?:(.+)\/)?([^/]+)\.kt$/;
 // Kotlin sources only: a build-script change compiles nothing the diff mode measures (docs/quality-checks.md).
 const BACKEND = /^app\/(?!buildSrc\/).+\.kt$/;

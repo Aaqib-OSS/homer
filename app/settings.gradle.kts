@@ -37,6 +37,7 @@ dependencyResolutionManagement {
 
 include(":app")
 include(":agentdebug")
+include(":runner-protocol")
 include(":homer-runner")
 include(":e2e")
 include(":architecture")

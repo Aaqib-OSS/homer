@@ -7,7 +7,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class RunnerProtocolTest {
+/** The strict `apiJson` round-trip the REST API relies on for the protocol DTOs (ADR-0066). */
+class RunnerProtocolApiJsonTest {
     @Test
     fun `ops serialize with a type discriminator and round-trip`() {
         val ops: List<RunnerOp> =
@@ -48,29 +49,6 @@ class RunnerProtocolTest {
     }
 
     @Test
-    fun `an old-format cmd decodes without the interrupt grace and an unknown op type is ignored`() {
-        // An instance older than the field sends a `cmd` without it: the default must apply.
-        val older =
-            apiJson.decodeFromString(
-                RunnerOp.serializer(),
-                """{"type":"cmd","opId":"op-3","argv":["sh"],"env":{},"stdin":null,"timeoutMs":1000,"cwd":"/r"}""",
-            )
-        assertEquals(RunnerOp.Cmd("op-3", listOf("sh"), emptyMap(), null, 1_000, "/r"), older)
-        assertNull((older as RunnerOp.Cmd).interruptGraceSeconds)
-
-        // The interrupt rides its own op, so a `cmd` with no grace and a frame with an unknown
-        // key both stay decodable by either side.
-        assertEquals(
-            RunnerOp.Interrupt("op-3"),
-            apiJson.decodeFromString(RunnerOp.serializer(), """{"type":"interrupt","opId":"op-3"}"""),
-        )
-        assertEquals(
-            "op-3",
-            runnerProtocolJson.decodeFromString(RunnerOp.serializer(), """{"type":"cancel","opId":"op-3","future":1}""").opId,
-        )
-    }
-
-    @Test
     fun `results and requests default their optional fields`() {
         val r = apiJson.decodeFromString(OpResult.serializer(), """{"opId":"op-3","exitCode":0}""")
         assertEquals(OpResult(opId = "op-3", exitCode = 0), r)
@@ -95,19 +73,5 @@ class RunnerProtocolTest {
         val counted = OpResult("op-3", exitCode = 0, stdoutChunks = 2, stderrChunks = 1)
         val body = apiJson.encodeToString(NextRequest.serializer(), NextRequest(counted))
         assertEquals(counted, apiJson.decodeFromString(NextRequest.serializer(), body).completed)
-
-        // And a payload carrying a field this binary does not know is ignored by the Json the
-        // runner routes decode with, so an instance newer than this server is not a 400.
-        assertEquals(
-            "op-3",
-            runnerProtocolJson.decodeFromString(OpResult.serializer(), """{"opId":"op-3","future":1}""").opId,
-        )
-    }
-
-    @Test
-    fun `ids are 32 hex characters and unique`() {
-        val ids = (1..100).map { RunnerProtocol.newId() }.toSet()
-        assertEquals(100, ids.size)
-        ids.forEach { assertTrue(Regex("^[0-9a-f]{32}$").matches(it), it) }
     }
 }

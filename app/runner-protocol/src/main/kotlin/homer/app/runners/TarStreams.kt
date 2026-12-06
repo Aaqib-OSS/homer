@@ -1,6 +1,5 @@
 package homer.app.runners
 
-import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.infra.PathSafety
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -133,8 +132,7 @@ object TarStreams {
     }
 
     /** The refusal of a tar past [maxEntries] entries; the byte bound's exception, so both map to `413`. */
-    internal fun entryCapExceeded(maxEntries: Int) =
-        RunnerTransferTooLargeException("Transfer exceeds the limit of $maxEntries tar entries")
+    internal fun entryCapExceeded(maxEntries: Int) = TransferTooLargeException("Transfer exceeds the limit of $maxEntries tar entries")
 
     /** Whether [name] is at most [MAX_ENTRY_NAME_BYTES] UTF-8 bytes and [MAX_ENTRY_SEGMENTS] segments, `.` and empty ones aside. */
     internal fun entryNameWithinBounds(name: String): Boolean =
@@ -143,7 +141,7 @@ object TarStreams {
             name.split('/').count { it.isNotEmpty() && it != "." } <= MAX_ENTRY_SEGMENTS
 
     private fun entryNameTooLong() =
-        RunnerTransferTooLargeException(
+        TransferTooLargeException(
             "Tar entry name exceeds $MAX_ENTRY_NAME_BYTES bytes or $MAX_ENTRY_SEGMENTS levels",
         )
 
@@ -214,7 +212,7 @@ object TarStreams {
         )
 
     /** The numeric mode (e.g. `0755`) of [perms]; shared with the ssh `WorkspaceSync` upload. */
-    internal fun posixToMode(perms: Set<PosixFilePermission>): Int {
+    fun posixToMode(perms: Set<PosixFilePermission>): Int {
         var mode = 0
         POSIX_MODE_BITS.forEach { (perm, bit) -> if (perm in perms) mode = mode or bit }
         return mode
@@ -222,7 +220,7 @@ object TarStreams {
 
     // Resolve a remote-supplied entry name against [base], rejecting anything not strictly
     // inside it (absolute names, `..`).
-    internal fun containedEntryPath(
+    fun containedEntryPath(
         base: Path,
         entryName: String,
     ): Path {
@@ -243,9 +241,9 @@ object TarStreams {
     }
 }
 
-// Fails with [RunnerTransferTooLargeException] once more than [limit] bytes were read; one copy
+// Fails with [TransferTooLargeException] once more than [limit] bytes were read; one copy
 // for both sides of a transfer (ADR-0047 rule 4, CWE-400).
-internal class BoundedInputStream(
+class BoundedInputStream(
     private val inner: InputStream,
     private val limit: Long,
 ) : InputStream() {
@@ -261,13 +259,13 @@ internal class BoundedInputStream(
 
     private fun account(n: Int) {
         count += n
-        if (count > limit) throw RunnerTransferTooLargeException(limit)
+        if (count > limit) throw TransferTooLargeException(limit)
     }
 
     override fun close() = inner.close()
 }
 
-// Fails with [RunnerTransferTooLargeException] before passing on a write that would take the bytes written past
+// Fails with [TransferTooLargeException] before passing on a write that would take the bytes written past
 // [limit]; the write side of [BoundedInputStream] (ADR-0047 rule 4, CWE-400).
 internal class BoundedOutputStream(
     private val inner: OutputStream,
@@ -290,7 +288,7 @@ internal class BoundedOutputStream(
     }
 
     private fun account(n: Long) {
-        if (count + n > limit) throw RunnerTransferTooLargeException("Workspace archive exceeds the pack limit of $limit bytes")
+        if (count + n > limit) throw TransferTooLargeException("Workspace archive exceeds the pack limit of $limit bytes")
         count += n
     }
 
@@ -299,7 +297,7 @@ internal class BoundedOutputStream(
     override fun close() = inner.close()
 }
 
-// Fails with [RunnerTransferTooLargeException] once its entries yield more than [limit] bytes, read or skipped: a
+// Fails with [TransferTooLargeException] once its entries yield more than [limit] bytes, read or skipped: a
 // sparse entry's holes are synthesized here, past the decompressed-byte bound (ADR-0047 rule 4, CWE-409).
 internal class BoundedTarInputStream(
     input: InputStream,
@@ -314,13 +312,13 @@ internal class BoundedTarInputStream(
     ): Int =
         super.read(b, off, len).also {
             if (it > 0) count += it
-            if (count > limit) throw RunnerTransferTooLargeException(limit)
+            if (count > limit) throw TransferTooLargeException(limit)
         }
 }
 
 // The paths one extraction records; a new one past [limit] paths or [maxChars] characters in all fails with
-// [RunnerTransferTooLargeException] before the set grows and before the path is created (ADR-0047 rule 4, CWE-770).
-internal class BoundedPathSet(
+// [TransferTooLargeException] before the set grows and before the path is created (ADR-0047 rule 4, CWE-770).
+class BoundedPathSet(
     private val limit: Int,
     private val maxChars: Long = TarStreams.MAX_RECORDED_PATH_CHARS,
     private val paths: MutableSet<Path> = mutableSetOf(),
@@ -329,12 +327,12 @@ internal class BoundedPathSet(
 
     override fun add(element: Path): Boolean {
         if (element in paths) return false
-        if (paths.size >= limit) throw RunnerTransferTooLargeException("Transfer exceeds the limit of $limit recorded paths")
+        if (paths.size >= limit) throw TransferTooLargeException("Transfer exceeds the limit of $limit recorded paths")
         val length = element.toString().length
         if (chars + length >
             maxChars
         ) {
-            throw RunnerTransferTooLargeException("Transfer exceeds the limit of $maxChars recorded path characters")
+            throw TransferTooLargeException("Transfer exceeds the limit of $maxChars recorded path characters")
         }
         chars += length
         return paths.add(element)

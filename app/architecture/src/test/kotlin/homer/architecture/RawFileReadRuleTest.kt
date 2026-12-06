@@ -106,7 +106,6 @@ class RawFileReadRuleTest {
                 "AgentScanner.kt" to "agent-definition loader: operator-owned agents search path",
                 "AgentSchemaValidator.kt" to "classpath schema resource, not a filesystem path",
                 "QuestionsWorkspaceSetup.kt" to "classpath helper scripts, not a filesystem path",
-                "ProcessGroupSupport.kt" to "/proc/<pid> reads, not files a run writes",
                 "RunnerProtocolRoutes.kt" to "bounded request-body read over BoundedInputStream, not a file",
             )
     }

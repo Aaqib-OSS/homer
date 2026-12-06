@@ -50,6 +50,7 @@ import homer.app.exceptions.ValidationException
 import homer.app.exceptions.WorkspaceException
 import homer.app.exceptions.WorkspacePendingDeleteException
 import homer.app.models.RunnerFilter
+import homer.app.runners.TransferTooLargeException
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -186,6 +187,20 @@ class StatusPagesTest {
             assertEquals(expected, homerExceptionStatus(exception), exception::class.simpleName)
         }
     }
+
+    @Test
+    fun `a transfer bound the shared tar code raises answers 413 like the domain's own refusal`() =
+        testApplication {
+            application {
+                configureStatusPages()
+                routing {
+                    get("/tar-too-large") { throw TransferTooLargeException(16L) }
+                }
+            }
+            val resp = client.get("/tar-too-large")
+            assertEquals(HttpStatusCode.PayloadTooLarge, resp.status)
+            assertTrue(resp.bodyAsText().contains("Transfer exceeds the limit of 16 bytes"), resp.bodyAsText())
+        }
 
     @Test
     fun `a bodyless bad request answers 400 with an empty body`() =

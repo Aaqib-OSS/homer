@@ -1,6 +1,5 @@
 package homer.app.runners
 
-import homer.app.exceptions.RunnerTransferTooLargeException
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.boolean
 import io.kotest.property.arbitrary.enum
@@ -94,7 +93,7 @@ class TarEntryCapTest {
         val input = CountingInputStream(ByteArrayInputStream(tar))
         val dst = destination()
 
-        val refusal = assertThrows<RunnerTransferTooLargeException> { extract(input, dst, cap) }
+        val refusal = assertThrows<TransferTooLargeException> { extract(input, dst, cap) }
 
         assertTrue("$cap tar entries" in refusal.message.orEmpty(), refusal.message)
         assertEquals(cap, pathsUnder(dst))
@@ -115,7 +114,7 @@ class TarEntryCapTest {
         val dst = destination()
         val deep = (1..20).joinToString("/") { "d$it" } + "/f"
 
-        assertThrows<RunnerTransferTooLargeException> { extract(ByteArrayInputStream(tarOf(sequenceOf(deep))), dst, 8) }
+        assertThrows<TransferTooLargeException> { extract(ByteArrayInputStream(tarOf(sequenceOf(deep))), dst, 8) }
 
         assertTrue(pathsUnder(dst) <= 8, "created ${pathsUnder(dst)} paths")
     }
@@ -144,7 +143,7 @@ class TarEntryCapTest {
                 assertTrue(pathsUnder(dst) <= cap, "$names under cap $cap created ${pathsUnder(dst)} paths")
                 outcome.getOrNull()?.let { assertTrue(it.size <= cap, "$names under cap $cap recorded ${it.size} paths") }
                 if (names.size > cap) assertTrue(outcome.isFailure, "$names past cap $cap were extracted")
-                outcome.exceptionOrNull()?.let { assertTrue(it is RunnerTransferTooLargeException, "unexpected failure $it") }
+                outcome.exceptionOrNull()?.let { assertTrue(it is TransferTooLargeException, "unexpected failure $it") }
             }
         }
     }
@@ -155,7 +154,7 @@ class TarEntryCapTest {
         val name = "a/".repeat(20_000) + "f"
 
         val refusal =
-            assertThrows<RunnerTransferTooLargeException> {
+            assertThrows<TransferTooLargeException> {
                 extract(ByteArrayInputStream(tarOf(sequenceOf(name))), dst, TarStreams.MAX_EXTRACTED_ENTRIES, DownloadMode.MIRROR)
             }
 
@@ -179,7 +178,7 @@ class TarEntryCapTest {
         val names = sequenceOf("d1/d2/f1", "d1/d2/f2")
 
         val refusal =
-            assertThrows<RunnerTransferTooLargeException> {
+            assertThrows<TransferTooLargeException> {
                 extract(ByteArrayInputStream(tarOf(names)), destination(), 3, DownloadMode.MIRROR)
             }
 
@@ -193,7 +192,7 @@ class TarEntryCapTest {
         val dst = destination()
         extract(ByteArrayInputStream(tarOf(sequenceOf("./$atBound"))), dst, TarStreams.MAX_EXTRACTED_ENTRIES)
         val refusal =
-            assertThrows<RunnerTransferTooLargeException> {
+            assertThrows<TransferTooLargeException> {
                 extract(ByteArrayInputStream(tarOf(sequenceOf("$atBound/f"))), destination(), TarStreams.MAX_EXTRACTED_ENTRIES)
             }
 
@@ -238,7 +237,7 @@ class TarEntryCapTest {
         record.add(Path.of("cd"))
 
         assertFalse(record.add(Path.of("ab")))
-        assertThrows<RunnerTransferTooLargeException> { record.add(Path.of("efg")) }
+        assertThrows<TransferTooLargeException> { record.add(Path.of("efg")) }
         assertEquals(setOf(Path.of("ab"), Path.of("cd")), record.toSet())
     }
 }

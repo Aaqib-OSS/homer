@@ -8,6 +8,16 @@ pull-runner model (root §9). It is backend-agnostic: it describes the
 primitives every runner implements, with ssh / kubernetes / external as
 examples under one contract.
 
+Part of the code this contract is written against lives in the
+[`runner-protocol`](../../../../../../../runner-protocol/) module instead, under these same
+`homer.app.*` packages: the protocol DTOs (`RunnerProtocol`, `RunnerOp`, `ClaimResponse`, …), the
+tar pack/apply code (`TarStreams`, `TarExtraction`, `UploadWalk`, `BoundedTarInputStream`),
+`DownloadMode`, `PathSafety`, `ProcessGroupSupport`, `Dumpability`, `coRunCatching`,
+`RunnerTagValidation` and `isHttpsOrLoopbackHttpUrl` — the module `:app` and `:homer-runner` both
+depend on (ADR-0119). Edit them in `app/runner-protocol/src/main/kotlin/homer/app/...` and run
+`:runner-protocol:test`; the server-only side (`RunnerSession`, the local / ssh / kubernetes
+runners, `ExternalRunnerDomain`, `RunnerProtocolRoutes`, `SftpDownloadBudget`) stays here.
+
 ## Runner contract (lifecycle primitives)
 
 `Runner.openSession` provisions only (connect/auth for ssh, pod
