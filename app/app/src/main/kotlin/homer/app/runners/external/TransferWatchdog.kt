@@ -2,6 +2,7 @@ package homer.app.runners.external
 
 import homer.app.exceptions.HomerException
 import homer.app.exceptions.RunnerTransferTimeoutException
+import homer.app.runners.TransferTooLargeException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -42,6 +43,9 @@ internal suspend fun <T> ExternalRunnerDomain.withTransferTimeout(
         // itself (422 containment, 413 size) keeps its own status even past the deadline.
         throw e
     } catch (e: HomerException) {
+        throw e
+    } catch (e: TransferTooLargeException) {
+        // A tar bound the transfer tripped itself, module-local so not a HomerException: 413, not 408.
         throw e
     } catch (e: Throwable) {
         // The caller's own cancellation (disconnect, shutdown) stays a cancellation past the deadline.
