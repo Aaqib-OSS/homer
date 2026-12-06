@@ -23,7 +23,7 @@ class HmacVerifierTest {
                 init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), algorithm))
             }.doFinal(payload)
 
-    private fun verifier(now: Long = 1_700_000_000_000L) = HmacVerifier(clock = { now })
+    private fun verifier(now: Long = 1_700_000_000_000L) = HmacVerifier(nowMs = { now })
 
     @Test
     fun `accepts Vikunja-style request`() {
@@ -178,7 +178,7 @@ class HmacVerifierTest {
                 "Stripe-Signature" to sig,
                 "Stripe-Signature-Timestamp" to tsSec.toString(),
             )
-        val v = HmacVerifier(clock = { tsSec * 1000 + 60_000 })
+        val v = HmacVerifier(nowMs = { tsSec * 1000 + 60_000 })
         val result =
             v.verify(
                 keys = mapOf("stripe" to cfg),
@@ -205,7 +205,7 @@ class HmacVerifierTest {
                 payloadTemplate = "{{timestamp}}.{{body}}",
                 replayToleranceSec = 60,
             )
-        val v = HmacVerifier(clock = { tsSec * 1000 + 120_000 }) // 2 min late
+        val v = HmacVerifier(nowMs = { tsSec * 1000 + 120_000 }) // 2 min late
         val result =
             v.verify(
                 keys = mapOf("k" to cfg),
@@ -285,7 +285,7 @@ class HmacVerifierTest {
                 payloadTemplate = "{{timestamp}}.{{body}}",
                 replayToleranceSec = 60,
             )
-        val v = HmacVerifier(clock = { tsSec * 1000 + 1_000 }, replayCache = HmacReplayCache(clock = { tsSec * 1000 + 1_000 }))
+        val v = HmacVerifier(nowMs = { tsSec * 1000 + 1_000 }, replayCache = HmacReplayCache(nowMs = { tsSec * 1000 + 1_000 }))
         val headers = mapOf("X-Sig" to sig, "X-Ts" to tsSec.toString())
         val first = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
         val second = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
@@ -311,7 +311,7 @@ class HmacVerifierTest {
                 payloadTemplate = "{{timestamp}}.{{body}}",
                 replayToleranceSec = 60,
             )
-        val v = HmacVerifier(clock = { tsSec * 1000 + 1_000 }, replayCache = HmacReplayCache(clock = { tsSec * 1000 + 1_000 }))
+        val v = HmacVerifier(nowMs = { tsSec * 1000 + 1_000 }, replayCache = HmacReplayCache(nowMs = { tsSec * 1000 + 1_000 }))
 
         fun call(sig: String) =
             v.verify(
@@ -333,7 +333,7 @@ class HmacVerifierTest {
         val secret = "s"
         val sig = hex(sign(secret, "HmacSHA256", body))
         val cfg = HmacKeyConfig(secret = secret, signatureHeader = "X-Sig")
-        val v = HmacVerifier(clock = { 1_700_000_000_000L }, replayCache = HmacReplayCache(clock = { 1_700_000_000_000L }))
+        val v = HmacVerifier(nowMs = { 1_700_000_000_000L }, replayCache = HmacReplayCache(nowMs = { 1_700_000_000_000L }))
         val headers = mapOf("X-Sig" to sig)
         val first = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
         val second = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
@@ -360,7 +360,7 @@ class HmacVerifierTest {
     ): HmacVerifier.Result {
         val sig = hex(sign("k", "HmacSHA256", "$tsHeader.x".toByteArray()))
         val headers = mapOf("X-Sig" to sig, "X-Ts" to tsHeader)
-        return HmacVerifier(clock = { nowMillis }, replayCache = cache)
+        return HmacVerifier(nowMs = { nowMillis }, replayCache = cache)
             .verify(
                 keys = mapOf("k" to timestampedConfig()),
                 method = "POST",
@@ -399,7 +399,7 @@ class HmacVerifierTest {
 
         val sig = hex(sign("k", "HmacSHA256", ".x".toByteArray()))
         val missing =
-            HmacVerifier(clock = { 0L }).verify(
+            HmacVerifier(nowMs = { 0L }).verify(
                 keys = mapOf("k" to timestampedConfig()),
                 method = "POST",
                 path = "/p",
@@ -413,7 +413,7 @@ class HmacVerifierTest {
     fun `a missing timestamp header is rejected`() {
         val sig = hex(sign("k", "HmacSHA256", ".x".toByteArray()))
         val result =
-            HmacVerifier(clock = { 1_700_000_000_000L }).verify(
+            HmacVerifier(nowMs = { 1_700_000_000_000L }).verify(
                 keys = mapOf("k" to timestampedConfig()),
                 method = "POST",
                 path = "/p",
@@ -444,7 +444,7 @@ class HmacVerifierTest {
         val tsSec = 1_700_000_000L
         val verifierNow = tsSec * 1000 + 1_000
         var cacheNow = verifierNow
-        val cache = HmacReplayCache(clock = { cacheNow })
+        val cache = HmacReplayCache(nowMs = { cacheNow })
         val first = verifyTimestamped(tsSec.toString(), verifierNow, cache)
         assertTrue(first is HmacVerifier.Result.Authenticated, "first use should authenticate, got $first")
 

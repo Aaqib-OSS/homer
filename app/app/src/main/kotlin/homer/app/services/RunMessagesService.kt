@@ -23,7 +23,7 @@ class RunMessagesService(
     private val broadcaster: ProcessEventBroadcaster,
     private val config: RunMessagesConfig,
     private val logger: Logger,
-    private val clock: () -> Long = { Clock.System.now().epochSeconds },
+    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
 ) : RunMessageExpiry {
     /** Queues [text] for [processId]; 400 on a blank or over-long text, 409 on an ended run, 429 at the cap. */
     suspend fun send(
@@ -42,7 +42,7 @@ class RunMessagesService(
                 text = text,
                 status = RunMessageStatus.QUEUED,
                 sender = sender,
-                createdAt = clock(),
+                createdAt = nowSec(),
                 deliveredAt = null,
             )
         when (repository.tryInsert(message, config.maxPerRun)) {
@@ -65,7 +65,7 @@ class RunMessagesService(
 
     /** Delivers the run's QUEUED messages, oldest first; each is returned by exactly one call. */
     suspend fun take(processId: Int): List<RunMessage> {
-        val taken = repository.take(processId, clock())
+        val taken = repository.take(processId, nowSec())
         if (taken.isNotEmpty()) logger.info("Delivered {} message(s) to process {}", taken.size, processId)
         taken.forEach { broadcaster.emit(ProcessEvent.MessageDelivered(processId, it.id)) }
         return taken

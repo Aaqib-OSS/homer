@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
  * See ADR-0010.
  */
 class HmacReplayCache(
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
 ) {
     // key -> expiry epoch millis; only validly signed requests reach here (ADR-0010).
@@ -18,7 +18,7 @@ class HmacReplayCache(
         key: String,
         ttlMillis: Long,
     ): Boolean {
-        val now = clock()
+        val now = nowMs()
         val newExpiry = now + ttlMillis
         val existing = seen.putIfAbsent(key, newExpiry)
         if (existing == null) {

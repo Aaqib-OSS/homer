@@ -89,7 +89,7 @@ class RunnerProtocolRoutesTest {
             "workers",
             RunnerConfig.External(token = "workers-token", allowedTags = listOf("linux", "gpu"), maxInstances = 2),
             queue,
-            clock = { now },
+            nowMs = { now },
         )
     private val other = ExternalRunnerDomain("other", RunnerConfig.External(token = "other-token"), queue)
     private val greeter =

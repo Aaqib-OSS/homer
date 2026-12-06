@@ -34,7 +34,7 @@ class KubernetesRunner(
     private val config: RunnerConfig.Kubernetes,
     private val api: CoreV1Api,
     private val execClient: KubernetesExecClient,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
     private val stateSink: RunnerStateSink = RunnerStateSink.NOOP,
     private val tracer: Tracer? = null,
     private val instanceId: String = "",
@@ -65,12 +65,12 @@ class KubernetesRunner(
             // Names the pod in Pod mode and the Job in Job mode, where the Job controller names the pod.
             val name = generatePodName(params.processId)
             val jobName = name.takeIf { config.workload == KubernetesWorkload.Job }
-            val states = RunnerStateEmitter(alias, params.processId, jobName, clock, stateSink)
+            val states = RunnerStateEmitter(alias, params.processId, jobName, nowMs, stateSink)
             val span = openSpan(params, name, jobName)
-            val openStartMs = clock()
+            val openStartMs = nowMs()
             // The pod's creation stamp: provisioning emits it as the runner state's `createdAt`, and
             // the session clamps a skewed `status.startTime` to it (ADR-0108). Read here, once.
-            val podCreatedAtSec = clock() / 1000
+            val podCreatedAtSec = nowMs() / 1000
             val sessionEnv = buildSessionEnv()
             try {
                 val podName =
@@ -80,7 +80,7 @@ class KubernetesRunner(
                         provisionJob(params, jobName, states, podCreatedAtSec)
                     }
                 val shell = newShell(params, podName, states, openStartMs)
-                span?.setAttribute("pod.start_duration_ms", clock() - openStartMs)
+                span?.setAttribute("pod.start_duration_ms", nowMs() - openStartMs)
                 span?.setStatus(StatusCode.OK)
                 newSession(params, podName, jobName, shell, sessionEnv, podCreatedAtSec)
             } catch (e: PodStartupException) {
@@ -288,11 +288,11 @@ class KubernetesRunner(
         timeoutMessage: (Long) -> String,
         block: suspend CoroutineScope.() -> T,
     ): T {
-        val startMs = clock()
+        val startMs = nowMs()
         try {
             return withTimeout(config.podStartTimeoutSeconds.seconds, block)
         } catch (e: TimeoutCancellationException) {
-            startupFailures.failStartup(podName(), states, "PodStartTimeout", timeoutMessage((clock() - startMs) / 1000), cause = e)
+            startupFailures.failStartup(podName(), states, "PodStartTimeout", timeoutMessage((nowMs() - startMs) / 1000), cause = e)
         }
     }
 

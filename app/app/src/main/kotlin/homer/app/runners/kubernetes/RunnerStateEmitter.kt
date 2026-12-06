@@ -15,7 +15,7 @@ internal class RunnerStateEmitter(
     private val alias: String,
     private val processId: Int,
     val jobName: String?,
-    private val clock: () -> Long,
+    private val nowMs: () -> Long,
     private val sink: RunnerStateSink,
 ) {
     suspend fun creating(
@@ -38,7 +38,7 @@ internal class RunnerStateEmitter(
         podName: String,
         createdAtSec: Long,
     ) = emit { prev ->
-        val readyAtSec = clock() / 1000
+        val readyAtSec = nowMs() / 1000
         (prev ?: base(podName, createdAtSec)).copy(
             podPhase = PodPhase.READY,
             readyAt = readyAtSec,
@@ -46,7 +46,7 @@ internal class RunnerStateEmitter(
     }
 
     suspend fun startupFailed(ex: PodStartupException) {
-        val endedAtSec = clock() / 1000
+        val endedAtSec = nowMs() / 1000
         emit { prev ->
             (prev ?: RunnerState(alias = alias, podPhase = PodPhase.FAILED, jobName = jobName)).copy(
                 podPhase = PodPhase.FAILED,
@@ -70,7 +70,7 @@ internal class RunnerStateEmitter(
         (prev ?: base(podName, createdAtSec)).copy(
             termination = termination,
             podPhase = PodPhase.FAILED,
-            endedAt = clock() / 1000,
+            endedAt = nowMs() / 1000,
         )
     }
 

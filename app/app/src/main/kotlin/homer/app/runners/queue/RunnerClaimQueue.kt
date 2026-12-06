@@ -25,7 +25,7 @@ import kotlin.time.Duration
  */
 class RunnerClaimQueue(
     private val maxPending: Int,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
     private val affinityMemory: RunnerAffinityMemory = RunnerAffinityMemory(),
 ) {
     private val mutex = Mutex()
@@ -79,7 +79,7 @@ class RunnerClaimQueue(
     /** Waiters held back by requests that preferred [info]'s instance, captured before it leaves. */
     private fun liftHeldBackWaiters(info: ClaimConsumerInfo): List<Waiter> {
         val departed = info.affinityInstance ?: return emptyList()
-        val now = clock()
+        val now = nowMs()
         return pending
             .filter { it.isPending }
             .flatMap { request ->
@@ -104,7 +104,7 @@ class RunnerClaimQueue(
     suspend fun pendingCount(): Int = mutex.withLock { pending.count { it.isPending } }
 
     /** The clock that stamps [PendingClaim.enqueuedAtMs]; ages must be measured against it. */
-    fun nowMs(): Long = clock()
+    fun nowMs(): Long = nowMs.invoke()
 
     /** Waiting requests, oldest first; the deque is FIFO so its order is enqueue order. */
     suspend fun pendingSnapshot(): List<PendingClaim> =
@@ -203,7 +203,7 @@ class RunnerClaimQueue(
         previous: Waiter?,
     ): ClaimRequest? {
         dropSettled()
-        val now = clock()
+        val now = nowMs()
         val claimable =
             pending.filter {
                 reservedBy[it].let { owner -> owner == null || owner === previous } &&
@@ -267,7 +267,7 @@ class RunnerClaimQueue(
      * request arrives, as before affinity existed.
      */
     private fun affinityWaitMs(consumer: ClaimConsumerInfo): Long? {
-        val now = clock()
+        val now = nowMs()
         val blocked =
             pending.filter { it.isPending && consumer.matches(it.filter) && preferenceBlocks(consumer, it, now) }
         val deadlines = blocked.mapNotNull { it.affinity?.deadlineMs(it.enqueuedAtMs) }
@@ -305,7 +305,7 @@ class RunnerClaimQueue(
      */
     private fun dispatch(request: ClaimRequest): Boolean {
         if (!request.isPending || request in reservedBy) return false
-        val now = clock()
+        val now = nowMs()
         val matching =
             waiters.filter { it.consumer.matches(request.filter) && !preferenceBlocks(it.consumer, request, now) }
         val next =
@@ -325,7 +325,7 @@ class RunnerClaimQueue(
      * Called only when no waiter could be woken, and a woken waiter re-parks rather than claims, so it cannot loop.
      */
     private fun armHeldBackWaiters(request: ClaimRequest) {
-        val now = clock()
+        val now = nowMs()
         waiters
             .filter { it.consumer.matches(request.filter) && preferenceBlocks(it.consumer, request, now) }
             .forEach {
@@ -357,7 +357,7 @@ class RunnerClaimQueue(
         mutex.withLock {
             dropSettled()
             if (pending.size >= maxPending) throw ClaimQueueFullException(maxPending)
-            val request = ClaimRequest(params, filter, clock(), claimAffinity(params, affinity, timeout))
+            val request = ClaimRequest(params, filter, nowMs(), claimAffinity(params, affinity, timeout))
             pending.addLast(request)
             if (!dispatch(request)) armHeldBackWaiters(request)
             request
