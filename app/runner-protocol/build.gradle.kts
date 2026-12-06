@@ -10,10 +10,11 @@ dependencies {
     // The protocol's own JSON and the tar code; nothing here may reach a server-only dependency (ADR-0119).
     implementation(libs.kotlinxSerialization)
     implementation(libs.commonsCompress)
-    // commons-compress's own commons-codec/commons-io, declared here at the versions :app resolves
-    // through kubernetes-client: alone, the module would drag older ones in (ADR-0115).
+    // commons-compress's own commons-codec/commons-io/commons-lang3, declared here at the versions
+    // :app resolves through kubernetes-client: alone, the module would drag older ones in (ADR-0115).
     implementation(libs.commonsCodec)
     implementation(libs.commonsIo)
+    implementation(libs.commonsLang3)
     implementation(libs.slf4jApi)
 
     testImplementation(libs.bundles.testing)

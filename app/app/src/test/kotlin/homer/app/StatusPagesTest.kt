@@ -199,7 +199,7 @@ class StatusPagesTest {
             }
             val resp = client.get("/tar-too-large")
             assertEquals(HttpStatusCode.PayloadTooLarge, resp.status)
-            assertTrue(resp.bodyAsText().contains("Transfer exceeds the limit of 16 bytes"), resp.bodyAsText())
+            assertTrue(resp.bodyAsText().contains("Transfer exceeds the domain limit of 16 bytes"), resp.bodyAsText())
         }
 
     @Test

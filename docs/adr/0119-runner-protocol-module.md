@@ -72,9 +72,9 @@ later rename.
   unambiguous, but a future JPMS migration would need to merge the packages.
 - Bad: the moved code leaves PIT's `:app` scope, so its mutation coverage is no longer measured.
   PIT mutates `:app` alone; extending it is follow-up work, not part of this change.
-- Bad: `RawFileReadRuleTest` scans `:app` main alone, so the `/proc` reads of the moved
-  `ProcessGroupSupport` are no longer checked by it and its allowlist entry was removed with the
-  file. Widening the rule to `:runner-protocol` is follow-up work, not part of this change.
+- Bad: `RawFileReadRuleTest` scanned `:app` main alone when the module moved, so the `/proc` reads
+  of the moved `ProcessGroupSupport` briefly fell outside it. The rule now scans `:runner-protocol`
+  main beside `:app` main, with the allowlist entry for `ProcessGroupSupport.kt` restored.
 - Bad: `ci.yml` packs test results by explicit path, so `:runner-protocol`'s results are not read
   by the `skipped-tests` check yet. Adding the module there is a workflow change and was left out
   of this ticket.

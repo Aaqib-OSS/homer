@@ -8,5 +8,5 @@ package homer.app.runners
 class TransferTooLargeException(
     message: String,
 ) : Exception(message) {
-    constructor(maxBytes: Long) : this("Transfer exceeds the limit of $maxBytes bytes")
+    constructor(maxBytes: Long) : this("Transfer exceeds the domain limit of $maxBytes bytes")
 }

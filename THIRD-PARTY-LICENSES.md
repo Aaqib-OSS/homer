@@ -225,8 +225,6 @@ bundled into the shadow JARs and the backend and runner Docker images.
   - Copyright 2001-2025 The Apache Software Foundation
 - **org.apache.commons:commons-compress** 1.28.0 — https://commons.apache.org/proper/commons-compress/
   - Copyright 2002-2025 The Apache Software Foundation
-- **org.apache.commons:commons-lang3** 3.18.0 — https://commons.apache.org/proper/commons-lang/
-  - Copyright 2001-2025 The Apache Software Foundation
 - **org.apache.commons:commons-lang3** 3.20.0 — https://commons.apache.org/proper/commons-lang/
   - Copyright 2001-2025 The Apache Software Foundation
 - **org.apache.httpcomponents.client5:httpclient5** 5.6.4 — no project URL

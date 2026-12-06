@@ -26,10 +26,11 @@ shadow = "9.6.1"
 cronUtils = "9.2.1"
 clikt = "5.1.0"
 commonsCompress = "1.28.0"
-# commons-compress's own transitive pair, held at the versions the rest of the build resolves
+# commons-compress's own transitives, held at the versions the rest of the build resolves
 # through kubernetes-client, so :runner-protocol's graph matches it (ADR-0115).
 commonsCodec = "1.22.0"
 commonsIo = "2.22.0"
+commonsLang3 = "3.20.0"
 jsonSchemaValidator = "3.0.8"
 ktlintGradle = "14.2.0"
 # ADR-0082 `detekt` check: 2.0 is the first line on the K2 Analysis API, which Kotlin 2.4 needs (W-015).
@@ -101,6 +102,7 @@ clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 commonsCompress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 commonsCodec = { module = "commons-codec:commons-codec", version.ref = "commonsCodec" }
 commonsIo = { module = "commons-io:commons-io", version.ref = "commonsIo" }
+commonsLang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang3" }
 kubernetesClient = { module = "io.kubernetes:client-java", version.ref = "kubernetesClient" }
 bcrypt = { module = "at.favre.lib:bcrypt", version.ref = "bcrypt" }
 mcpKotlinSdkServer = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcpKotlinSdk" }
