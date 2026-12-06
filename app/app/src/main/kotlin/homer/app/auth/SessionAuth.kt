@@ -16,6 +16,7 @@ import io.ktor.server.sessions.get
 import io.ktor.server.sessions.serialization.KotlinxSessionSerializer
 import io.ktor.server.sessions.sessions
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.time.Instant
 
@@ -52,23 +53,66 @@ internal class MultiKeyMacTransformer(
     override fun transformWrite(transportValue: String): String = current.transformWrite(transportValue)
 }
 
+/** The MAC transformer accepting [AuthConfig.Password.sessionSecret] or `sessionSecretPrevious`. See ADR-0011. */
+internal fun multiKeyMacTransformer(scheme: AuthConfig.Password): MultiKeyMacTransformer =
+    MultiKeyMacTransformer(
+        current =
+            SessionTransportTransformerMessageAuthentication(
+                scheme.sessionSecret.toByteArray(Charsets.UTF_8),
+                "HmacSHA256",
+            ),
+        previous =
+            scheme.sessionSecretPrevious?.let { prev ->
+                SessionTransportTransformerMessageAuthentication(
+                    prev.toByteArray(Charsets.UTF_8),
+                    "HmacSHA256",
+                )
+            },
+    )
+
+// One session verdict for the auth provider and the limiter's pre-auth check, so the contract (unexpired,
+// username still configured) cannot drift between the two paths (ADR-0014).
+internal fun sessionUser(
+    session: HomerSession?,
+    scheme: AuthConfig.Password,
+): String? =
+    session
+        ?.takeIf { it.exp > Instant.now().epochSecond && scheme.users.containsKey(it.username) }
+        ?.username
+
+/**
+ * Verifies a password scheme's session cookie without the auth pipeline, so the global limiter can key a
+ * signed-in operator to its own bucket before authentication runs; every other outcome is null, which keys the
+ * request to the shared bucket, never a name the cookie carries (ADR-0014).
+ */
+internal class SessionLimitVerifier(
+    private val scheme: AuthConfig.Password,
+) {
+    private val transformer = multiKeyMacTransformer(scheme)
+
+    /** The cookie the scheme's session is carried in. */
+    val cookieName: String get() = scheme.cookieName
+
+    /** The configured username [cookieValue] verifies to, or null. */
+    fun sessionLimitUser(cookieValue: String?): String? {
+        if (cookieValue.isNullOrEmpty()) return null
+        val payload = transformer.transformRead(cookieValue) ?: return null
+        return sessionUser(decodeSession(payload), scheme)
+    }
+
+    private fun decodeSession(payload: String): HomerSession? =
+        try {
+            Json.decodeFromString(HomerSession.serializer(), payload)
+        } catch (_: SerializationException) {
+            null
+        }
+}
+
 /**
  * Install the `Sessions` plugin for password auth. Must be called BEFORE
  * `install(Authentication)` — Ktor enforces that order at plugin-install time.
  */
 fun Application.installPasswordSessions(scheme: AuthConfig.Password) {
-    val current =
-        SessionTransportTransformerMessageAuthentication(
-            scheme.sessionSecret.toByteArray(Charsets.UTF_8),
-            "HmacSHA256",
-        )
-    val previous =
-        scheme.sessionSecretPrevious?.let { prev ->
-            SessionTransportTransformerMessageAuthentication(
-                prev.toByteArray(Charsets.UTF_8),
-                "HmacSHA256",
-            )
-        }
     install(Sessions) {
         cookie<HomerSession>(scheme.cookieName) {
             cookie.path = "/"
@@ -77,7 +121,7 @@ fun Application.installPasswordSessions(scheme: AuthConfig.Password) {
             cookie.maxAgeInSeconds = scheme.sessionTtlMin.toLong() * 60L
             cookie.extensions["SameSite"] = scheme.cookieSameSite.cookieValue
             serializer = KotlinxSessionSerializer(HomerSession.serializer(), Json)
-            transform(MultiKeyMacTransformer(current, previous))
+            transform(multiKeyMacTransformer(scheme))
         }
     }
 }
@@ -95,6 +139,7 @@ fun AuthenticationConfig.passwordSessionProvider(
         authenticate { context ->
             val call = context.call
             val session = call.sessions.get<HomerSession>()
+            val user = sessionUser(session, scheme)
             if (session == null) {
                 context.challenge("SessionAuth", AuthenticationFailedCause.NoCredentials) { challenge, c ->
                     c.respond(HttpStatusCode.Unauthorized)
@@ -102,14 +147,6 @@ fun AuthenticationConfig.passwordSessionProvider(
                 }
                 return@authenticate
             }
-            if (session.exp <= Instant.now().epochSecond) {
-                context.challenge("SessionAuth", AuthenticationFailedCause.InvalidCredentials) { challenge, c ->
-                    c.respond(HttpStatusCode.Unauthorized)
-                    challenge.complete()
-                }
-                return@authenticate
-            }
-            val user = scheme.users[session.username]
             if (user == null) {
                 context.challenge("SessionAuth", AuthenticationFailedCause.InvalidCredentials) { challenge, c ->
                     c.respond(HttpStatusCode.Unauthorized)
@@ -117,7 +154,7 @@ fun AuthenticationConfig.passwordSessionProvider(
                 }
                 return@authenticate
             }
-            context.principal(UserIdPrincipal("$SESSION_PRINCIPAL_PREFIX${session.username}"))
+            context.principal(UserIdPrincipal("$SESSION_PRINCIPAL_PREFIX$user"))
         }
     }
 }

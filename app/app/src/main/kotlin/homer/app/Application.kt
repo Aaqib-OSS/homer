@@ -29,6 +29,7 @@ import homer.app.services.ContinuationSweepService
 import homer.app.services.CronSchedulerService
 import homer.app.services.DispatchSweepService
 import homer.app.services.MaintenanceModeService
+import homer.app.services.QuestionsService
 import homer.app.services.StartupReconciliation
 import homer.app.services.WorkspacePurgeService
 import homer.app.services.persistence.DatabaseService
@@ -313,8 +314,9 @@ private fun Application.installHttpPlugins(config: AppConfig) {
     // Install StatusPages
     configureStatusPages()
 
-    // Install RateLimit
-    configureRateLimiting(config)
+    // Install RateLimit. Koin is installed by now, so the live run registry is reachable: a verified callback
+    // token keys its run's own bucket, an unverified one the shared one. See ADR-0014.
+    configureRateLimiting(config, get<QuestionsService>()::resolveToken)
 
     // Application-level, installed BEFORE configureAuth: the HMAC body-capture plugin reads the whole body in
     // onCall, before any routing-scoped limit attaches.

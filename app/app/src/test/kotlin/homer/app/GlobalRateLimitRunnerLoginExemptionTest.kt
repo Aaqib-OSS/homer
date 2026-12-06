@@ -1,5 +1,9 @@
 package homer.app
 
+import homer.app.auth.CSRF_HEADER
+import homer.app.auth.HomerSession
+import homer.app.auth.SessionLimitVerifier
+import homer.app.auth.multiKeyMacTransformer
 import homer.app.infra.PasswordVerifier
 import homer.app.infra.WorkspaceConfig
 import homer.app.models.AppConfig
@@ -11,10 +15,12 @@ import homer.app.models.RateLimitConfig
 import homer.app.models.RunnerConfig
 import homer.app.models.RunnerFilter
 import homer.app.models.Server
+import homer.app.models.TokenConfig
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.RunnerSessionParams
 import homer.app.runners.external.ClaimResponse
 import homer.app.runners.external.RegisterInstanceResponse
+import homer.app.services.QuestionsService
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -34,21 +40,24 @@ import io.opentelemetry.context.Context
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import org.koin.ktor.ext.get
 import java.io.File
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Runner-protocol requests with a valid domain token, and `POST /api/v1/auth/login`, leave the unauthenticated global
- * bucket (ADR-0014 amendment 2026-09-30). Every test asserts the denial path (ADR-0047 rule 8): a missing or invalid
- * token gains no domain bucket, a token flood hits its own domain's bucket, and login keeps its own.
+ * Runner-protocol requests with a valid domain token, `POST /api/v1/auth/login`, a verified operator credential and a
+ * signed-in session each leave the unauthenticated global bucket for one of their own (ADR-0014). Every test asserts
+ * the denial path (ADR-0047 rule 8): a missing or invalid credential gains no bucket, and a flood hits its own.
  */
 @ExtendWith(ResetDrainingExtension::class)
 class GlobalRateLimitRunnerLoginExemptionTest {
@@ -264,6 +273,161 @@ class GlobalRateLimitRunnerLoginExemptionTest {
             )
         }
 
+    private val twoOperators =
+        AuthConfig.Bearer(
+            tokens =
+                mapOf(
+                    "alice" to TokenConfig(token = ALICE_TOKEN, role = "admin"),
+                    "bob" to TokenConfig(token = BOB_TOKEN, role = "admin"),
+                ),
+        )
+
+    private suspend fun ApplicationTestBuilder.operatorHeartbeat(token: String): HttpResponse =
+        client.get("/api/v1/heartbeat") { header(HttpHeaders.Authorization, "Bearer $token") }
+
+    private suspend fun ApplicationTestBuilder.whoami(token: String): HttpResponse =
+        client.get("/api/v1/callback/whoami") { header(HomerHeaders.CALLBACK_TOKEN, token) }
+
+    private suspend fun ApplicationTestBuilder.runnerRegister(): HttpResponse =
+        runnerPost("/api/v1/runner/register", WORKERS_TOKEN, """{"name":"host-1","concurrency":1}""")
+
+    /** Starts the test application, so `application { }` has run, without spending a limiter bucket (a probe). */
+    private suspend fun ApplicationTestBuilder.startApp() {
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/livez").status)
+    }
+
+    @Test
+    fun `one principal draining its bucket leaves another principal, a live run and a runner domain served`() =
+        testApplication {
+            lateinit var questions: QuestionsService
+            application {
+                configureServer(config(apiAuth = twoOperators, globalLimit = 2))
+                questions = get<QuestionsService>()
+            }
+            startApp()
+            val runToken = runBlocking { questions.registerProcess(7, "agent-a") }
+
+            // alice's own bucket is exhausted; the denial path is the 429, not a lock-out of the server.
+            repeat(2) { assertEquals(HttpStatusCode.OK, operatorHeartbeat(ALICE_TOKEN).status) }
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                operatorHeartbeat(ALICE_TOKEN).status,
+                "one principal's flood must still be bounded",
+            )
+
+            // bob's bucket, the live run's bucket and the runner domain are all untouched by it.
+            assertEquals(HttpStatusCode.OK, operatorHeartbeat(BOB_TOKEN).status)
+            assertEquals(HttpStatusCode.OK, whoami(runToken).status)
+            assertEquals(HttpStatusCode.Created, runnerRegister().status)
+        }
+
+    @Test
+    fun `one run polling the callback route until 429 leaves a second run and an operator served`() =
+        testApplication {
+            lateinit var questions: QuestionsService
+            application {
+                configureServer(config(apiAuth = twoOperators, globalLimit = 2))
+                questions = get<QuestionsService>()
+            }
+            startApp()
+            val (first, second) = runBlocking { questions.registerProcess(7, "agent-a") to questions.registerProcess(8, "agent-b") }
+
+            repeat(2) { assertEquals(HttpStatusCode.OK, whoami(first).status) }
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                whoami(first).status,
+                "one run's poll flood must still be bounded",
+            )
+
+            // The second run has its own bucket, and operators are served.
+            assertEquals(HttpStatusCode.OK, whoami(second).status)
+            assertEquals(HttpStatusCode.OK, operatorHeartbeat(ALICE_TOKEN).status)
+            // The bearer form keys the same run, not the shared bucket: the first run's bucket is still exhausted.
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                client.get("/api/v1/callback/whoami") { header(HttpHeaders.Authorization, "Bearer $first") }.status,
+                "the bearer form of a live run's token must key the same run",
+            )
+        }
+
+    /** The `name=value` pair the login response set, exactly as a browser would send it back. */
+    private suspend fun ApplicationTestBuilder.loginCookieHeader(): String =
+        login()
+            .headers
+            .getAll(HttpHeaders.SetCookie)!!
+            .first { it.startsWith("${password.cookieName}=") }
+            .substringBefore(';')
+
+    @Test
+    fun `a run presenting a blank callback header with its bearer token keys its own bucket, not the shared one`() =
+        testApplication {
+            lateinit var questions: QuestionsService
+            application {
+                configureServer(config(apiAuth = twoOperators, globalLimit = 3))
+                questions = get<QuestionsService>()
+            }
+            startApp()
+            val runToken = runBlocking { questions.registerProcess(7, "agent-a") }
+
+            // Exactly the request `callbackWhoamiRoutes` answers from the bearer form when the callback header
+            // is blank: the limiter must key it to the run's bucket, the same way the route authenticates it.
+            suspend fun blankHeaderWhoami(): HttpResponse =
+                client.get("/api/v1/callback/whoami") {
+                    header(HomerHeaders.CALLBACK_TOKEN, " ")
+                    header(HttpHeaders.Authorization, "Bearer $runToken")
+                }
+
+            assertEquals(HttpStatusCode.OK, whoami(runToken).status)
+            val first = blankHeaderWhoami()
+            assertEquals(HttpStatusCode.OK, first.status, first.bodyAsText())
+            val second = blankHeaderWhoami()
+            assertEquals(HttpStatusCode.OK, second.status, second.bodyAsText())
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                blankHeaderWhoami().status,
+                "a run's blank-header-plus-bearer request must be shed from its own exhausted bucket",
+            )
+
+            // The shared bucket never saw that flood: an unauthenticated request is still refused by its route
+            // (401), not shed by the shared bucket (429), and an operator is served.
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/heartbeat").status)
+            assertEquals(HttpStatusCode.OK, operatorHeartbeat(ALICE_TOKEN).status)
+        }
+
+    private suspend fun ApplicationTestBuilder.heartbeatWithCookie(cookieHeader: String): HttpResponse =
+        client.get("/api/v1/heartbeat") {
+            header(HttpHeaders.Cookie, cookieHeader)
+            // A session principal is CSRF-guarded on every method (ADR-0016).
+            header(CSRF_HEADER, "1")
+        }
+
+    @Test
+    fun `a signed-in session keys its own bucket while a cookie that does not verify shares the global one`() =
+        testApplication {
+            application { configureServer(config(apiAuth = password, globalLimit = 3, runners = emptyMap())) }
+
+            val cookieHeader = loginCookieHeader()
+            // Tampering the payload after signing leaves the MAC over the original bytes: no session is named.
+            val forged = cookieHeader.replace("carol", "root")
+
+            repeat(3) { assertEquals(HttpStatusCode.Unauthorized, heartbeatWithCookie(forged).status) }
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                heartbeatWithCookie(forged).status,
+                "a cookie that does not verify must ride the bounded shared bucket",
+            )
+
+            // The real session's bucket is untouched by that flood, and is bounded like the global one.
+            repeat(3) {
+                val heartbeat = heartbeatWithCookie(cookieHeader)
+                assertEquals(HttpStatusCode.OK, heartbeat.status, heartbeat.bodyAsText())
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, heartbeatWithCookie(cookieHeader).status)
+
+            // The shared bucket is still the one the flood exhausted: the session refilled nothing.
+            assertEquals(HttpStatusCode.TooManyRequests, client.get("/api/v1/heartbeat").status)
+        }
+
     @Test
     fun `globalRateLimitKey exempts only verified runner paths, mounted POST login and the probes`() {
         val domains = listOf(RunnerDomainToken("workers", WORKERS_TOKEN))
@@ -297,6 +461,51 @@ class GlobalRateLimitRunnerLoginExemptionTest {
     }
 
     @Test
+    fun `globalRateLimitKey resolves a request's credentials in the callback route's precedence`() {
+        val verifier = SessionLimitVerifier(password)
+        // A cookie as the `Sessions` plugin mints one, signed with the scheme's current secret.
+        val cookie =
+            multiKeyMacTransformer(password.copy(sessionSecretPrevious = null))
+                .transformWrite(
+                    Json.encodeToString(HomerSession.serializer(), HomerSession(username = "carol", exp = Instant.now().epochSecond + 600)),
+                )
+        val principals = listOf(PrincipalToken("operator", ALICE_TOKEN))
+        val liveRuns = mapOf(RUN_CALLBACK_TOKEN to 7)
+
+        fun key(
+            bearer: String? = null,
+            callbackToken: String? = null,
+            sessionCookie: String? = null,
+        ) = globalRateLimitKey(
+            HttpMethod.Get,
+            "/api/v1/callback/whoami",
+            null,
+            emptyList(),
+            loginMounted = false,
+            GlobalLimitCredentials(
+                bearerToken = bearer,
+                callbackToken = callbackToken,
+                sessionCookie = sessionCookie,
+                principals = principals,
+                sessionLimit = verifier,
+                callbackProcess = { liveRuns[it] },
+            ),
+        )
+
+        // A blank `X-Homer-Callback-Token` header falls back to the bearer form before the key is chosen, so a
+        // run presenting both keeps its own bucket and an operator presenting both keys its principal's.
+        assertEquals(RunLimitKey(7), key(bearer = RUN_CALLBACK_TOKEN, callbackToken = RUN_CALLBACK_TOKEN))
+        assertEquals(PrincipalLimitKey("operator"), key(bearer = ALICE_TOKEN, callbackToken = ALICE_TOKEN))
+
+        // Precedence when several credentials verify: the run's token wins over the bearer principal, the
+        // bearer principal over the session — the same order `callbackWhoamiRoutes` reads them in.
+        assertEquals(RunLimitKey(7), key(bearer = ALICE_TOKEN, callbackToken = RUN_CALLBACK_TOKEN))
+        assertEquals(RunLimitKey(7), key(callbackToken = RUN_CALLBACK_TOKEN, sessionCookie = cookie))
+        assertEquals(PrincipalLimitKey("operator"), key(bearer = ALICE_TOKEN, sessionCookie = cookie))
+        assertEquals(RunLimitKey(7), key(bearer = ALICE_TOKEN, callbackToken = RUN_CALLBACK_TOKEN, sessionCookie = cookie))
+    }
+
+    @Test
     fun `the domain bucket scales with the configured slots and saturates instead of overflowing`() {
         val defaults = RunnerConfig.External(token = WORKERS_TOKEN)
         assertEquals(32 * 16 * RUNNER_SLOT_REQUESTS_PER_MINUTE, runnerDomainRateLimit(defaults))
@@ -308,5 +517,8 @@ class GlobalRateLimitRunnerLoginExemptionTest {
         /** At the 32-character floor `validateRunnerDomainTokenStrength` enforces at boot. */
         const val WORKERS_TOKEN = "workers-token-0123456789abcdef01"
         const val OTHER_TOKEN = "other-token-0123456789abcdef0123"
+        const val ALICE_TOKEN = "alice-token-0123456789abcdef012345"
+        const val BOB_TOKEN = "bob-token-0123456789abcdef01234567"
+        const val RUN_CALLBACK_TOKEN = "run-callback-token-0123456789abcdef"
     }
 }
