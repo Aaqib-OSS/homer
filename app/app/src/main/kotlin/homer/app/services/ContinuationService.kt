@@ -97,7 +97,9 @@ internal class ContinuationService(
         resumeParam: String,
         params: Map<String, String>,
         ttlSec: Int?,
-    ): Unit = gate.validate(processManager.getProcessInfo(originProcessId), originProcessId, target, resumeParam, params, ttlSec)
+    ) {
+        gate.check(originProcessId, target, resumeParam, params, ttlSec)
+    }
 
     suspend fun create(
         originProcessId: Int,
@@ -110,7 +112,7 @@ internal class ContinuationService(
     ): Int {
         val continuation =
             gate
-                .pendingContinuation(processManager.getProcessInfo(originProcessId), originProcessId, target, params, resumeParam, ttlSec)
+                .pendingContinuation(originProcessId, target, params, resumeParam, ttlSec)
                 .copy(watchedProcessId = watchedProcessId, resultTransformer = resultTransformer)
         val id =
             repository.create(continuation, tuning.dispatch.maxPending)
@@ -141,7 +143,6 @@ internal class ContinuationService(
         ttlSec: Int?,
     ): Unit =
         gate.validateJoin(
-            processManager.getProcessInfo(originProcessId),
             originProcessId,
             target,
             subAgents,
@@ -164,7 +165,7 @@ internal class ContinuationService(
     ): Int {
         val continuation =
             gate
-                .pendingContinuation(processManager.getProcessInfo(originProcessId), originProcessId, target, params, resumeParam, ttlSec)
+                .pendingContinuation(originProcessId, target, params, resumeParam, ttlSec)
                 .copy(kind = ContinuationKind.JOIN, watches = watches)
         val id =
             repository.createJoin(continuation, watches, tuning.dispatch.maxPending)

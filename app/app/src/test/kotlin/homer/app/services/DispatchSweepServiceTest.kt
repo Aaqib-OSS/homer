@@ -23,11 +23,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DispatchSweepServiceTest {
-    private val dispatchService = mockk<DispatchRecordService>(relaxed = true)
+    private val recordService = mockk<DispatchRecordService>(relaxed = true)
 
     private fun service(intervalSec: Int = 1) =
         DispatchSweepService(
-            dispatchService = dispatchService,
+            recordService = recordService,
             intervalSec = intervalSec,
             logger = TestFixtures.mockLogger(),
         )
@@ -40,20 +40,20 @@ class DispatchSweepServiceTest {
 
             // One full interval passes → exactly one sweep
             advanceTimeBy(1_001L)
-            coVerify(exactly = 1) { dispatchService.sweepExpired() }
+            coVerify(exactly = 1) { recordService.sweepExpired() }
 
             // Cancel the loop
             svc.stop()
 
             // Advance several more intervals — no additional calls expected
             advanceTimeBy(5_000L)
-            coVerify(exactly = 1) { dispatchService.sweepExpired() }
+            coVerify(exactly = 1) { recordService.sweepExpired() }
         }
 
     @Test
     fun `loop survives a sweepExpired exception and continues on the next tick`() =
         runTest {
-            coEvery { dispatchService.sweepExpired() } throws RuntimeException("boom")
+            coEvery { recordService.sweepExpired() } throws RuntimeException("boom")
 
             val svc = service(intervalSec = 1)
             svc.start(backgroundScope)
@@ -62,7 +62,7 @@ class DispatchSweepServiceTest {
             // proving the catch block kept the while-isActive loop alive.
             advanceTimeBy(2_500L)
 
-            coVerify(atLeast = 2) { dispatchService.sweepExpired() }
+            coVerify(atLeast = 2) { recordService.sweepExpired() }
         }
 
     @Test
@@ -73,8 +73,8 @@ class DispatchSweepServiceTest {
             advanceTimeBy(1_001L)
 
             coVerifyOrder {
-                dispatchService.sweepExpired()
-                dispatchService.pruneSettled()
+                recordService.sweepExpired()
+                recordService.pruneSettled()
             }
         }
 

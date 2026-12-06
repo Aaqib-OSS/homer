@@ -13,6 +13,7 @@ import homer.app.models.DispatchConfig
 import homer.app.models.Param
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -25,6 +26,7 @@ class ContinuationRegistrationGateTest {
     private val questions = mockk<QuestionsService>()
     private val agents = mockk<AgentsService>()
     private val authorizer = mockk<Authorizer>()
+    private val processManager = mockk<ProcessManager>()
 
     private val logger = LoggerFactory.getLogger("t")
 
@@ -37,13 +39,26 @@ class ContinuationRegistrationGateTest {
     private fun gate(
         resolver: AgentInputResolver = mockk(relaxed = true),
         config: DispatchConfig = DispatchConfig(),
-    ) = ContinuationRegistrationGate(questions, agents, authorizer, resolver, logger, ContinuationTuning(config, { 1000L }))
+    ) = ContinuationRegistrationGate(
+        DispatchTargetGate(authorizer, agents, resolver, processManager, logger),
+        questions,
+        agents,
+        authorizer,
+        ContinuationTuning(config, { 1000L }),
+    )
 
-    /** A live origin registered as `asker`, and `h` as an authorized, dispatchable target. */
-    private fun registered(target: Agent = this.target) {
+    /**
+     * A live origin registered as `asker`, with [origin] as the row the shared gate reads, and `h` as an
+     * authorized, dispatchable target.
+     */
+    private fun registered(
+        target: Agent = this.target,
+        origin: ProcessInfo? = null,
+    ) {
         every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
         every { authorizer.canDispatchHop(null, "asker", "h") } returns true
         every { agents.agents } returns mapOf("h" to target)
+        coEvery { processManager.getProcessInfo(7) } returns origin
     }
 
     @Test
@@ -52,7 +67,7 @@ class ContinuationRegistrationGateTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = true)
 
             assertFailsWith<QuestionsClosedForProcessException> {
-                gate().validate(null, 7, "h", "resume", emptyMap(), null)
+                gate().check(7, "h", "resume", emptyMap(), null)
             }
         }
 
@@ -64,7 +79,7 @@ class ContinuationRegistrationGateTest {
             every { authorizer.canDispatchHop(null, "asker", "h") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                gate().validate(null, 7, "h", "resume", emptyMap(), null)
+                gate().check(7, "h", "resume", emptyMap(), null)
             }
         }
 
@@ -74,7 +89,7 @@ class ContinuationRegistrationGateTest {
             registered(target.copy(dispatch = null))
 
             assertFailsWith<AgentNotDispatchableException> {
-                gate().validate(null, 7, "h", "resume", emptyMap(), null)
+                gate().check(7, "h", "resume", emptyMap(), null)
             }
         }
 
@@ -87,7 +102,7 @@ class ContinuationRegistrationGateTest {
 
             val refused =
                 assertFailsWith<ValidationException> {
-                    gate(AgentInputResolver()).validate(null, 7, "h", "resume", mapOf("other" to "x"), null)
+                    gate(AgentInputResolver()).check(7, "h", "resume", mapOf("other" to "x"), null)
                 }
             assertEquals("params", refused.field)
         }
@@ -97,12 +112,12 @@ class ContinuationRegistrationGateTest {
         runTest {
             registered()
 
-            val zero = assertFailsWith<ValidationException> { gate().validate(null, 7, "h", "resume", emptyMap(), 0) }
+            val zero = assertFailsWith<ValidationException> { gate().check(7, "h", "resume", emptyMap(), 0) }
             assertEquals("ttlSec", zero.field)
 
             // No caller ttl falls back to the configured default, which is positive.
-            gate().validate(null, 7, "h", "resume", emptyMap(), null)
-            gate().validate(null, 7, "h", "resume", emptyMap(), 1)
+            gate().check(7, "h", "resume", emptyMap(), null)
+            gate().check(7, "h", "resume", emptyMap(), 1)
         }
 
     @Test
@@ -110,14 +125,14 @@ class ContinuationRegistrationGateTest {
         runTest {
             registered()
 
-            val empty = assertFailsWith<ValidationException> { gate().validateJoin(null, 7, "h", emptyList(), "resume", emptyMap(), null) }
+            val empty = assertFailsWith<ValidationException> { gate().validateJoin(7, "h", emptyList(), "resume", emptyMap(), null) }
             assertEquals("subs", empty.field)
 
             val over =
                 assertFailsWith<ValidationException> {
                     gate(
                         config = DispatchConfig(maxJoinSubs = 2),
-                    ).validateJoin(null, 7, "h", listOf("h", "h", "h"), "resume", emptyMap(), null)
+                    ).validateJoin(7, "h", listOf("h", "h", "h"), "resume", emptyMap(), null)
                 }
             assertEquals("subs", over.field)
         }
@@ -131,7 +146,7 @@ class ContinuationRegistrationGateTest {
             every { authorizer.canDispatchHop(null, "asker", "other") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                gate().validateJoin(null, 7, "h", listOf("h", "other"), "resume", emptyMap(), null)
+                gate().validateJoin(7, "h", listOf("h", "other"), "resume", emptyMap(), null)
             }
         }
 
@@ -140,12 +155,13 @@ class ContinuationRegistrationGateTest {
     @Test
     fun `pendingContinuation snapshots the target's secret flags and counts the ttl from now`() =
         runTest {
-            registered()
+            registered(
+                origin = ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker", owner = "alice"),
+            )
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns true
 
             val row =
                 gate(config = DispatchConfig(defaultTtlSec = 60)).pendingContinuation(
-                    origin = ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker", owner = "alice"),
                     originProcessId = 7,
                     target = "h",
                     params = emptyMap(),

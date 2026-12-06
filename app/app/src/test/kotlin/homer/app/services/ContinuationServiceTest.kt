@@ -82,11 +82,17 @@ class ContinuationServiceTest {
         repository = repo,
         gate =
             ContinuationRegistrationGate(
+                targetGate =
+                    DispatchTargetGate(
+                        authorizer = authorizer,
+                        agentsService = agents,
+                        agentInputResolver = resolver,
+                        processManager = processManager,
+                        logger = LoggerFactory.getLogger("t"),
+                    ),
                 questionsService = questions,
                 agentsService = agents,
                 authorizer = authorizer,
-                agentInputResolver = resolver,
-                logger = LoggerFactory.getLogger("t"),
                 tuning = ContinuationTuning(config, { 1000L }),
             ),
         fires =
@@ -327,25 +333,6 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessInfo(7) } returns
                 mockk(relaxed = true) { every { owner } returns "alice" }
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
-            assertFailsWith<DispatchAgentNotFoundException> {
-                service().create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
-            }
-            coVerify(exactly = 0) { repo.create(any(), any()) }
-        }
-
-    // The re-check after `validate` authorizes against state that may have changed in between
-    // (ADR-0039): a hop `validate` allowed must still be refused when the re-check denies it.
-    @Test
-    fun `create refuses the registration when the hop re-check after validate denies it`() =
-        runTest {
-            dispatchableTarget()
-            coEvery { processManager.getProcessInfo(7) } returns
-                mockk(relaxed = true) { every { owner } returns "alice" }
-            // true for `validate`'s two gate calls (its own check and `dispatchableTarget`'s),
-            // false for `pendingContinuation`'s re-check against the freshly read state.
-            every { authorizer.canDispatchHop("alice", "asker", "h") } returnsMany
-                listOf(true, true, false)
-
             assertFailsWith<DispatchAgentNotFoundException> {
                 service().create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
             }

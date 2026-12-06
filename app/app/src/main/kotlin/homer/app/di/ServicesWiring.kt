@@ -209,7 +209,7 @@ internal val servicesModule =
 
         single {
             DispatchSweepService(
-                dispatchService = get<DispatchRecordService>(),
+                recordService = get<DispatchRecordService>(),
                 intervalSec = get<AppConfig>().server.dispatch.sweepIntervalSec,
                 logger = get { parametersOf("homer.app.services.DispatchSweepService") },
             )
@@ -330,11 +330,10 @@ internal val servicesModule =
 /** The [ContinuationRegistrationGate] the registration and join paths share (ADR-0023, ADR-0026). */
 internal fun Scope.buildContinuationRegistrationGate(): ContinuationRegistrationGate =
     ContinuationRegistrationGate(
+        targetGate = get(),
         questionsService = get(),
         agentsService = get(),
         authorizer = get(),
-        agentInputResolver = get(),
-        logger = get { parametersOf("homer.app.services.ContinuationRegistrationGate") },
         tuning = get(),
     )
 

@@ -1,7 +1,6 @@
 package homer.app.di
 
 import homer.app.config.DispatchTuning
-import homer.app.models.AppConfig
 import homer.app.services.DerivedRunStarter
 import homer.app.services.DispatchGroupService
 import homer.app.services.DispatchRecordService

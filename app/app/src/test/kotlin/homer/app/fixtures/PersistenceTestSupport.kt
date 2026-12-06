@@ -220,11 +220,10 @@ object PersistenceTestSupport {
             repository = repository,
             gate =
                 ContinuationRegistrationGate(
+                    DispatchTargetGate(authorizer, agentsService, inputResolver, processManager, logger),
                     questionsService,
                     agentsService,
                     authorizer,
-                    inputResolver,
-                    logger,
                     ContinuationTuning(config, nowSec),
                 ),
             fires =
