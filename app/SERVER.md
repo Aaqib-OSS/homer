@@ -498,7 +498,7 @@ server:
 |-------|------|----------|---------|-------------|
 | `port` | `Int` | No | `8080` | HTTP server port |
 | `apiAuth` | `AuthConfig` | **Yes** | — | API authentication configuration. Omitting it is a **startup error** — running without auth requires the explicit `!<unsecured>` opt-in. See [ADR-0036](../docs/adr/0036-explicit-api-auth-opt-in.md). |
-| `rateLimit` | `RateLimitConfig` | No | `{limit=1000, refillPeriod=60}` | Global API rate limiting: a server-wide ceiling, one bucket shared by every request; the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes)), and `POST /api/v1/auth/login` and runner requests use their own buckets; the same size also caps all logins together, and all runner requests without a valid domain token together (see [Rate Limiting](#rate-limiting)) |
+| `rateLimit` | `RateLimitConfig` | No | `{limit=1000, refillPeriod=60}` | Global API rate limiting: a server-wide ceiling, one bucket shared by every request that presents no verified credential; the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes)), `POST /api/v1/auth/login` and runner requests use their own buckets, and a request presenting a credential that verifies — an operator token, a signed-in session or a live run's callback token — gets a bucket of its own; `limit` sizes each of those buckets (see [Rate Limiting](#rate-limiting)) |
 | `perCallerRateLimit` | `RateLimitConfig` | No | `{limit=300, refillPeriod=60}` | Per-caller rate limit on the secured `/api/v1` routes, keyed on the authenticated identity so each token/key/user gets its own bucket. Layered *under* `rateLimit` (both apply). Raise `limit` to effectively disable. See [Rate Limiting](#rate-limiting) and [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md). |
 | `loginRateLimit` | `RateLimitConfig` | No | `{limit=5, refillPeriod=60}` | Stricter per-IP cap on `POST /api/v1/auth/login` to slow brute-force guessing. Keyed on the direct TCP peer — behind a reverse proxy that peer is the proxy, so it becomes one shared bucket for all clients; raise `limit` for a busy multi-user or proxied deployment. See [Rate Limiting](#rate-limiting). |
 | `corsAllowedOrigins` | `List<String>` | No | `[]` | Allowed CORS origins, each `http(s)://host[:port]` with no path and a port of 1–65535 if any (e.g. `["http://console.example.com"]`). An entry may contain `@SYSENV:VAR` placeholders, resolved at startup like the auth secrets, so the console's port can come from the environment: `"http://localhost:@SYSENV:FRONTEND_PORT"`. An unset variable, or an entry that does not resolve to an origin, is a **startup error**. Unlike `globalEnv`, a placeholder here does not mark the value secret. Empty list = any host **without** credential reflection (development default; a `*` response can never carry cookies). Pinned origins enable credentialed CORS. Under a `Password` (cookie) auth scheme an empty list is a **startup error** — cookie auth needs credentialed CORS, so explicit origins are required. See [ADR-0016](../docs/adr/0016-cookie-auth-csrf-protection.md). |
@@ -917,7 +917,8 @@ health checking:
 
 Both probes are **exempt from every rate limiter** — the global
 [`rateLimit`](#rate-limiting) bucket and the per-caller one — and never answer
-`429`. The global bucket is unauthenticated and shared by every non-probe request, so
+`429`. The global bucket is reachable unauthenticated and shared by every request that
+presents no verified credential, so
 without the exemption any client able to reach the port could drain it and turn
 `/livez` into a `429`, which the kubelet reads as a liveness failure and answers
 by restarting the pod and killing every in-flight run. With the exemption the
@@ -1645,12 +1646,13 @@ server:
 
 ### Behavior
 
-- Rate limiting is applied globally to all API endpoints, through **one bucket shared by every request** (it is not keyed on caller or path), including `401`s and `404`s, with three exceptions:
+- Rate limiting is applied globally to all API endpoints, through **one bucket shared by every request that presents no verified credential** (it is not keyed on path), including `401`s and `404`s, with four exceptions:
   - the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes));
   - `POST /api/v1/auth/login`, when a `password` scheme mounts it, uses an aggregate login bucket of its own instead, the same size as `rateLimit` (see [Login rate limiting](#login-rate-limiting));
-  - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting)).
+  - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting));
+  - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a signed-in session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own.
 
-  So a client draining the global bucket cannot stall run pickup or lock operators out of login, and a runner-protocol flood without a valid token cannot drain the global bucket. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
+  So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a signed-in operator or a live run; a runner-protocol flood without a valid token cannot drain the bucket operator traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
 - When the limit is exceeded, the server responds with **`429 Too Many Requests`** and no response body
 - The bucket refills fully after each `refillPeriod` interval
 
@@ -1689,6 +1691,12 @@ server:
   - Bearer → the token's config-map name.
   - HMAC → `hmac:<keyId>`.
   - Password/session → `session:<username>`.
+- **Distinct from the global limiter's identity buckets.** A verified operator
+  token, a signed-in session and a live run's callback token each get a bucket of
+  their own in the *global* limiter too, sized by `rateLimit` (see
+  [Behavior](#behavior)). This is the second, narrower ceiling the same secured
+  routes are subject to, keyed on the same identity; raising one `limit` does not
+  raise the other.
 - **Unsecured mode (`apiAuth: Unsecured`).** There is no principal, so the key
   falls back to the direct TCP peer (`local.remoteHost`). `X-Forwarded-For` is
   **not** trusted — same stance as the login limiter (see
