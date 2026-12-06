@@ -1652,17 +1652,17 @@ server:
   - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting));
   - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a signed-in session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own.
 
-  So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a signed-in operator or a live run; a runner-protocol flood without a valid token cannot drain the bucket operator traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
+  So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a signed-in operator or a live run; a runner-protocol flood without a valid token stays in the shared bucket and cannot drain the buckets operator and live-run traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
 - When the limit is exceeded, the server responds with **`429 Too Many Requests`** and no response body
 - The bucket refills fully after each `refillPeriod` interval
 
 ### Per-caller rate limiting
 
-`rateLimit` alone is a single bucket shared by every non-probe request, so one noisy caller
-can consume the whole budget and starve everyone else. `perCallerRateLimit`
-adds a *second*, per-identity bucket on the secured `/api/v1` routes. The two
-limiters are layered — secured routes are subject to **both** the global
-ceiling and the per-caller limit.
+`rateLimit` alone is a shared bucket for every request that presents no verified
+credential, so one noisy caller can consume the whole budget and starve everyone
+else. `perCallerRateLimit` adds a *second*, per-identity bucket on the secured
+`/api/v1` routes. The two limiters are layered — secured routes are subject to
+**both** the global ceiling and the per-caller limit.
 
 ```yaml
 server:
@@ -1755,14 +1755,16 @@ server:
 ### Runner rate limiting
 
 Requests under `/api/v1/runner/` whose domain token verifies (the same
-constant-time match the routes use) skip the global bucket and draw from a
+constant-time match the routes use) skip the shared bucket and draw from a
 bucket of their domain's own, so an unauthenticated flood cannot stall run
 pickup or let a healthy instance miss its heartbeat. A request with a missing
 or invalid token is refused `401` and draws from one aggregate unverified-runner
 bucket, the size of `rateLimit`, shared by every such request and answering
-`429` once spent; it never draws from the global bucket operator requests use.
-A domain token exempts runner routes only; on an operator route it is
-unauthenticated traffic like any other.
+`429` once spent; it never draws from the shared bucket, nor from the bucket a
+verified operator's credential earns. Like the per-principal and per-run
+buckets, it is one of the additional buckets the global limiter holds, each
+sized by `rateLimit`. A domain token exempts runner routes only; on an operator
+route it is unauthenticated traffic like any other.
 
 - **Size.** `maxInstances × maxConcurrencyPerInstance × 1000` requests per 60 s
   (512 000 at the defaults), not configurable. An idle claim slot polls 2 times
