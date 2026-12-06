@@ -25,8 +25,10 @@ import homer.app.services.LangGraphRunStatusService
 import homer.app.services.LlmEventStreamService
 import homer.app.services.LogTailService
 import homer.app.services.MaintenanceModeService
+import homer.app.services.MaintenanceModeTuning
 import homer.app.services.McpToolFactory
 import homer.app.services.ProcessGraphInspectRunner
+import homer.app.services.QuestionWaitPolicy
 import homer.app.services.QuestionsMcpToolFactory
 import homer.app.services.QuestionsService
 import homer.app.services.ResultTokenService
@@ -131,7 +133,7 @@ internal val servicesModule =
                 logger = get { parametersOf("homer.app.services.MaintenanceModeService") },
                 // The one shutdown flag: a start during the drain is refused (or admitted from a
                 // live parent) instead of parked. See ADR-0102.
-                isDraining = homer.app.isDraining::get,
+                tuning = MaintenanceModeTuning(isDraining = homer.app.isDraining::get),
             )
         }
 
@@ -234,11 +236,11 @@ internal val servicesModule =
         single {
             QuestionsMcpToolFactory(
                 questionsService = get(),
-                questionsConfig = get<AppConfig>().server.questions,
                 dispatchService = get(),
                 dispatchGroupService = get(),
                 runMessagesService = get(),
                 logger = get { parametersOf("homer.app.services.QuestionsMcpToolFactory") },
+                waitPolicy = QuestionWaitPolicy(get<AppConfig>().server.questions.maxWaitSec),
             )
         }
 

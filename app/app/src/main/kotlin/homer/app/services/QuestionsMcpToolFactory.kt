@@ -4,7 +4,6 @@ import homer.app.infra.coRunCatching
 import homer.app.infra.runTool
 import homer.app.infra.toolError
 import homer.app.infra.toolResult
-import homer.app.models.QuestionsConfig
 import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -27,18 +26,29 @@ import kotlinx.serialization.json.put
 import org.slf4j.Logger
 
 /**
+ * The ask-and-wait timing of the question tools: how long a caller may hold for an answer, and how
+ * long one await chunk runs before a progress notification resets a client's request timeout. See ADR-0019.
+ */
+internal data class QuestionWaitPolicy(
+    val maxWaitSec: Int,
+    val holdChunkSec: Int = HOLD_CHUNK_SEC,
+) {
+    /** [requested] seconds clamped to 1..[maxWaitSec]; [maxWaitSec] when absent or not a number. */
+    fun ttlSec(requested: Double?): Int = (requested?.toInt() ?: maxWaitSec).coerceIn(1, maxWaitSec)
+}
+
+/**
  * Builds a fresh MCP [Server] per POST to `/mcp/questions`, stateless like [McpToolFactory]: six tools (`ask_user`, `check_answer`,
  * `ask_user_and_wait`, `ask_and_dispatch`, `ask_and_dispatch_group`, `check_messages`) closed over the processId of the caller's
  * `HMR_CALLBACK_TOKEN`. See ADR-0019, ADR-0097 and ADR-0109.
  */
 internal class QuestionsMcpToolFactory(
     private val questionsService: QuestionsService,
-    private val questionsConfig: QuestionsConfig,
     private val dispatchService: DispatchService,
     private val dispatchGroupService: DispatchGroupService,
     private val runMessagesService: RunMessagesService,
     private val logger: Logger,
-    private val holdChunkSec: Int = HOLD_CHUNK_SEC,
+    private val waitPolicy: QuestionWaitPolicy,
 ) {
     fun buildServer(processId: Int): Server {
         val server =
@@ -101,10 +111,10 @@ internal class QuestionsMcpToolFactory(
                 name = "ask_user_and_wait",
                 description =
                     "Ask the human operator a question and block until it is answered, up to ttlSec " +
-                        "seconds (default and cap: ${questionsConfig.maxWaitSec}). If this call times out " +
+                        "seconds (default and cap: ${waitPolicy.maxWaitSec}). If this call times out " +
                         "or fails, the question is NOT lost: call " +
                         "check_answer(questionId, waitSec=$CHECK_MAX_WAIT_SEC) repeatedly to pick up the answer.",
-                inputSchema = questionSchema(ttlCapSec = questionsConfig.maxWaitSec),
+                inputSchema = questionSchema(ttlCapSec = waitPolicy.maxWaitSec),
             ),
         ) { request -> askUserAndWait(this, processId, request) }
 
@@ -201,7 +211,7 @@ internal class QuestionsMcpToolFactory(
             var waitedSec = 0
             var latest = question
             while (latest.status == QuestionsService.QuestionStatus.OPEN && waitedSec < ttlSec) {
-                val chunkSec = minOf(holdChunkSec, ttlSec - waitedSec)
+                val chunkSec = minOf(waitPolicy.holdChunkSec, ttlSec - waitedSec)
                 latest =
                     questionsService.awaitAnswer(question.id, chunkSec)
                         ?: return@runTool toolError("Question ${question.id} not found")
@@ -224,11 +234,10 @@ internal class QuestionsMcpToolFactory(
             }
         }
 
-    /** The request's `ttlSec`, clamped to 1..`maxWaitSec`; `maxWaitSec` when absent or not a number. */
+    /** The request's `ttlSec`, clamped by [QuestionWaitPolicy.ttlSec]. */
     private fun requestedTtlSec(request: CallToolRequest): Int {
         val args = request.arguments ?: JsonObject(emptyMap())
-        return ((args["ttlSec"] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: questionsConfig.maxWaitSec)
-            .coerceIn(1, questionsConfig.maxWaitSec)
+        return waitPolicy.ttlSec((args["ttlSec"] as? JsonPrimitive)?.content?.toDoubleOrNull())
     }
 
     private suspend fun askFromRequest(
@@ -356,9 +365,11 @@ internal class QuestionsMcpToolFactory(
 
     companion object {
         const val CHECK_MAX_WAIT_SEC = 50
-        private const val HOLD_CHUNK_SEC = 15
     }
 }
+
+/** One `ask_user_and_wait` progress chunk: short enough for a client to reset its request timeout (ADR-0019). */
+private const val HOLD_CHUNK_SEC = 15
 
 /** The `check_answer` input: the question id and an optional, clamped hold. */
 private fun checkAnswerSchema(): ToolSchema =

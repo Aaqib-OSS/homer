@@ -20,6 +20,16 @@ import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
 
 /**
+ * Where a resumed tail picks up: the byte [offset] to start reading at, and the already-delivered event
+ * index of the line starting exactly there. A translator that keeps state reads the lines before
+ * [offset] too, never emitting or warning about them (ADR-0074).
+ */
+internal data class LlmResumePoint(
+    val offset: Long,
+    val skipThroughEventIndex: Int = -1,
+)
+
+/**
  * Splits one attempt's artifact into lines without re-reading: [readPos] is how far the file has been
  * read, [lineStart] the position after the last consumed newline. A line longer than
  * [MAX_LINE_BYTES] is dropped whole (ADR-0047 rule 4: the held buffer is per subscriber).
@@ -30,14 +40,11 @@ internal class LlmLineTail(
     private val artifact: LlmArtifact,
     harness: LlmHarness<*>,
     private val logger: Logger,
-    // A translator that keeps state also reads the lines before it, never emitting or warning about them (ADR-0074).
-    private val resumeFrom: Long,
-    // Applies only to the line starting exactly at [resumeFrom]: the resumed line's already-delivered events.
-    private val skipThroughEventIndex: Int,
+    private val resume: LlmResumePoint,
 ) {
     private val translate = harness.translator()
     private val held = ByteArrayOutputStream()
-    private var readPos = if (harness.translatorKeepsState) 0L else resumeFrom
+    private var readPos = if (harness.translatorKeepsState) 0L else resume.offset
     var lineStart = readPos
         private set
 
@@ -100,7 +107,7 @@ internal class LlmLineTail(
     private fun startDroppingLine() {
         held.reset()
         skipping = true
-        if (lineStart < resumeFrom) return
+        if (lineStart < resume.offset) return
         logger.warn(
             "llm stream dropping a line over {} bytes (process {} cmd {} attempt {})",
             MAX_LINE_BYTES,
@@ -110,15 +117,15 @@ internal class LlmLineTail(
         )
     }
 
-    /** Ends the held line at [nextLineStart]; its events are emitted only when it starts at or past [resumeFrom]. */
+    /** Ends the held line at [nextLineStart]; its events are emitted only when it starts at or past the resume point. */
     private suspend fun endLine(
         collector: FlowCollector<LlmStreamEvent>,
         nextLineStart: Long,
     ) {
         val thisLineStart = lineStart
         lineStart = nextLineStart
-        val resumed = thisLineStart >= resumeFrom
-        val skipThrough = if (thisLineStart == resumeFrom) skipThroughEventIndex else -1
+        val resumed = thisLineStart >= resume.offset
+        val skipThrough = if (thisLineStart == resume.offset) resume.skipThroughEventIndex else -1
         val events = if (skipping) emptyList() else translateLine(held.toString(Charsets.UTF_8))
         skipping = false
         held.reset()

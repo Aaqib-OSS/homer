@@ -91,6 +91,23 @@ class MainTest {
     }
 
     @Test
+    fun `run passes the root's config, env file and flags to the debug runner`(
+        @TempDir tempDir: Path,
+    ) {
+        val config = configFile(tempDir)
+        val env = tempDir.resolve("vars.env").also { it.writeText("AGENTDEBUG_MAIN_TEST_TOKEN=s3cr3t\n") }
+
+        val output =
+            capture {
+                AgentdebugCli()
+                    .subcommands(RunSubcommand())
+                    .parse(listOf("--config", config.toString(), "--env", env.toString(), "run", "hello", "--dry-run"))
+            }
+
+        assertContains(output, "[INFO] Agent: hello (1 command)")
+    }
+
+    @Test
     fun `the help has one usage line per registered subcommand and no other`() {
         val cli = agentdebugCli()
 

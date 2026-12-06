@@ -84,15 +84,8 @@ class ProcessManager(
     // No mutex, so a settlement can buffer unapplied, as ADR-0089 accepts. Cleared with the process.
     private val unappliedSettlements = ConcurrentHashMap<Int, MutableMap<LlmAccounting, LlmAccounting>>()
 
-    private val evictedWorkspaceCleanup =
-        EvictedWorkspaceCleanup(
-            workspaceRoot,
-            logger,
-            ::claimWorkspaceDelete,
-            ::settleWorkspaceDelete,
-            ::heldWorkspaceDeletes,
-            ::pendingWorkspaceDeleteCount,
-        )
+    // `this` is the retention records the cleanup's claim protocol needs, by delegation.
+    private val evictedWorkspaceCleanup = EvictedWorkspaceCleanup(workspaceRoot, logger, this)
 
     override suspend fun setCommandArtifacts(
         processId: Int,

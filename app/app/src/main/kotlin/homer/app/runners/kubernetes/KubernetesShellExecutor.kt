@@ -3,6 +3,7 @@ package homer.app.runners.kubernetes
 import homer.app.exceptions.CommandExecutionException
 import homer.app.exceptions.OutputCapExceededException
 import homer.app.exceptions.PodFailedDuringExecutionException
+import homer.app.exceptions.PodStop
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.KillCause
@@ -318,7 +319,7 @@ class KubernetesShellExecutor(
         val t = (if (patient) awaitPodTermination() else readPodTermination(api, namespace, podName)) ?: return
         onTermination(t)
         val snap = PodDiagnostics.tryCollect(api, namespace, podName, t.reason)
-        throw PodFailedDuringExecutionException(t.reason, t.message, snap.events, null, t, t.summary(maxRunSeconds))
+        throw PodFailedDuringExecutionException(t.reason, t.message, snap.events, null, PodStop(t, t.summary(maxRunSeconds)))
     }
 
     /** Re-reads the pod every [stopReasonPollMs] up to [stopReasonBudgetMs] until it reports a stop. */

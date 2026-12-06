@@ -39,13 +39,7 @@ internal fun stepArtifacts(
             artifactsDir = workspace.config.artifacts,
             cmdIndex = index,
             envProvider = { workspace.config.env },
-            secretEnvNames = workspace.config.secretEnvNames,
-            secretRedactor =
-                SecretRedactor.from(
-                    workspace.config.env,
-                    workspace.config.secretEnvNames,
-                    minNeedleLength = SecretRedactor.ARTIFACT_STEM_MIN_NEEDLE_LENGTH,
-                ),
+            secrets = ArtifactStemSecrets.of(workspace.config.env, workspace.config.secretEnvNames),
         )
     // A stem validation failure (its env is attacker-influenced, ADR-0047 rule 2) is rethrown inside
     // the step's try, so the step still gets its row, a closed span and a cleared current command.

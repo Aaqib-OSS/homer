@@ -26,6 +26,15 @@ internal fun interface MaintenanceSlot {
     fun release()
 }
 
+/** The gate's injectable knobs: the scope its release drain runs on, its clock, and the shutdown
+ * drain flag (`homer.app.isDraining`) as a lambda, keeping this Services type off the HTTP layer.
+ * While the flag is set, a non-admitted start is refused, never parked. See ADR-0102. */
+internal data class MaintenanceModeTuning(
+    val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    val now: () -> Long = { Instant.now().epochSecond },
+    val isDraining: () -> Boolean = { false },
+)
+
 /** Admin maintenance mode: the admission gate every non-cron start passes while an operator
  * replaces Homer. Durable flag; held-back starts wait in a bounded FIFO queue released in order,
  * validated at dequeue not enqueue; an admitted start does not park. See [gated], ADR-0092, ADR-0102. */
@@ -34,13 +43,11 @@ internal class MaintenanceModeService(
     private val config: MaintenanceConfig,
     initialEnabled: Boolean,
     private val logger: Logger,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
-    private val now: () -> Long = { Instant.now().epochSecond },
-    // The shutdown drain flag (`homer.app.isDraining`) as a lambda, keeping this Services type off the HTTP
-    // layer. While set, a non-admitted start is refused, never parked. See ADR-0102.
-    isDraining: () -> Boolean = { false },
+    tuning: MaintenanceModeTuning = MaintenanceModeTuning(),
 ) {
-    private val draining = isDraining
+    private val scope = tuning.scope
+    private val now = tuning.now
+    private val draining = tuning.isDraining
 
     /** A parked start: [released] is completed when its turn comes, [done] when it leaves the gate. */
     private class Waiter(

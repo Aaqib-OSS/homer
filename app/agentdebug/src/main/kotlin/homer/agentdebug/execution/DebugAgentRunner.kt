@@ -8,6 +8,7 @@ import homer.agentdebug.stubs.SkipRunnerCmdExecutor
 import homer.app.EnvConstants
 import homer.app.config.ExecutionConfig
 import homer.app.executors.ArtifactNameResolver
+import homer.app.executors.ArtifactStemSecrets
 import homer.app.executors.CommandExecutorFactory
 import homer.app.executors.ExecutionContext
 import homer.app.infra.DefaultTextCompiler
@@ -364,13 +365,7 @@ class DebugAgentRunner(
             artifactsDir = workspace.config.artifacts,
             cmdIndex = i,
             envProvider = { workspace.config.env },
-            secretEnvNames = workspace.config.secretEnvNames,
-            secretRedactor =
-                SecretRedactor.from(
-                    workspace.config.env,
-                    workspace.config.secretEnvNames,
-                    minNeedleLength = SecretRedactor.ARTIFACT_STEM_MIN_NEEDLE_LENGTH,
-                ),
+            secrets = ArtifactStemSecrets.of(workspace.config.env, workspace.config.secretEnvNames),
         )
 
     /** Runs [cmd] while echoing its stdout and stderr files as they grow, then flushes what is left. */

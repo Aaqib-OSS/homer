@@ -12,19 +12,27 @@ import kotlin.io.path.extension
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.readText
 
+/** What one scan walks and how much of a definition it reads: the path and its size cap. */
+internal data class AgentScanConfig(
+    val agentsSearchPath: String,
+    val maxConfigFileBytes: Long,
+)
+
 /**
- * One pass over `agentsSearchPath`: walks it with [AgentDirs] (ADR-0068), reads each definition under
+ * One pass over the config's `agentsSearchPath`: walks it with [AgentDirs] (ADR-0068), reads each definition under
  * the size cap, validates it and claims its name. Each directory isolates its own failure.
  */
 internal class AgentScanner(
-    private val agentsSearchPath: String,
+    config: AgentScanConfig,
     private val logger: Logger,
     private val sysEnvResolver: SysEnvResolver,
     private val sysEnvAllowlist: AgentSysEnvAllowlist,
-    private val maxConfigFileBytes: Long,
     private val validator: AgentDefinitionValidator,
     private val inputChecks: AgentInputChecks,
 ) {
+    private val agentsSearchPath = config.agentsSearchPath
+    private val maxConfigFileBytes = config.maxConfigFileBytes
+
     private val json = Json { ignoreUnknownKeys = true }
 
     fun scan(): AgentScan {
