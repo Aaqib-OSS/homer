@@ -35,40 +35,7 @@ internal class HookFireService(
         val now = nowSec()
         // A replayed row may outlive its target or the owner's grant: both are re-checked on delivery, and a
         // denial settles the hook and starts nothing. A hook is not a dispatch (ADR-0107, ADR-0047 rule 3).
-        val target =
-            when (
-                val check =
-                    derivedRunStarter.checkTarget(
-                        targetAgentName = hook.targetAgentName,
-                        owner = hook.owner,
-                        dispatchingAgent = hook.declaringAgent,
-                        requireOptIn = false,
-                    )
-            ) {
-                is DerivedTargetCheck.Ready -> {
-                    check.agent
-                }
-
-                DerivedTargetCheck.NotLoaded -> {
-                    settle(hook, "Target agent '${hook.targetAgentName}' is not loaded", now)
-                    return
-                }
-
-                DerivedTargetCheck.NotAuthorized -> {
-                    settle(
-                        hook,
-                        "agent '${hook.declaringAgent}' is not authorized to start '${hook.targetAgentName}'",
-                        now,
-                    )
-                    return
-                }
-
-                // Unreachable with `requireOptIn = false`; the gate is exhaustive over the sealed result.
-                DerivedTargetCheck.NotOptedIn -> {
-                    settle(hook, "Target agent '${hook.targetAgentName}' is not an allowed dispatch target", now)
-                    return
-                }
-            }
+        val target = resolveTarget(hook, now) ?: return
         // The depth is read from the triggering run's row, not kept in memory, so a restart cannot
         // reset the chain bound. See ADR-0107.
         val run = runOrNull(hook.processId)
@@ -85,6 +52,30 @@ internal class HookFireService(
             return
         }
         startTarget(hook, target, run, depth, now)
+    }
+
+    /** The target to start, or null after settling the hook with the denial. */
+    private suspend fun resolveTarget(
+        hook: PendingHook,
+        now: Long,
+    ): Agent? {
+        val check =
+            derivedRunStarter.checkTarget(
+                targetAgentName = hook.targetAgentName,
+                owner = hook.owner,
+                dispatchingAgent = hook.declaringAgent,
+                requireOptIn = false,
+            )
+        val denial =
+            when (check) {
+                is DerivedTargetCheck.Ready -> null
+                DerivedTargetCheck.NotLoaded -> "Target agent '${hook.targetAgentName}' is not loaded"
+                DerivedTargetCheck.NotAuthorized -> "agent '${hook.declaringAgent}' is not authorized to start '${hook.targetAgentName}'"
+                DerivedTargetCheck.NotOptedIn -> "Target agent '${hook.targetAgentName}' is not an allowed dispatch target"
+            }
+        if (denial == null) return (check as DerivedTargetCheck.Ready).agent
+        settle(hook, denial, now)
+        return null
     }
 
     /**
