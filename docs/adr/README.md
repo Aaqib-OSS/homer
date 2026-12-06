@@ -209,4 +209,3 @@ Neither key is a status: `status:` stays one of the four values above.
 | [0115](0115-gradle-dependency-verification.md) | Gradle verifies every dependency against committed checksums, and signatures where a key is trusted | accepted |
 | [0116](0116-canary-sweep-route-classification.md) | Every route is classified for the redaction canary sweep, and an exemption is a reasoned claim | accepted |
 | [0117](0117-code-says-what-adrs-say-why.md) | Code says what, ADRs say why | accepted |
-| [0118](0118-time-sources-name-their-unit.md) | Time sources name their unit; elapsed time is measured monotonically | accepted |
