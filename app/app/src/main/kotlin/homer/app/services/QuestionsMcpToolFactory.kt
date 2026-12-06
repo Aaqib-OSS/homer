@@ -34,7 +34,7 @@ import org.slf4j.Logger
 internal class QuestionsMcpToolFactory(
     private val questionsService: QuestionsService,
     private val questionsConfig: QuestionsConfig,
-    private val dispatchService: DispatchService,
+    private val dispatchRecordService: DispatchRecordService,
     private val dispatchGroupService: DispatchGroupService,
     private val runMessagesService: RunMessagesService,
     private val logger: Logger,
@@ -157,7 +157,7 @@ internal class QuestionsMcpToolFactory(
                 "Asked the operator question ${question.id} (status OPEN). Poll with " +
                     "check_answer(questionId=\"${question.id}\", waitSec=$CHECK_MAX_WAIT_SEC) until it is ANSWERED.",
                 question,
-                dispatchService.maskedAnswer(question),
+                dispatchRecordService.maskedAnswer(question),
             )
         }
 
@@ -217,7 +217,7 @@ internal class QuestionsMcpToolFactory(
                         "check_answer(questionId=\"${question.id}\", waitSec=$CHECK_MAX_WAIT_SEC) repeatedly " +
                         "to keep waiting — the question and its eventual answer are not lost.",
                     latest,
-                    dispatchService.maskedAnswer(latest),
+                    dispatchRecordService.maskedAnswer(latest),
                 )
             } else {
                 questionResult(latest)
@@ -276,7 +276,7 @@ internal class QuestionsMcpToolFactory(
     }
 
     private suspend fun questionResult(question: QuestionsService.Question): CallToolResult {
-        val answer = dispatchService.maskedAnswer(question)
+        val answer = dispatchRecordService.maskedAnswer(question)
         return when (question.status) {
             QuestionsService.QuestionStatus.ANSWERED -> {
                 questionToolResult("The operator answered question ${question.id}: $answer", question, answer)
@@ -321,7 +321,7 @@ internal class QuestionsMcpToolFactory(
                     .orEmpty()
             val params = args.stringParams()
             val ttlSec = args.ttlSecArg()
-            val result = dispatchService.create(processId, text, options, agent, answerParam, params, ttlSec)
+            val result = dispatchRecordService.create(processId, text, options, agent, answerParam, params, ttlSec)
             CallToolResult(
                 content =
                     listOf(
@@ -339,7 +339,7 @@ internal class QuestionsMcpToolFactory(
         }
 
     /** A tool result whose structured content is [question]'s id, status and [answer], the value the caller
-     * already took from `DispatchService.maskedAnswer` — a dispatch-bound answer is the target's secret input. */
+     * already took from `DispatchRecordService.maskedAnswer` — a dispatch-bound answer is the target's secret input. */
     private fun questionToolResult(
         text: String,
         question: QuestionsService.Question,

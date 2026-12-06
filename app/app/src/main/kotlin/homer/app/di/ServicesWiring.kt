@@ -1,5 +1,7 @@
 package homer.app.di
 
+import homer.app.config.ContinuationTuning
+import homer.app.config.DispatchTuning
 import homer.app.executors.llm.ClaudeHarness
 import homer.app.executors.llm.CodexHarness
 import homer.app.executors.llm.OpencodeHarness
@@ -15,9 +17,14 @@ import homer.app.runners.local.LocalRunner
 import homer.app.services.AgentFilesService
 import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
+import homer.app.services.ContinuationFireService
+import homer.app.services.ContinuationRegistrationGate
+import homer.app.services.ContinuationResultReader
 import homer.app.services.ContinuationService
+import homer.app.services.ContinuationStartService
 import homer.app.services.ContinuationSweepService
 import homer.app.services.CronSchedulerService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchSweepService
 import homer.app.services.GraphInspectRunner
 import homer.app.services.LangGraphInspectService
@@ -35,6 +42,7 @@ import homer.app.services.StartupReconciliation
 import homer.app.services.WorkspacePurgeService
 import homer.app.services.persistence.ServerMetaRepository
 import org.koin.core.parameter.parametersOf
+import org.koin.core.scope.Scope
 import org.koin.dsl.module
 import kotlin.io.path.Path
 
@@ -180,32 +188,56 @@ internal val servicesModule =
             )
         }
 
+        single {
+            DispatchTuning(
+                dispatch = get<AppConfig>().server.dispatch,
+                questions = get<AppConfig>().server.questions,
+            )
+        }
+
+        single { ContinuationTuning(dispatch = get<AppConfig>().server.dispatch) }
+
+        single { buildDispatchTargetGate() }
+
+        single { buildDerivedRunStarter() }
+
+        single { buildDispatchRecordService() }
+
         single { buildDispatchGroupService() }
 
         single { buildDispatchService() }
 
         single {
             DispatchSweepService(
-                dispatchService = get(),
+                dispatchService = get<DispatchRecordService>(),
                 intervalSec = get<AppConfig>().server.dispatch.sweepIntervalSec,
                 logger = get { parametersOf("homer.app.services.DispatchSweepService") },
             )
         }
 
+        single { buildContinuationRegistrationGate() }
+
+        single { buildContinuationResultReader() }
+
+        single { buildContinuationFireService() }
+
         single {
             ContinuationService(
                 repository = get(),
-                questionsService = get(),
-                agentsService = get(),
-                authorizer = get(),
-                agentRunStarter = get(),
-                agentInputResolver = get(),
+                gate = get(),
+                fires = get(),
                 processManager = get(),
-                dispatchService = get(),
-                resultTokenService = get(),
                 logger = get { parametersOf("homer.app.services.ContinuationService") },
-                config = get<AppConfig>().server.dispatch,
-                fileOperations = get(),
+                tuning = get(),
+            )
+        }
+
+        single {
+            ContinuationStartService(
+                continuations = get(),
+                dispatchService = get(),
+                processManager = get(),
+                logger = get { parametersOf("homer.app.services.ContinuationStartService") },
             )
         }
 
@@ -235,7 +267,7 @@ internal val servicesModule =
             QuestionsMcpToolFactory(
                 questionsService = get(),
                 questionsConfig = get<AppConfig>().server.questions,
-                dispatchService = get(),
+                dispatchRecordService = get(),
                 dispatchGroupService = get(),
                 runMessagesService = get(),
                 logger = get { parametersOf("homer.app.services.QuestionsMcpToolFactory") },
@@ -294,3 +326,33 @@ internal val servicesModule =
             )
         }
     }
+
+/** The [ContinuationRegistrationGate] the registration and join paths share (ADR-0023, ADR-0026). */
+internal fun Scope.buildContinuationRegistrationGate(): ContinuationRegistrationGate =
+    ContinuationRegistrationGate(
+        questionsService = get(),
+        agentsService = get(),
+        authorizer = get(),
+        agentInputResolver = get(),
+        logger = get { parametersOf("homer.app.services.ContinuationRegistrationGate") },
+        tuning = get(),
+    )
+
+/** The [ContinuationResultReader] turning a watched run's result into a resume payload. ADR-0025. */
+internal fun Scope.buildContinuationResultReader(): ContinuationResultReader =
+    ContinuationResultReader(
+        processManager = get(),
+        resultTokenService = get(),
+        logger = get { parametersOf("homer.app.services.ContinuationResultReader") },
+        fileOperations = get(),
+    )
+
+/** The [ContinuationFireService] that claims and fires a due continuation (ADR-0023). */
+internal fun Scope.buildContinuationFireService(): ContinuationFireService =
+    ContinuationFireService(
+        repository = get(),
+        derivedRunStarter = get(),
+        resultReader = get(),
+        processManager = get(),
+        logger = get { parametersOf("homer.app.services.ContinuationFireService") },
+    )

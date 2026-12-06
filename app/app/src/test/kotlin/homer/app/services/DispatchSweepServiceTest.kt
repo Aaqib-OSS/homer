@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DispatchSweepServiceTest {
-    private val dispatchService = mockk<DispatchService>(relaxed = true)
+    private val dispatchService = mockk<DispatchRecordService>(relaxed = true)
 
     private fun service(intervalSec: Int = 1) =
         DispatchSweepService(
@@ -80,7 +80,7 @@ class DispatchSweepServiceTest {
 
     // --- Grouped dispatches on a tick (ADR-0109) ---
 
-    /** A real [DispatchService] over [db], so a tick exercises the repository and the events it emits. */
+    /** A real [DispatchRecordService] over [db], so a tick exercises the repository and the events it emits. */
     private suspend fun TestScope.tick(
         db: DatabaseService,
         broadcaster: ProcessEventBroadcaster,
@@ -88,11 +88,10 @@ class DispatchSweepServiceTest {
         block: suspend () -> Unit,
     ) {
         val dispatchService =
-            PersistenceTestSupport.dispatchService(
+            PersistenceTestSupport.dispatchRecordService(
                 db = db,
                 questionsService = PersistenceTestSupport.questionsService(db = db),
                 agentsService = mockk(relaxed = true),
-                runStarter = mockk(),
                 inputResolver = mockk(relaxed = true),
                 broadcaster = broadcaster,
                 config = DispatchConfig(settledRetentionSec = settledRetentionSec),

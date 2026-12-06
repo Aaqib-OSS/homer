@@ -168,10 +168,19 @@ class KoinGraphTest {
                     "McpToolFactory",
                     "QuestionsService",
                     "RunMessagesService",
+                    "DispatchTuning",
+                    "ContinuationTuning",
+                    "DispatchTargetGate",
+                    "DerivedRunStarter",
+                    "DispatchRecordService",
                     "DispatchGroupService",
                     "DispatchService",
                     "DispatchSweepService",
+                    "ContinuationRegistrationGate",
+                    "ContinuationResultReader",
+                    "ContinuationFireService",
                     "ContinuationService",
+                    "ContinuationStartService",
                     "ResultTokenService",
                     "ContinuationSweepService",
                     "QuestionsWorkspaceSetup",
@@ -189,6 +198,7 @@ class KoinGraphTest {
                 // hookModule
                 listOf(
                     "HookRepository",
+                    "HookFireService",
                     "HookService",
                 ),
             )

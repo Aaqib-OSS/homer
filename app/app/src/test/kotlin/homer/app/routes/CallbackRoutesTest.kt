@@ -216,7 +216,7 @@ class CallbackRoutesTest {
             val f = DispatchAnswerFixture()
             mountCallbackRoutes {
                 every { questionsService } returns f.questions
-                every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
 
@@ -238,7 +238,7 @@ class CallbackRoutesTest {
             val f = DispatchAnswerFixture(secretAtRegistration = false, secretNow = false)
             mountCallbackRoutes {
                 every { questionsService } returns f.questions
-                every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
 
@@ -620,9 +620,9 @@ class CallbackRoutesTest {
     fun `dispatch run without a token or with an unknown one responds 401 and calls no service`() =
         testApplication {
             val deps = mountCallbackRoutes { every { questionsService } returns newService() }
-            // Read the child mock out of the wiring mock first: `deps.continuationService` inside a
+            // Read the child mock out of the wiring mock first: `deps.continuationStartService` inside a
             // verification block would be verified too, and the builder reads it at mount.
-            val continuations = deps.continuationService
+            val continuations = deps.continuationStartService
 
             val missing =
                 client.post("/api/v1/callback/runs") {
@@ -651,7 +651,7 @@ class CallbackRoutesTest {
                 mountCallbackRoutes {
                     every { questionsService } returns service
                     coEvery {
-                        continuationService.startWithContinuation(1, capture(request))
+                        continuationStartService.startWithContinuation(1, capture(request))
                     } returns CreateRunResponse(processId = 99)
                 }
 
@@ -668,7 +668,7 @@ class CallbackRoutesTest {
 
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(99, apiJson.decodeFromString<CreateRunResponse>(response.bodyAsText()).processId)
-            coVerify(exactly = 1) { deps.continuationService.startWithContinuation(1, any()) }
+            coVerify(exactly = 1) { deps.continuationStartService.startWithContinuation(1, any()) }
             assertEquals(
                 CreateRunRequest(
                     agent = "target",
@@ -691,7 +691,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { continuationService.startWithContinuation(any(), any()) } throws
+                coEvery { continuationStartService.startWithContinuation(any(), any()) } throws
                     AgentNotDispatchableException("target")
             }
 
@@ -712,7 +712,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { continuationService.startWithContinuation(any(), any()) } throws
+                coEvery { continuationStartService.startWithContinuation(any(), any()) } throws
                     DispatchAgentNotFoundException("nope")
             }
 
@@ -733,7 +733,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { continuationService.startWithContinuation(any(), any()) } throws
+                coEvery { continuationStartService.startWithContinuation(any(), any()) } throws
                     DispatchAgentNotFoundException("target")
             }
 
@@ -755,7 +755,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { continuationService.startJoin(any(), any()) } throws DispatchAgentNotFoundException("b")
+                coEvery { continuationStartService.startJoin(any(), any()) } throws DispatchAgentNotFoundException("b")
             }
 
             val response =
@@ -778,7 +778,7 @@ class CallbackRoutesTest {
             val request = slot<CreateJoinRequest>()
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { continuationService.startJoin(1, capture(request)) } returns
+                coEvery { continuationStartService.startJoin(1, capture(request)) } returns
                     CreateJoinResponse(processIds = listOf(10, 11), continuationId = 12)
             }
 
@@ -821,7 +821,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { continuationService.startWithContinuation(any(), any()) } throws QuestionsClosedForProcessException(1)
+                coEvery { continuationStartService.startWithContinuation(any(), any()) } throws QuestionsClosedForProcessException(1)
             }
 
             val response =
@@ -840,7 +840,7 @@ class CallbackRoutesTest {
             val service = newService()
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             val deps = mountCallbackRoutes { every { questionsService } returns service }
-            val continuations = deps.continuationService
+            val continuations = deps.continuationStartService
 
             val response =
                 client.post("/api/v1/callback/runs") {

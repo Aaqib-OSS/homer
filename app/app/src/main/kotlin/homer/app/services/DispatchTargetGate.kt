@@ -2,7 +2,6 @@ package homer.app.services
 
 import homer.app.exceptions.ValidationException
 import homer.app.infra.AgentInputResolver
-import homer.app.models.Agent
 import homer.app.services.QuestionsService.Question
 import homer.app.services.QuestionsService.QuestionStatus
 import org.slf4j.Logger
@@ -11,7 +10,7 @@ import java.util.UUID
 /**
  * The registration gates a single and a grouped dispatch share: authorized, opted-in target, satisfiable
  * inputs (inherited ones count, ADR-0101), positive TTL. It also builds the rows both create paths
- * write, so they cannot drift. See ADR-0021, ADR-0109.
+ * write and serves the answer the ADR-0052 snapshot masks, so they cannot drift. See ADR-0021, ADR-0109.
  */
 internal class DispatchTargetGate(
     private val authorizer: Authorizer,
@@ -99,19 +98,18 @@ internal class DispatchTargetGate(
             kind = kind,
         )
 
-    /** Why the claimed [dispatch] may no longer start [agent], else null. */
-    fun hopDenial(
-        dispatch: Dispatch,
-        agent: Agent,
-    ): String? {
-        if (!authorizer.canDispatchHop(dispatch.owner, dispatch.originAgentName, dispatch.agentName)) {
-            return "agent '${dispatch.originAgentName}' is not authorized to dispatch to '${dispatch.agentName}'"
+    /**
+     * The answer [question] is served with, given its dispatch row [dispatch] — the batch a page already
+     * reads. A dispatch-bound answer is the target run's input under the dispatch's `answerParam`, masked
+     * by the registration snapshot's flags; a plain question keeps its own answer. See ADR-0052.
+     */
+    fun maskedAnswer(
+        question: Question,
+        dispatch: Dispatch?,
+    ): String? =
+        if (question.dispatchBound) {
+            redactDispatchAnswer(question.answer, dispatch, dispatch?.let { agentsService.agents[it.agentName] })
+        } else {
+            question.answer
         }
-        // Re-check the opt-in at fire time: a reload may have set `dispatch.enabled: false` since
-        // registration, and a pending dispatch must never start that target. See ADR-0021, ADR-0039.
-        if (agent.dispatch?.enabled != true) {
-            return "Target agent '${dispatch.agentName}' is no longer an allowed dispatch target"
-        }
-        return null
-    }
 }

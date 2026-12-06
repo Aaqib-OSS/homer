@@ -101,7 +101,7 @@ private fun Route.callbackQuestionRoutes(deps: CallbackDeps) {
                 val result =
                     questionsService.awaitAnswer(id, waitSec)
                         ?: throw QuestionNotFoundException(id)
-                call.respond(result.toResponse(dispatchService.maskedAnswer(result)))
+                call.respond(result.toResponse(dispatchRecordService.maskedAnswer(result)))
             }
         }
     }
@@ -169,7 +169,7 @@ private fun Route.callbackDispatchRoutes(deps: CallbackDeps) {
                         "Invalid JSON body: expected { text, agent, options?, answerParam?, params?, ttlSec? }",
                     )
                 val result =
-                    dispatchService.create(
+                    dispatchRecordService.create(
                         originProcessId = processId,
                         text = request.text,
                         options = request.options,
@@ -225,7 +225,7 @@ private fun Route.callbackRunRoutes(deps: CallbackDeps) {
                         "Invalid JSON body: expected { agent, params?, continueAgent?, continueThread?, " +
                             "continueParams?, resumeParam?, resultJsonPath?, ttlSec? }",
                     )
-                call.respond(continuationService.startWithContinuation(processId, request))
+                call.respond(continuationStartService.startWithContinuation(processId, request))
             }
         }
     }
@@ -244,7 +244,7 @@ private fun Route.callbackJoinRoutes(deps: CallbackDeps) {
                         "Invalid JSON body: expected { subs:[{ agent, params?, resultJsonPath?, interruptId }], " +
                             "continueAgent, continueThread?, continueParams?, resumeParam?, ttlSec? }",
                     )
-                call.respond(continuationService.startJoin(processId, request))
+                call.respond(continuationStartService.startJoin(processId, request))
             }
         }
     }

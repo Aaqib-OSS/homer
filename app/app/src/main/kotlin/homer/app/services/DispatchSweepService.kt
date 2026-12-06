@@ -8,7 +8,7 @@ import org.slf4j.Logger
  * `settledRetentionSec`. See the ask-and-dispatch ADR (ADR-0021).
  */
 internal class DispatchSweepService(
-    private val dispatchService: DispatchService,
+    private val dispatchService: DispatchRecordService,
     intervalSec: Int,
     logger: Logger,
 ) : PeriodicSweep(intervalSec, logger, "Dispatch sweep failed: {}") {

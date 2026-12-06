@@ -8,6 +8,8 @@ import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.Authorizer
+import homer.app.services.DerivedRunStarter
+import homer.app.services.HookFireService
 import homer.app.services.HookService
 import homer.app.services.ProcessManager
 import homer.app.services.persistence.DatabaseService
@@ -54,17 +56,33 @@ internal class HookChainFixture(
             onHooksRecorded = { recorded -> hookService.onRowsRecorded(recorded) },
         )
 
+    val hookRepository = HookRepository(db)
+
     val hookService: HookService by lazy {
         HookService(
-            HookRepository(db),
-            runStarter,
-            agentsService,
-            authorizer,
-            mockk<AgentInputResolver>(relaxed = true),
-            processManager,
-            logger,
-            config,
-        ) { NOW_SEC }
+            repository = hookRepository,
+            fires =
+                HookFireService(
+                    repository = hookRepository,
+                    derivedRunStarter =
+                        DerivedRunStarter(
+                            agentsService,
+                            authorizer,
+                            runStarter,
+                            mockk<AgentInputResolver>(relaxed = true),
+                            processManager,
+                            logger,
+                        ),
+                    processManager = processManager,
+                    logger = logger,
+                    config = config,
+                    nowSec = { NOW_SEC },
+                ),
+            agents = agentsService,
+            logger = logger,
+            config = config,
+            nowSec = { NOW_SEC },
+        )
     }
 
     init {

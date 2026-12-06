@@ -17,9 +17,11 @@ import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
 import homer.app.services.Authorizer
 import homer.app.services.ContinuationService
+import homer.app.services.ContinuationStartService
 import homer.app.services.CostMeter
 import homer.app.services.CronSchedulerService
 import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.LangGraphInspectService
 import homer.app.services.LangGraphRunStatusService
@@ -72,8 +74,10 @@ internal data class ApiDeps(
     val questionsService: QuestionsService,
     val runMessagesService: RunMessagesService,
     val dispatchService: DispatchService,
+    val dispatchRecordService: DispatchRecordService,
     val dispatchGroupService: DispatchGroupService,
     val continuationService: ContinuationService,
+    val continuationStartService: ContinuationStartService,
     val resultTokenService: ResultTokenService,
     val questionsMcpToolFactory: QuestionsMcpToolFactory,
     val activeSessions: ActiveSessionsRegistry,

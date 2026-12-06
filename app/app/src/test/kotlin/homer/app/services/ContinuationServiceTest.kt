@@ -1,6 +1,7 @@
 package homer.app.services
 
 import homer.app.EnvConstants
+import homer.app.config.ContinuationTuning
 import homer.app.exceptions.AgentNotDispatchableException
 import homer.app.exceptions.ContinuationNotFoundException
 import homer.app.exceptions.ContinuationNotPendingException
@@ -73,20 +74,41 @@ class ContinuationServiceTest {
             every { it.canSee(any(), any(), any()) } returns true
         }
 
-    private fun service(config: DispatchConfig = DispatchConfig()) =
-        ContinuationService(
-            repo,
-            questions,
-            agents,
-            authorizer,
-            runStarter,
-            inputResolver,
-            processManager,
-            dispatchService,
-            resultTokenService,
-            LoggerFactory.getLogger("t"),
-            config,
-        ) { 1000L }
+    /** The fire path over [resolver], with the result reader the fire service extracts through. */
+    private fun continuation(
+        resolver: AgentInputResolver,
+        config: DispatchConfig = DispatchConfig(),
+    ) = ContinuationService(
+        repository = repo,
+        gate =
+            ContinuationRegistrationGate(
+                questionsService = questions,
+                agentsService = agents,
+                authorizer = authorizer,
+                agentInputResolver = resolver,
+                logger = LoggerFactory.getLogger("t"),
+                tuning = ContinuationTuning(config, { 1000L }),
+            ),
+        fires =
+            ContinuationFireService(
+                repository = repo,
+                derivedRunStarter =
+                    DerivedRunStarter(agents, authorizer, runStarter, resolver, processManager, LoggerFactory.getLogger("t")),
+                resultReader = ContinuationResultReader(processManager, resultTokenService, LoggerFactory.getLogger("t")),
+                processManager = processManager,
+                logger = LoggerFactory.getLogger("t"),
+                nowSec = { 1000L },
+            ),
+        processManager = processManager,
+        logger = LoggerFactory.getLogger("t"),
+        tuning = ContinuationTuning(config, { 1000L }),
+    )
+
+    private fun service(config: DispatchConfig = DispatchConfig()) = continuation(inputResolver, config)
+
+    /** The start path over the real continuation service, as `ServicesWiring` builds it. */
+    private fun starts(config: DispatchConfig = DispatchConfig()) =
+        ContinuationStartService(continuation(inputResolver, config), dispatchService, processManager, LoggerFactory.getLogger("t"))
 
     private fun pending(
         id: Int = 5,
@@ -345,18 +367,7 @@ class ContinuationServiceTest {
             // Real AgentInputResolver here (not the class's mocked `inputResolver`) so this
             // exercises actual registration-time satisfiability, not just the wiring.
             val service =
-                ContinuationService(
-                    repo,
-                    questions,
-                    agents,
-                    authorizer,
-                    runStarter,
-                    AgentInputResolver(),
-                    processManager,
-                    dispatchService,
-                    resultTokenService,
-                    LoggerFactory.getLogger("t"),
-                ) { 1000L }
+                continuation(AgentInputResolver())
             assertFailsWith<ValidationException> {
                 service.create(
                     7,
@@ -372,19 +383,7 @@ class ContinuationServiceTest {
         }
 
     /** A service with the real resolver, so registration-time satisfiability is really exercised. */
-    private fun realResolverService() =
-        ContinuationService(
-            repo,
-            questions,
-            agents,
-            authorizer,
-            runStarter,
-            AgentInputResolver(),
-            processManager,
-            dispatchService,
-            resultTokenService,
-            LoggerFactory.getLogger("t"),
-        ) { 1000L }
+    private fun realResolverService() = continuation(AgentInputResolver())
 
     /** A target whose subject input is mandatory, optionally opting into inheriting its own runs' inputs. */
     private fun requiredTicketAgent(inherit: Boolean) =
@@ -2143,7 +2142,7 @@ class ContinuationServiceTest {
 
             val ex =
                 assertFailsWith<ValidationException> {
-                    service().startWithContinuation(7, runRequest(continueParams = mapOf("HMR_LG_RESUME" to "clash")))
+                    starts().startWithContinuation(7, runRequest(continueParams = mapOf("HMR_LG_RESUME" to "clash")))
                 }
 
             assertEquals("resumeParam", ex.field)
@@ -2157,7 +2156,7 @@ class ContinuationServiceTest {
             dispatchableTarget()
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().startWithContinuation(7, runRequest(continueAgent = "ghost"))
+                starts().startWithContinuation(7, runRequest(continueAgent = "ghost"))
             }
 
             coVerify(exactly = 0) { dispatchService.dispatchNow(any(), any(), any()) }
@@ -2169,7 +2168,7 @@ class ContinuationServiceTest {
         runTest {
             dispatchableTarget()
 
-            val ex = assertFailsWith<ValidationException> { service().startWithContinuation(7, runRequest(ttlSec = 0)) }
+            val ex = assertFailsWith<ValidationException> { starts().startWithContinuation(7, runRequest(ttlSec = 0)) }
 
             assertEquals("ttlSec", ex.field)
             coVerify(exactly = 0) { dispatchService.dispatchNow(any(), any(), any()) }
@@ -2182,7 +2181,7 @@ class ContinuationServiceTest {
             dispatchableTarget()
             coEvery { dispatchService.dispatchNow(7, "sub", mapOf("subParam" to "1")) } returns 42
 
-            val response = service().startWithContinuation(7, runRequest(continueAgent = null))
+            val response = starts().startWithContinuation(7, runRequest(continueAgent = null))
 
             assertEquals(CreateRunResponse(processId = 42), response)
             coVerify(exactly = 0) { repo.create(any(), any()) }
@@ -2198,7 +2197,7 @@ class ContinuationServiceTest {
             coEvery { repo.create(capture(stored), any()) } returns 11
 
             val response =
-                service().startWithContinuation(
+                starts().startWithContinuation(
                     7,
                     runRequest(
                         continueThread = "thread-9",
@@ -2230,7 +2229,7 @@ class ContinuationServiceTest {
             coEvery { repo.create(any(), any()) } returns null
 
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
+                starts(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
             }
 
             coVerify { processManager.killProcess(42, "Never registered: the callback request that started it failed") }
@@ -2246,7 +2245,7 @@ class ContinuationServiceTest {
             coEvery { processManager.killProcess(42, any()) } throws RuntimeException("kill failed")
 
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
+                starts(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
             }
 
             coVerify { processManager.killProcess(42, any()) }
@@ -2260,7 +2259,7 @@ class ContinuationServiceTest {
             coEvery { dispatchService.dispatchNow(7, "sub", any()) } returns 42
             coEvery { repo.create(any(), any()) } coAnswers { throw CancellationException("client went away") }
 
-            assertFailsWith<CancellationException> { service().startWithContinuation(7, runRequest()) }
+            assertFailsWith<CancellationException> { starts().startWithContinuation(7, runRequest()) }
 
             coVerify { processManager.killProcess(42, "Never registered: the callback request that started it failed") }
         }
@@ -2272,11 +2271,11 @@ class ContinuationServiceTest {
 
             val empty =
                 assertFailsWith<ValidationException> {
-                    service().startJoin(7, joinRequest())
+                    starts().startJoin(7, joinRequest())
                 }
             val oversized =
                 assertFailsWith<ValidationException> {
-                    service(DispatchConfig(maxJoinSubs = 1)).startJoin(
+                    starts(DispatchConfig(maxJoinSubs = 1)).startJoin(
                         7,
                         joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-a", interruptId = "b")),
                     )
@@ -2297,7 +2296,7 @@ class ContinuationServiceTest {
                 ValidationException("missing input", "params")
 
             assertFailsWith<ValidationException> {
-                service().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a")))
+                starts().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a")))
             }
 
             coVerify(exactly = 0) { dispatchService.dispatchNow(any(), any(), any()) }
@@ -2312,7 +2311,7 @@ class ContinuationServiceTest {
             coEvery { dispatchService.dispatchNow(7, "sub-b", any()) } throws RuntimeException("no capacity")
 
             assertFailsWith<RuntimeException> {
-                service().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-b", interruptId = "b")))
+                starts().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-b", interruptId = "b")))
             }
 
             coVerify { processManager.killProcess(10, "Never registered: the callback request that started it failed") }
@@ -2328,7 +2327,7 @@ class ContinuationServiceTest {
             coEvery { repo.createJoin(any(), any(), any()) } returns null
 
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).startJoin(
+                starts(DispatchConfig(maxPending = 1)).startJoin(
                     7,
                     joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-b", interruptId = "b")),
                 )
@@ -2350,7 +2349,7 @@ class ContinuationServiceTest {
             coEvery { repo.createJoin(capture(row), capture(watches), any()) } returns 12
 
             val response =
-                service().startJoin(
+                starts().startJoin(
                     7,
                     joinRequest(
                         JoinSubSpec("sub-a", params = mapOf("p" to "1"), resultJsonPath = "$.a", interruptId = "int-a"),

@@ -5,6 +5,7 @@ import homer.app.exceptions.CooldownActiveException
 import homer.app.exceptions.RunInputsTooLargeException
 import homer.app.exceptions.ValidationException
 import homer.app.fixtures.PersistenceTestSupport
+import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.mountApiV1Routes
 import homer.app.fixtures.mountCallbackRoutes
 import homer.app.infra.AgentInputResolver
@@ -22,6 +23,7 @@ import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.ContinuationKind
+import homer.app.services.ContinuationStartService
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -80,6 +82,9 @@ class ContinuationRoutesTest {
                 dispatchService = dispatches,
             )
 
+        /** The start path the callback routes call: the real one over the services above. */
+        val starts = ContinuationStartService(continuations, dispatches, processManager, TestFixtures.mockLogger())
+
         init {
             val handler = mockk<Agent>(relaxed = true)
             every { handler.dispatch } returns AgentDispatchConfig(enabled = true)
@@ -110,6 +115,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -148,6 +154,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             // The sub gets `params`; the continuation gets `continueParams` (e.g. the LangGraph
@@ -185,6 +192,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -211,6 +219,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -237,6 +246,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -272,6 +282,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -309,6 +320,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
                 every { processManager } returns h.processManager
             }
 
@@ -340,6 +352,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -379,6 +392,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -424,6 +438,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val resp =
@@ -465,6 +480,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
                 every { processManager } returns h.processManager
             }
 
@@ -491,6 +507,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
                 every { processManager } returns h.processManager
             }
 
@@ -524,6 +541,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
                 every { processManager } returns h.processManager
             }
 
@@ -555,6 +573,7 @@ class ContinuationRoutesTest {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
                 every { processManager } returns h.processManager
             }
 
@@ -589,6 +608,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val list =
@@ -617,6 +637,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val pending =
@@ -638,6 +659,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
             assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/continuations/999").status)
         }
@@ -655,6 +677,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val cancelResp = client.delete("/api/v1/continuations/$created")
@@ -675,6 +698,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             val first = apiJson.decodeFromString<ContinuationListResponse>(client.get("/api/v1/continuations?limit=2").bodyAsText())
@@ -698,6 +722,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             for (query in listOf("limit=0", "limit=1001", "offset=-1")) {
@@ -713,6 +738,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             // A typo in the filter must not silently page over every status.
@@ -727,6 +753,7 @@ class ContinuationRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { continuationService } returns h.continuations
+                every { continuationStartService } returns h.starts
             }
 
             assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/continuations/not-a-number").status)

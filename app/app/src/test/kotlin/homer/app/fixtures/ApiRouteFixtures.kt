@@ -20,7 +20,7 @@ import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.CooldownGate
 import homer.app.services.CostMeter
-import homer.app.services.DispatchService
+import homer.app.services.DispatchRecordService
 import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
@@ -57,7 +57,7 @@ internal fun ApplicationTestBuilder.mountApiV1Routes(stubDeps: ApiDeps.() -> Uni
             every { authorizer } returns Authorizer(emptyMap(), emptyMap(), enabled = false)
             // The questions list masks through this service; a bare relaxed mock would blank every answer.
             // Tests of masking stub a real one.
-            every { dispatchService } returns passthroughDispatchService()
+            every { dispatchRecordService } returns passthroughDispatchRecordService()
             stubDeps()
         }
     application {
@@ -81,7 +81,7 @@ internal fun ApplicationTestBuilder.mountCallbackRoutes(stubDeps: ApiDeps.() -> 
     val deps =
         mockk<ApiDeps>(relaxed = true) {
             // The answer poll masks through this service; a bare relaxed mock would blank every answer.
-            every { dispatchService } returns passthroughDispatchService()
+            every { dispatchRecordService } returns passthroughDispatchRecordService()
             stubDeps()
         }
     application {
@@ -95,11 +95,11 @@ internal fun ApplicationTestBuilder.mountCallbackRoutes(stubDeps: ApiDeps.() -> 
 }
 
 /**
- * A [DispatchService] whose answer masking is the identity: the question's own answer, what a plain
+ * A [DispatchRecordService] whose answer masking is the identity: the question's own answer, what a plain
  * question is served with. Route tests that do not exercise dispatch masking stub the service this way
  * instead of building a real one.
  */
-internal fun passthroughDispatchService(): DispatchService =
+internal fun passthroughDispatchRecordService(): DispatchRecordService =
     mockk(relaxed = true) {
         coEvery { maskedAnswer(any<QuestionsService.Question>()) } answers { firstArg<QuestionsService.Question>().answer }
         every { maskedAnswer(any<QuestionsService.Question>(), any()) } answers { firstArg<QuestionsService.Question>().answer }

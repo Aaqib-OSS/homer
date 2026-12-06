@@ -2,15 +2,15 @@ package homer.app.services
 
 import homer.app.EnvConstants
 import homer.app.exceptions.HomerException
-import homer.app.infra.AgentInputResolver
 import homer.app.infra.coRunCatching
-import homer.app.infra.hookControlParams
 import homer.app.models.Agent
+import homer.app.models.HookConfig
 import homer.app.models.ProcessInfo
-import homer.app.models.RunStartRequest
 import homer.app.services.persistence.HookRepository
 import kotlinx.coroutines.CancellationException
 import org.slf4j.Logger
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 /** Longest `HMR_HOOK_TAGS` value Homer will build; tags past it are dropped, never truncated mid-tag. */
 internal const val MAX_HOOK_TAGS_CHARS = 1024
@@ -20,49 +20,68 @@ internal const val MAX_HOOK_TAGS_CHARS = 1024
  * target with the `HMR_HOOK_*` metadata, and settles the row. The row writes around the start can
  * throw, so [HookService] isolates every call from the status write. See ADR-0107, ADR-0023.
  */
+@OptIn(ExperimentalTime::class)
 internal class HookFireService(
     private val repository: HookRepository,
-    private val agentsService: AgentsService,
-    private val authorizer: Authorizer,
-    private val agentRunStarter: AgentRunStarter,
-    private val agentInputResolver: AgentInputResolver,
+    private val derivedRunStarter: DerivedRunStarter,
     private val processManager: ProcessManager,
     private val logger: Logger,
-    private val maxChainDepth: Int,
-    private val nowSec: () -> Long,
+    private val config: HookConfig = HookConfig(),
+    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     /** Fires a single [hook] recorded by a status transition. */
     suspend fun fire(hook: PendingHook) {
         if (!repository.claim(hook.id)) return
         val now = nowSec()
-        // A replayed row may outlive its target or the owner's grant: both are checked on delivery, and a
-        // denial settles the hook and starts nothing (ADR-0107, ADR-0039, ADR-0047 rule 3).
-        val target = agentsService.agents[hook.targetAgentName]
-        if (target == null) {
-            settle(hook, "Target agent '${hook.targetAgentName}' is not loaded", now)
-            return
-        }
-        if (!authorizer.canDispatchHop(hook.owner, hook.declaringAgent, hook.targetAgentName)) {
-            settle(
-                hook,
-                "agent '${hook.declaringAgent}' is not authorized to start '${hook.targetAgentName}'",
-                now,
-            )
-            return
-        }
+        // A replayed row may outlive its target or the owner's grant: both are re-checked on delivery, and a
+        // denial settles the hook and starts nothing. A hook is not a dispatch (ADR-0107, ADR-0047 rule 3).
+        val target =
+            when (
+                val check =
+                    derivedRunStarter.checkTarget(
+                        targetAgentName = hook.targetAgentName,
+                        owner = hook.owner,
+                        dispatchingAgent = hook.declaringAgent,
+                        requireOptIn = false,
+                    )
+            ) {
+                is DerivedTargetCheck.Ready -> {
+                    check.agent
+                }
+
+                DerivedTargetCheck.NotLoaded -> {
+                    settle(hook, "Target agent '${hook.targetAgentName}' is not loaded", now)
+                    return
+                }
+
+                DerivedTargetCheck.NotAuthorized -> {
+                    settle(
+                        hook,
+                        "agent '${hook.declaringAgent}' is not authorized to start '${hook.targetAgentName}'",
+                        now,
+                    )
+                    return
+                }
+
+                // Unreachable with `requireOptIn = false`; the gate is exhaustive over the sealed result.
+                DerivedTargetCheck.NotOptedIn -> {
+                    settle(hook, "Target agent '${hook.targetAgentName}' is not an allowed dispatch target", now)
+                    return
+                }
+            }
         // The depth is read from the triggering run's row, not kept in memory, so a restart cannot
         // reset the chain bound. See ADR-0107.
         val run = runOrNull(hook.processId)
         val depth = nextDepthOrDrop(hook, run, now) ?: return
-        if (depth > maxChainDepth) {
+        if (depth > config.maxChainDepth) {
             // Shed, never retried: the chain bound is a property of the declarations, so the
             // next attempt would be refused for the same reason. See ADR-0107.
             repository.markDropped(
                 hook.id,
-                "hook chain depth $depth exceeds server.hooks.maxChainDepth ($maxChainDepth)",
+                "hook chain depth $depth exceeds server.hooks.maxChainDepth (${config.maxChainDepth})",
                 now,
             )
-            logger.warn("Hook {} dropped: chain depth {} exceeds the limit {}", hook.id, depth, maxChainDepth)
+            logger.warn("Hook {} dropped: chain depth {} exceeds the limit {}", hook.id, depth, config.maxChainDepth)
             return
         }
         startTarget(hook, target, run, depth, now)
@@ -92,32 +111,13 @@ internal class HookFireService(
         val params = hookParams(hook, run, depth)
         try {
             val processId =
-                agentRunStarter.start(
-                    RunStartRequest(
-                        agent = target,
-                        // The declaring agent is the chain this fire extends, so the start
-                        // preflight's cycle check refuses a hook that would re-enter it. See ADR-0008.
-                        invocationChain = listOf(hook.declaringAgent),
-                        source = "hook",
-                        owner = hook.owner,
-                        parentProcessId = hook.processId,
-                        // From `run`: a rootless run is the flow root; a root the owner cannot see is
-                        // dropped, never replaced by the run's id (CWE-200, ADR-0058, ADR-0107).
-                        rootProcessId =
-                            run?.let { info ->
-                                if (info.rootProcessId == null) {
-                                    info.id
-                                } else {
-                                    processManager.visibleRootProcessId(hook.owner, authorizer, info.rootProcessId)
-                                }
-                            },
-                        // The metadata is merged back over the declared defaults: the resolver emits only
-                        // declared inputs, and these names are reserved. See ADR-0107.
-                        resolveInputs = { agentInputResolver.resolveFromParams(emptyMap(), target) + hookControlParams(params) },
-                    ),
-                    // The origin link is server-derived, so a hook fired while its run is still
-                    // CREATED/WORKING is admitted rather than parked. ADR-0092.
-                    serverDerivedParent = true,
+                derivedRunStarter.startHook(
+                    target = target,
+                    declaringAgent = hook.declaringAgent,
+                    owner = hook.owner,
+                    processId = hook.processId,
+                    triggeringRun = run,
+                    params = params,
                 )
             repository.markDispatched(hook.id, processId, now)
             logger.info(

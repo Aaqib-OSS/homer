@@ -1,31 +1,17 @@
 package homer.app.services
 
 import homer.app.EnvConstants
-import homer.app.exceptions.AgentNotDispatchableException
+import homer.app.config.ContinuationTuning
 import homer.app.exceptions.ContinuationNotFoundException
 import homer.app.exceptions.ContinuationNotPendingException
-import homer.app.exceptions.DispatchAgentNotFoundException
-import homer.app.exceptions.QuestionsClosedForProcessException
 import homer.app.exceptions.TooManyPendingContinuationsException
-import homer.app.exceptions.ValidationException
-import homer.app.infra.AgentInputResolver
-import homer.app.infra.FileOperations
-import homer.app.infra.LocalFileOperations
 import homer.app.infra.coRunCatching
-import homer.app.infra.validatePayloadParam
-import homer.app.models.CreateJoinRequest
-import homer.app.models.CreateJoinResponse
-import homer.app.models.CreateRunRequest
-import homer.app.models.CreateRunResponse
-import homer.app.models.DispatchConfig
 import homer.app.models.ProcessStatus
 import homer.app.models.RecordPageRequest
 import homer.app.models.ResultEnvParam
 import homer.app.services.persistence.ContinuationRepository
 import homer.app.services.persistence.RecordPage
 import org.slf4j.Logger
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 
 /** Status names used as the `continuations.status` column value. */
 enum class ContinuationStatus { PENDING, DISPATCHING, DISPATCHED, FAILED, CANCELLED, EXPIRED }
@@ -88,40 +74,19 @@ data class Continuation(
  */
 internal const val RESULT_TRANSFORM_MAX_BYTES = 4L * 1024 * 1024
 
-@OptIn(ExperimentalTime::class)
+/**
+ * Completion continuations: the repository-facing owner of the row primitives (ADR-0023) — the
+ * registration gates and the ADR-0052 snapshot are [ContinuationRegistrationGate], the fire itself
+ * [ContinuationFireService], and the start path [ContinuationStartService]. ADR-0023, ADR-0026.
+ */
 internal class ContinuationService(
     private val repository: ContinuationRepository,
-    private val questionsService: QuestionsService,
-    private val agentsService: AgentsService,
-    private val authorizer: Authorizer,
-    agentRunStarter: AgentRunStarter,
-    private val agentInputResolver: AgentInputResolver,
+    private val gate: ContinuationRegistrationGate,
+    private val fires: ContinuationFireService,
     private val processManager: ProcessManager,
-    private val dispatchService: DispatchService,
-    resultTokenService: ResultTokenService,
     private val logger: Logger,
-    private val config: DispatchConfig = DispatchConfig(),
-    fileOperations: FileOperations = LocalFileOperations(),
-    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
+    private val tuning: ContinuationTuning = ContinuationTuning(),
 ) {
-    private val fires =
-        ContinuationFireService(
-            repository,
-            agentsService,
-            authorizer,
-            agentRunStarter,
-            agentInputResolver,
-            processManager,
-            resultTokenService,
-            logger,
-            fileOperations,
-            nowSec,
-        )
-
-    // Lazy: the starter calls back into this service's validate/create/createJoin, so it must not be
-    // handed a half-built `this` from the constructor.
-    private val starts by lazy { ContinuationStartService(this, dispatchService, processManager, logger) }
-
     /**
      * Checks everything [create] does before its insert, throwing what [create] would. A caller starting a
      * sub first must call it, so a 4xx leaves no untracked run. See ADR-0023, ADR-0026, ADR-0039.
@@ -132,22 +97,7 @@ internal class ContinuationService(
         resumeParam: String,
         params: Map<String, String>,
         ttlSec: Int?,
-    ) {
-        val registration = questionsService.liveRegistration(originProcessId)
-        val origin = processManager.getProcessInfo(originProcessId)
-        val owner = origin?.owner
-        if (!authorizer.canDispatchHop(owner, registration.agentName, target)) throw DispatchAgentNotFoundException(target)
-        validatePayloadParam(resumeParam, "resumeParam", params)
-        val agent = authorizer.dispatchableTarget(agentsService, owner, registration.agentName, target)
-        // An inheriting continuation to the same agent counts the origin run's stored
-        // inputs as provided, so a `required: true` subject input registers. See ADR-0101.
-        val inherited = inheritedOriginInputs({ origin }, registration.agentName, owner, agent, "Continuation", logger)
-        agentInputResolver.validateSatisfiable(agent, params.keys + resumeParam + inherited.params.keys)
-        val effectiveTtl = ttlSec ?: config.defaultTtlSec
-        if (effectiveTtl <= 0) {
-            throw ValidationException("ttlSec must be > 0; got $effectiveTtl", "ttlSec")
-        }
-    }
+    ): Unit = gate.validate(processManager.getProcessInfo(originProcessId), originProcessId, target, resumeParam, params, ttlSec)
 
     suspend fun create(
         originProcessId: Int,
@@ -159,11 +109,12 @@ internal class ContinuationService(
         ttlSec: Int?,
     ): Int {
         val continuation =
-            pendingContinuation(originProcessId, target, params, resumeParam, ttlSec)
+            gate
+                .pendingContinuation(processManager.getProcessInfo(originProcessId), originProcessId, target, params, resumeParam, ttlSec)
                 .copy(watchedProcessId = watchedProcessId, resultTransformer = resultTransformer)
         val id =
-            repository.create(continuation, config.maxPending)
-                ?: throw TooManyPendingContinuationsException(config.maxPending)
+            repository.create(continuation, tuning.dispatch.maxPending)
+                ?: throw TooManyPendingContinuationsException(tuning.dispatch.maxPending)
         logger.info(
             "Process {} registered continuation {} watching process {} -> agent '{}'",
             originProcessId,
@@ -180,10 +131,7 @@ internal class ContinuationService(
         return id
     }
 
-    /**
-     * [validate], a sub count of 1..`maxJoinSubs`, and every sub agent's dispatchability and hop authorization.
-     * Call it before starting any sub, so a 4xx leaves none untracked. See ADR-0026, ADR-0039.
-     */
+    /** [ContinuationRegistrationGate.validateJoin] over this origin's row; a caller starting subs calls it first. */
     suspend fun validateJoin(
         originProcessId: Int,
         target: String,
@@ -191,21 +139,16 @@ internal class ContinuationService(
         resumeParam: String,
         params: Map<String, String>,
         ttlSec: Int?,
-    ) {
-        validate(originProcessId, target, resumeParam, params, ttlSec)
-        if (subAgents.isEmpty()) {
-            throw ValidationException("a join must watch at least one sub", "subs")
-        }
-        if (subAgents.size > config.maxJoinSubs) {
-            throw ValidationException(
-                "a join may fan out to at most ${config.maxJoinSubs} subs (server.dispatch.maxJoinSubs); got ${subAgents.size}",
-                "subs",
-            )
-        }
-        val registration = questionsService.liveRegistration(originProcessId)
-        val owner = processManager.getProcessInfo(originProcessId)?.owner
-        subAgents.forEach { authorizer.dispatchableTarget(agentsService, owner, registration.agentName, it) }
-    }
+    ): Unit =
+        gate.validateJoin(
+            processManager.getProcessInfo(originProcessId),
+            originProcessId,
+            target,
+            subAgents,
+            resumeParam,
+            params,
+            ttlSec,
+        )
 
     /**
      * Registers a JOIN over the started subs in [watches], resuming [target] once the last ends. Re-validates
@@ -220,11 +163,12 @@ internal class ContinuationService(
         ttlSec: Int?,
     ): Int {
         val continuation =
-            pendingContinuation(originProcessId, target, params, resumeParam, ttlSec)
+            gate
+                .pendingContinuation(processManager.getProcessInfo(originProcessId), originProcessId, target, params, resumeParam, ttlSec)
                 .copy(kind = ContinuationKind.JOIN, watches = watches)
         val id =
-            repository.createJoin(continuation, watches, config.maxPending)
-                ?: throw TooManyPendingContinuationsException(config.maxPending)
+            repository.createJoin(continuation, watches, tuning.dispatch.maxPending)
+                ?: throw TooManyPendingContinuationsException(tuning.dispatch.maxPending)
         logger.info(
             "Process {} registered join continuation {} watching {} process(es) -> agent '{}'",
             originProcessId,
@@ -244,64 +188,6 @@ internal class ContinuationService(
     /** True when every watched sub of a JOIN continuation has reached a terminal status. */
     private suspend fun allWatchedTerminal(continuation: Continuation): Boolean =
         continuation.watches.all { processManager.getProcessStatus(it.watchedProcessId) in TERMINAL_STATUSES }
-
-    /**
-     * Starts the run a `POST /api/v1/callback/runs` body asks for: a plain dispatch when it names no
-     * [CreateRunRequest.continueAgent], otherwise the sub plus the completion continuation watching
-     * it. See [ContinuationStartService], ADR-0023.
-     */
-    suspend fun startWithContinuation(
-        originProcessId: Int,
-        request: CreateRunRequest,
-    ): CreateRunResponse = starts.startWithContinuation(originProcessId, request)
-
-    /**
-     * Starts the parallel fan-out a `POST /api/v1/callback/joins` body asks for: every sub, plus ONE
-     * join continuation resuming the parent after the last of them ends.
-     * See [ContinuationStartService], ADR-0026.
-     */
-    suspend fun startJoin(
-        originProcessId: Int,
-        request: CreateJoinRequest,
-    ): CreateJoinResponse = starts.startJoin(originProcessId, request)
-
-    /**
-     * [validate]s a registration and builds its PENDING row, not yet inserted (id 0) and watching
-     * nothing (`watchedProcessId` 0): the origin's live agent and owner, with the hop authorization
-     * re-checked against them, and the TTL counted from now.
-     */
-    private suspend fun pendingContinuation(
-        originProcessId: Int,
-        target: String,
-        params: Map<String, String>,
-        resumeParam: String,
-        ttlSec: Int?,
-    ): Continuation {
-        validate(originProcessId, target, resumeParam, params, ttlSec)
-        val registration = questionsService.liveRegistration(originProcessId)
-        val owner = processManager.getProcessInfo(originProcessId)?.owner
-        if (!authorizer.canDispatchHop(owner, registration.agentName, target)) throw DispatchAgentNotFoundException(target)
-        val effectiveTtl = ttlSec ?: config.defaultTtlSec
-        val now = nowSec()
-        return Continuation(
-            id = 0,
-            watchedProcessId = 0,
-            status = ContinuationStatus.PENDING,
-            targetAgentName = target,
-            // See Dispatch.secretInputKeys: the target's flags as they stand now, so a
-            // later edit cannot expose a stored value when this fires. ADR-0052.
-            secretInputKeys = agentsService.agents[target]?.secretEnvNames,
-            // paramName counterpart — see Dispatch.secretParamNames.
-            secretParamNames = agentsService.agents[target]?.secretParamNames,
-            params = params,
-            resumeParam = resumeParam,
-            originProcessId = originProcessId,
-            originAgentName = registration.agentName,
-            expiresAt = now + effectiveTtl,
-            createdAt = now,
-            owner = owner,
-        )
-    }
 
     /**
      * The completion trigger: fires every PENDING continuation watching [processId], at any terminal
@@ -353,7 +239,7 @@ internal class ContinuationService(
     }
 
     suspend fun sweepExpired() {
-        val expired = repository.expirePending(nowSec())
+        val expired = repository.expirePending(tuning.nowSec())
         if (expired.isNotEmpty()) {
             logger.info("Swept {} expired continuation(s)", expired.size)
         }
@@ -361,15 +247,16 @@ internal class ContinuationService(
 
     /** Deletes settled continuations older than `settledRetentionSec`, with their watch rows. See ADR-0023. */
     suspend fun pruneSettled() {
-        val pruned = repository.pruneSettled(nowSec() - config.settledRetentionSec)
+        val retention = tuning.dispatch.settledRetentionSec
+        val pruned = repository.pruneSettled(tuning.nowSec() - retention)
         if (pruned > 0) {
-            logger.info("Pruned {} settled continuation(s) older than {} s", pruned, config.settledRetentionSec)
+            logger.info("Pruned {} settled continuation(s) older than {} s", pruned, retention)
         }
     }
 
     /** Fails continuations left DISPATCHING by a restart (avoids duplicate re-fire). Boot only. */
     suspend fun failOrphanedDispatching() {
-        val orphaned = repository.failOrphanedDispatching(nowSec())
+        val orphaned = repository.failOrphanedDispatching(tuning.nowSec())
         if (orphaned.isNotEmpty()) {
             logger.warn("Failed {} continuation(s) interrupted mid-dispatch by restart", orphaned.size)
         }
@@ -416,7 +303,7 @@ internal class ContinuationService(
     suspend fun sweepRetries() {
         val due =
             coRunCatching {
-                repository.findDueRetries(nowSec())
+                repository.findDueRetries(tuning.nowSec())
             }.getOrElse { e ->
                 logger.error("Continuation retry lookup failed: {}", e.message, e)
                 return

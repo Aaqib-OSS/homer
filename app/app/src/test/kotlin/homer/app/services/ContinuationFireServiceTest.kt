@@ -48,17 +48,21 @@ class ContinuationFireServiceTest {
     /** The secret-key set the fire hands the starter; see the ADR-0052 inheritance cases. */
     private val secretKeys = slot<Set<String>>()
 
-    private val fires =
+    private val fires = firesWith(inputResolver)
+
+    /** The fire service over [resolver]; the inherited-value cases below pass a real one. */
+    private fun firesWith(resolver: AgentInputResolver) =
         ContinuationFireService(
-            repo,
-            agents,
-            authorizer,
-            runStarter,
-            inputResolver,
-            processManager,
-            mockk(relaxed = true),
-            LoggerFactory.getLogger("t"),
-        ) { 1000L }
+            repository = repo,
+            derivedRunStarter =
+                DerivedRunStarter(agents, authorizer, runStarter, resolver, processManager, LoggerFactory.getLogger("t")),
+            // The fire cases here never read a result; the reader's own cases are in
+            // ContinuationResultReaderTest.
+            resultReader = ContinuationResultReader(processManager, mockk(relaxed = true), LoggerFactory.getLogger("t")),
+            processManager = processManager,
+            logger = LoggerFactory.getLogger("t"),
+            nowSec = { 1000L },
+        )
 
     private fun pending(
         kind: ContinuationKind = ContinuationKind.SINGLE,
@@ -367,17 +371,7 @@ class ContinuationFireServiceTest {
                 )
             resolvedParams(strict)
             coEvery { processManager.getProcessInfo(7) } returns originInfo(mapOf("TICKET_ID" to "not-a-number"))
-            val strictFires =
-                ContinuationFireService(
-                    repo,
-                    agents,
-                    authorizer,
-                    runStarter,
-                    AgentInputResolver(),
-                    processManager,
-                    mockk(relaxed = true),
-                    LoggerFactory.getLogger("t"),
-                ) { 1000L }
+            val strictFires = firesWith(AgentInputResolver())
 
             strictFires.fire(pending().copy(originAgentName = "h"), ProcessStatus.FINISHED)
 
@@ -410,17 +404,7 @@ class ContinuationFireServiceTest {
                 )
             resolvedParams(graph)
             coEvery { processManager.getProcessInfo(7) } returns originInfo(mapOf("SUMMARY" to "the subject"))
-            val realFires =
-                ContinuationFireService(
-                    repo,
-                    agents,
-                    authorizer,
-                    runStarter,
-                    AgentInputResolver(),
-                    processManager,
-                    mockk(relaxed = true),
-                    LoggerFactory.getLogger("t"),
-                ) { 1000L }
+            val realFires = firesWith(AgentInputResolver())
 
             realFires.fire(pending().copy(originAgentName = "h"), ProcessStatus.FINISHED)
 
@@ -452,17 +436,7 @@ class ContinuationFireServiceTest {
             every { agents.agents } returns mapOf("h" to graph)
             coEvery { repo.claim(5) } returns true
             coEvery { processManager.getProcessInfo(7) } returns originInfo(mapOf("SUMMARY" to "the subject"))
-            val realFires =
-                ContinuationFireService(
-                    repo,
-                    agents,
-                    authorizer,
-                    runStarter,
-                    AgentInputResolver(),
-                    processManager,
-                    mockk(relaxed = true),
-                    LoggerFactory.getLogger("t"),
-                ) { 1000L }
+            val realFires = firesWith(AgentInputResolver())
             val resolve = slot<RunStartRequest>()
             var resolved: Map<String, String>? = null
             coEvery {
