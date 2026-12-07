@@ -15,6 +15,7 @@ import homer.app.models.RunnerConfig
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.local.LocalRunner
 import homer.app.services.AgentFilesService
+import homer.app.services.AgentLoadConfig
 import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
 import homer.app.services.ContinuationFireService
@@ -27,12 +28,16 @@ import homer.app.services.CronSchedulerService
 import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchSweepService
 import homer.app.services.GraphInspectRunner
+import homer.app.services.InterruptedRunReconciler
 import homer.app.services.LangGraphInspectService
 import homer.app.services.LangGraphRunStatusService
 import homer.app.services.LlmEventStreamService
 import homer.app.services.LogTailService
 import homer.app.services.MaintenanceModeService
 import homer.app.services.MaintenanceModeTuning
+import homer.app.services.McpAgentTools
+import homer.app.services.McpRunOutcome
+import homer.app.services.McpRunTools
 import homer.app.services.McpToolFactory
 import homer.app.services.ProcessGraphInspectRunner
 import homer.app.services.QuestionWaitPolicy
@@ -60,41 +65,43 @@ internal val servicesModule =
             AgentsService(
                 agentsSearchPath = appConfig.agentsSearchPath,
                 logger = get { parametersOf("homer.app.services.AgentsService") },
-                broadcaster = get(),
-                maxConfigFileBytes = appConfig.server.maxConfigFileBytes,
-                inputSchemaValidator = get(),
-                inputResolver = get(),
-                runnerAliases = setOf(LocalRunner.ALIAS) + get<AppConfig>().runners.keys,
-                agentSysEnvNames = appConfig.agentSysEnvNames,
-                runnerTagSets = {
-                    val cfg = get<AppConfig>()
-                    buildList {
-                        if (cfg.server.localRunner.tags
-                                .isNotEmpty()
-                        ) {
-                            add(
-                                cfg.server.localRunner.tags
-                                    .toSet(),
-                            )
-                        }
-                        cfg.runners.values.forEach { r ->
-                            when (r) {
-                                is RunnerConfig.Kubernetes -> {
-                                    if (r.tags.isNotEmpty()) add(r.tags.toSet())
+                config =
+                    AgentLoadConfig(
+                        maxConfigFileBytes = appConfig.server.maxConfigFileBytes,
+                        runnerAliases = setOf(LocalRunner.ALIAS) + appConfig.runners.keys,
+                        agentSysEnvNames = appConfig.agentSysEnvNames,
+                        runnerTagSets = {
+                            val cfg = get<AppConfig>()
+                            buildList {
+                                if (cfg.server.localRunner.tags
+                                        .isNotEmpty()
+                                ) {
+                                    add(
+                                        cfg.server.localRunner.tags
+                                            .toSet(),
+                                    )
                                 }
+                                cfg.runners.values.forEach { r ->
+                                    when (r) {
+                                        is RunnerConfig.Kubernetes -> {
+                                            if (r.tags.isNotEmpty()) add(r.tags.toSet())
+                                        }
 
-                                is RunnerConfig.Ssh -> {
-                                    if (r.tags.isNotEmpty()) add(r.tags.toSet())
-                                }
+                                        is RunnerConfig.Ssh -> {
+                                            if (r.tags.isNotEmpty()) add(r.tags.toSet())
+                                        }
 
-                                is RunnerConfig.External -> {
-                                    r.allowedTags?.let { add(it.toSet()) }
+                                        is RunnerConfig.External -> {
+                                            r.allowedTags?.let { add(it.toSet()) }
+                                        }
+                                    }
                                 }
+                                get<RunnerRegistry>().externalDomains.forEach { addAll(it.instanceTagSets()) }
                             }
-                        }
-                        get<RunnerRegistry>().externalDomains.forEach { addAll(it.instanceTagSets()) }
-                    }
-                },
+                        },
+                    ),
+                broadcaster = get(),
+                inputResolver = get(),
             )
         }
 
@@ -146,29 +153,58 @@ internal val servicesModule =
         }
 
         single {
-            StartupReconciliation(
+            InterruptedRunReconciler(
                 processRepository = get(),
                 questionsService = get(),
                 runMessagesService = get<RunMessagesService>(),
+                hookService = get(),
+                agentsService = get(),
+                logger = get { parametersOf("homer.app.services.InterruptedRunReconciler") },
+            )
+        }
+
+        single {
+            StartupReconciliation(
+                interruptedRuns = get(),
                 dispatchService = get(),
                 continuationService = get(),
                 hookService = get(),
+            )
+        }
+
+        single {
+            McpRunOutcome(
+                processManager = get(),
+                artifactService = get(),
+                processEventBroadcaster = get(),
+            )
+        }
+
+        single {
+            McpRunTools(
+                processManager = get(),
+                artifactService = get(),
+                authorizer = get(),
+                mcpConfig = get<AppConfig>().server.mcp,
+            )
+        }
+
+        single {
+            McpAgentTools(
                 agentsService = get(),
-                logger = get { parametersOf("homer.app.services.StartupReconciliation") },
+                agentInputResolver = get(),
+                agentRunStarter = get(),
+                runOutcome = get(),
+                mcpConfig = get<AppConfig>().server.mcp,
+                logger = get { parametersOf("homer.app.services.McpAgentTools") },
             )
         }
 
         single {
             McpToolFactory(
-                agentsService = get(),
                 authorizer = get(),
-                agentInputResolver = get(),
-                agentRunStarter = get(),
-                processManager = get(),
-                artifactService = get(),
-                processEventBroadcaster = get(),
-                mcpConfig = get<AppConfig>().server.mcp,
-                logger = get { parametersOf("homer.app.services.McpToolFactory") },
+                agentTools = get(),
+                runTools = get(),
             )
         }
 

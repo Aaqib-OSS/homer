@@ -33,6 +33,7 @@ internal enum class Layer {
                         "RunPreflight",
                         "StartAdmission",
                         "ProcessManager",
+                        "ProcessTransitionEffects",
                         "CostMeter",
                         "ArtifactService",
                         "LogTailService",
@@ -59,6 +60,9 @@ internal enum class Layer {
                         "Authorizer",
                         "CooldownGate",
                         "StartupReconciliation",
+                        "InterruptedRunReconciler",
+                        "McpAgentTools",
+                        "McpRunOutcome",
                     ),
                 // Process: the run itself, whose WORKING write sits next to ProcessExecutor's CREATED write
                 // in "Status precedence rules". LockManager, ParallelRunsManager: the in-memory gates Process holds.

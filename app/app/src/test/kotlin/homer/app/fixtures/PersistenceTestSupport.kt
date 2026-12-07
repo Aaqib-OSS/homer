@@ -23,6 +23,8 @@ import homer.app.services.DispatchService
 import homer.app.services.DispatchTargetGate
 import homer.app.services.ProcessEventBroadcaster
 import homer.app.services.ProcessManager
+import homer.app.services.ProcessManagerConfig
+import homer.app.services.ProcessTransitionEffects
 import homer.app.services.QuestionsService
 import homer.app.services.ResultTokenService
 import homer.app.services.persistence.ContinuationRepository
@@ -63,13 +65,17 @@ object PersistenceTestSupport {
         db: DatabaseService = tempDatabase(),
     ): ProcessManager {
         val registry = ProcessJobRegistry()
+        val evicted = onProcessEvicted
         return ProcessManager(
             ProcessRepository(db, registry),
             registry,
             logger,
             broadcaster,
-            maxProcesses,
-            onProcessEvicted = onProcessEvicted,
+            config = ProcessManagerConfig(maxProcesses = maxProcesses),
+            effects =
+                object : ProcessTransitionEffects {
+                    override suspend fun onProcessEvicted(processId: Int) = evicted(processId)
+                },
         )
     }
 

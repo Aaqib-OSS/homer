@@ -29,8 +29,8 @@ import org.slf4j.LoggerFactory
  * based on the agent's `inputs` (or `queryParams` alias) configuration.
  */
 class AgentInputResolver(
-    private val inputSchemaValidator: InputSchemaValidator = InputSchemaValidator(),
-    private val paramValidator: ParamValidator = ParamValidator(),
+    internal val inputSchemaValidator: InputSchemaValidator = InputSchemaValidator(),
+    internal val paramValidator: ParamValidator = ParamValidator(),
 ) {
     /**
      * Resolves agent inputs from one HTTP request, dispatching each [Param] to query, JSON body or header.
