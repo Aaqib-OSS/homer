@@ -817,6 +817,11 @@
           "minimum": 1,
           "description": "Opt-in graceful stop: the run is stopped this many seconds before maxRunSeconds, so its onStop: steps finish before the cluster's hard deadline kills the pod. Must be smaller than maxRunSeconds. null = no soft deadline."
         },
+        "retryUnstartedExec": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in: re-run a command whose exec channel was lost before the command started, proven by a launcher-written claim under the pod's runtime dir. A loss with the claim already taken still kills and fails. The image needs sh and mkdir. See ADR-0103."
+        },
         "jobTtlSecondsAfterFinished": {
           "type": ["integer", "null"],
           "minimum": 0,

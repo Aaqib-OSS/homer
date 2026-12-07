@@ -829,6 +829,57 @@ class KubernetesWorkspaceSyncTest {
     }
 
     @Test
+    fun `a transfer channel that ended without an exit status is told apart from a command that refused`() {
+        for (sentinel in listOf(EXEC_NO_EXIT_STATUS_SENTINEL, EXEC_ENDED_WITHOUT_EXIT_CODE)) {
+            val e = failedUpload(exitedProcess(sentinel))
+
+            assertTrue(e is LostTransferChannelException, "exit $sentinel is a lost channel: $e")
+            assertTrue(e.message!!.contains("no exit status"), e.message)
+        }
+
+        for (exit in 1..255) {
+            val e = failedUpload(exitedProcess(exit))
+
+            assertFalse(e is LostTransferChannelException, "exit $exit is the pod's own answer: $e")
+            assertTrue(e.message!!.contains("exit $exit"), e.message)
+        }
+    }
+
+    @Test
+    fun `a transfer whose channel never reports is a timeout, never a lost channel that may be re-sent`() {
+        val hung =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns ByteArrayOutputStream()
+                every { waitFor(any<Long>(), any<TimeUnit>()) } answers {
+                    waitUnfinished(firstArg(), secondArg())
+                    false
+                }
+            }
+
+        val e = failedUpload(hung)
+
+        assertFalse(e is LostTransferChannelException, "a live channel is never re-sent: $e")
+        assertTrue(e.message!!.contains("within 60s"), e.message)
+    }
+
+    /** Runs a private-file upload against a pod whose only exec is [proc], returning the failure it raises. */
+    private fun failedUpload(proc: Process): Throwable {
+        val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> proc }, "ns", "pod-1")
+        return assertFailsWith<IllegalStateException> { sync.writePrivateFile("/w/.homer/env/a1.env", "x".toByteArray()) }
+    }
+
+    private fun exitedProcess(code: Int): Process =
+        mockk(relaxed = true) {
+            every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+            every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+            every { outputStream } returns ByteArrayOutputStream()
+            every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+            every { exitValue() } returns code
+        }
+
+    @Test
     fun `a download whose tar floods stderr keeps only the capped head and still drains the stream to EOF (CWE-770)`(
         @TempDir local: Path,
         @TempDir remote: Path,

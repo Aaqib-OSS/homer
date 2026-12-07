@@ -173,6 +173,9 @@ data class RunnerState(
 data class PodTermination(
     val reason: String,
     val message: String,
+    // On ExecChannelLost with the unstarted-exec opt-in: false = Homer's claim won, so nothing ran;
+    // true = the launcher's claim won; null = unknown, opt-in off, or a stop by Kubernetes. ADR-0103.
+    val launched: Boolean? = null,
 )
 
 @Serializable

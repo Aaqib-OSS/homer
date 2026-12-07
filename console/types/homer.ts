@@ -75,8 +75,9 @@ export type PodPhase =
 // Pod Startup Failure
 export interface PodStartupFailure { reason: string; message: string; events: string[] }
 
-// Pod Termination (the pod was stopped by Kubernetes)
-export interface PodTermination { reason: string; message: string }
+// Pod Termination (the pod was stopped by Kubernetes, or the exec channel into it was lost).
+// `launched` is set only on ExecChannelLost: false = never started, true = it did, null = unknown (ADR-0103).
+export interface PodTermination { reason: string; message: string; launched?: boolean | null }
 
 // Runner State (per-process)
 export interface RunnerState {

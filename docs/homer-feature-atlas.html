@@ -2541,7 +2541,9 @@ sftpTransferTimeoutSeconds: 60 # per-operation SFTP deadline (default 300)</code
             the pod in a one-pod Job that waits out namespace quota and is removed by its TTL. A stalled API server fails
             the run after a fixed 30 s instead of holding it, while the exec and workspace streams stay open. An exec
             channel that closes while the pod still runs is reported as <code>ExecChannelLost</code> in the run's
-            <code>runner.termination</code>, and the leftover command is killed before the step fails.</p>
+            <code>runner.termination</code>, and the leftover command is killed before the step fails; a step's env-file
+            upload is re-sent when its channel dies mid-transfer, and opt-in <code>retryUnstartedExec</code> re-runs a
+            command whose channel was lost before it started, recording <code>launched</code> in the termination.</p>
           <pre><code>runners:
   k8s: !&lt;kubernetes&gt;
     namespace: homer
@@ -2550,7 +2552,8 @@ sftpTransferTimeoutSeconds: 60 # per-operation SFTP deadline (default 300)</code
     homerApiUrl: http://homer.homer.svc.cluster.local:8080
     workload: Job        # default Pod
     maxRunSeconds: 7200       # default 86400
-    gracefulStopSeconds: 300  # soft deadline 300 s earlier</code></pre>
+    gracefulStopSeconds: 300  # soft deadline 300 s earlier
+    retryUnstartedExec: true  # re-run a command lost before it started</code></pre>
         </article>
 
         <article class="f">

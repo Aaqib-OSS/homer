@@ -80,14 +80,14 @@ as a premature abstraction; a field added to either spec must be added to
 `sessionSpecText` too, or it vanishes from the rendered text.
 
 **A lost Kubernetes exec channel** is diagnosed in
-`KubernetesShellExecutor.exitCodeOf`, after `failIfPodStopped` has had its
-say: a pod Kubernetes stopped keeps its own `runner.termination` reason, and
-a channel lost while the pod still runs stops the leftover command through
-the same pod-wide `killInsidePod` the abort path uses (ADR-0041), then fails
-the step as `ExecChannelLost` with the cause on the run's
-`runner.termination`. There is no reattach: a command still running when its
-channel dies is killed, never waited for — a decision with its rejected
-reattach alternative in ADR-0103, not a pause.
+`KubernetesShellExecutor.exitCodeOf`, after `failIfPodStopped`: a pod
+Kubernetes stopped keeps its own termination reason. A loss on a
+running pod kills the leftover command pod-wide (`killInsidePod`, ADR-0041)
+and fails the step `ExecChannelLost` — never a reattach: a command still
+running is killed, not waited for. An env-file upload is re-sent when
+its channel dies, and `retryUnstartedExec: true` re-execs a command whose
+launcher never took its claim (the `mkdir` proves nothing ran); anything else
+kills, and `launched` names the case (ADR-0103).
 
 Every run reaches a runner through the claim queue (ADR-0066):
 `RunnerRegistry.forAgent(agent)` returns a `QueuedRunner` whose

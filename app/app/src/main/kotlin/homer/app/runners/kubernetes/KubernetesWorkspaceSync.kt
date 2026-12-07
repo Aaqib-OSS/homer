@@ -13,6 +13,15 @@ import kotlin.io.path.isRegularFile
 import kotlin.time.Duration
 
 /**
+ * An exec channel that ended without an exit status, so the transfer it carried never completed: the caller may
+ * re-send the same bytes on a new channel. A timeout is not this — the channel may still be alive (ADR-0103).
+ */
+internal class LostTransferChannelException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+/**
  * Workspace transfer into a pod as one gzip'd tar stream per direction over exec (ADR-0043); the image needs `tar` and
  * `gzip`. As in the ssh WorkspaceSync, upload excludes match names at any depth unless `/`-anchored, a missing remote
  * download is a no-op, and downloads honour a [DownloadMode] (ADR-0055).
@@ -182,9 +191,10 @@ class KubernetesWorkspaceSync(
         }
         stderr.thread.join(2_000)
         val exit = proc.exitValue()
-        if (exit != 0) {
-            throw IllegalStateException("$what failed (${describeExit(exit)}): ${stderr.text}")
-        }
+        if (exit == 0) return
+        val message = "$what failed (${describeExit(exit)}): ${stderr.text}"
+        // A negative exit is a channel that died, not a command that refused: only that is safe to re-send.
+        if (isNoExitStatus(exit)) throw LostTransferChannelException(message) else throw IllegalStateException(message)
     }
 
     /** Renders an exit code for error messages, naming client-java's "no exit status" values. */

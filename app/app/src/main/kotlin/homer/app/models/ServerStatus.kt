@@ -95,6 +95,9 @@ data class RunnerStateResponse(
 data class PodTerminationResponse(
     val reason: String,
     val message: String,
+    // Whether the command had started when the exec channel was lost; null when unknown or not
+    // an ExecChannelLost loss. See ADR-0103.
+    val launched: Boolean? = null,
 )
 
 @Serializable

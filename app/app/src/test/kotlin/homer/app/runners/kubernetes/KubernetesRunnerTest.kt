@@ -576,6 +576,49 @@ class KubernetesRunnerTest {
     }
 
     @Test
+    fun `retryUnstartedExec reaches the shell, so a channel lost before the claim was taken re-runs the command`(
+        @org.junit.jupiter.api.io.TempDir tmp: java.nio.file.Path,
+    ) = runTest {
+        val api = mockk<CoreV1Api>(relaxed = true)
+        stubCreatePod(api)
+        stubEvents(api, emptyList())
+        stubPodStatus(api, readyPod())
+        val commands = mutableListOf<List<String>>()
+        var kills = 0
+        val exec =
+            KubernetesExecClient { _, _, argv, _ ->
+                when {
+                    argv.getOrNull(2) == PodProcessControl.CLAIM_CHECK -> {
+                        exitingProcess(PodProcessControl.CLAIM_UNTAKEN)
+                    }
+
+                    argv == listOf("sh", "-c", "kill -KILL -1") -> {
+                        kills++
+                        exitingProcess(0)
+                    }
+
+                    else -> {
+                        commands += argv
+                        exitingProcess(if (commands.size == 1) EXEC_NO_EXIT_STATUS_SENTINEL else 0)
+                    }
+                }
+            }
+        val runner = kubernetesRunner("k8s-dev", config.copy(retryUnstartedExec = true), api, exec, nowMs = { 5_000L })
+        val session = runner.openSession(params)
+
+        val result =
+            session.shell.cmd(
+                ExecRequest(command = listOf("sleep"), timeout = kotlin.time.Duration.parse("10s")),
+                ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+            )
+
+        assertEquals(0, result.exitCode)
+        assertEquals(2, commands.size, "the command was re-run once: $commands")
+        assertNotEquals(commands[0][3], commands[1][3], "the re-exec takes a fresh claim: $commands")
+        assertEquals(0, kills, "nothing ran, so the pod-wide kill must not run")
+    }
+
+    @Test
     fun `a pod stopped mid-run dates the terminated state from the session open time`(
         @org.junit.jupiter.api.io.TempDir tmp: java.nio.file.Path,
     ) = runTest {

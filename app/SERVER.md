@@ -2598,6 +2598,7 @@ started in-process by Homer ([ADR-0030](../docs/adr/0030-runagent-in-process-dis
 | `workload` | `Pod` \| `Job` | No | `Pod` | Kubernetes object each run executes in; `Job` is opt-in — see [Job workload](#job-workload). |
 | `maxRunSeconds` | `Long` | No | `86400` | Upper bound on a whole run's wall-clock time in the cluster, `>= 1` (default 24 h). Kubernetes stops the pod at the limit, and the run fails up to `terminationGracePeriodSeconds` (30 s by default) later, because the main container ignores SIGTERM; the run's `runner.termination` says `DeadlineExceeded`. Set on the pod in both modes — see [Job workload](#job-workload). |
 | `gracefulStopSeconds` | `Long?` | No | `null` | Opt-in soft deadline: this many seconds before the pod's `maxRunSeconds` hard deadline, Homer interrupts the step that is running so the agent's `onStop:` steps can save state before Kubernetes kills the pod. `>= 1` and smaller than `maxRunSeconds`; `null` (default) = no soft deadline, and no extra Kubernetes read. The pod's `activeDeadlineSeconds` is unchanged, so a stop phase that overruns still ends with the pod. See [Job workload](#job-workload) and [AGENT.md → Graceful stop](AGENT.md#graceful-stop). |
+| `retryUnstartedExec` | `Boolean` | No | `false` | Opt-in: re-run a command whose exec channel was lost *before* the command started, proven by a claim (`mkdir`) its launcher takes in the pod's runtime directory. A loss with the claim already taken, or one the check cannot decide, still kills pod-wide and fails `ExecChannelLost`; at most one re-exec per step and three per session. The image needs `sh` and `mkdir`. See [ADR-0103](../docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md) § Amendment (2026-12-07). |
 | `jobTtlSecondsAfterFinished` | `Long?` | No | `null` | Seconds a finished Job is kept before the cluster deletes it, `>= 0`; only valid with `workload: Job`; `null` = `3600` — see [Job workload](#job-workload). |
 | `homerApiUrl` | `String?` | No | `null` | Cluster-internal Homer URL; exposed in-pod as `HMR_API_URL` so the `homer-*` helpers and MCP question tools can reach Homer from inside the pod. |
 | `env` | `Map<String, String>` | No | `{}` | Per-runner environment variables, layered between `globalEnv` and agent `env` — the place for values describing *this* runner's host/image (`PATH` with `/opt/homebrew/bin` on a macOS ssh box, `JAVA_HOME`, `HOME` for a uid with no passwd entry). Values support `@SYSENV:VAR` (fail-fast at startup, and the resolved names join the telemetry redaction set exactly like `@SYSENV` in `globalEnv`); keys must be shell identifiers (`^[A-Za-z_][A-Za-z0-9_]*$`) and must not use the reserved `HMR_` prefix. Remote runners receive no `parentEnvAllowlist` host env, so this is also where a value the image must still see goes. Like agent `env`, values reach each command through a 0600 env file in the pod's workspace that the command's shell sources and removes before it starts, never through the exec request. For a run that selected this runner via `runnerTags` rather than by alias, these keys are instead merged **above** agent `env` when the run is claimed — see [Runner claim queue](#runner-claim-queue). |
@@ -2668,6 +2669,33 @@ step. A pod Kubernetes actually stopped still wins — its own reason
 Homer does not reattach to a lost channel: a command that was still
 running is not waited for. See
 [ADR-0103](../docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+
+The failure names which case the loss was. The env-file upload that carries a
+step's `env` is re-sent when its channel dies mid-transfer — the write is
+idempotent, so it is retried up to three times with 250 ms and 1 s between the
+attempts, and nothing is killed because nothing of the step has run. With
+`retryUnstartedExec: true`, a command whose channel was lost before it started
+is re-run instead: its launcher takes a claim (a `mkdir` of a random path in
+the pod's runtime directory) before it `exec`s, and the same `mkdir` tells
+Homer afterwards whether any launcher got that far. Only a claim the pod still
+lacks — proof the command never started — re-runs it, once per step and at
+most three times per session; a taken claim, or a check that cannot answer,
+kills the pod-wide and fails as before. The run's `runner.termination`
+carries `launched`: `false` for a re-runnable loss, `true` when the claim was
+taken, and `null` when the opt-in is off, the answer was unknown, or
+Kubernetes stopped the pod. The image needs `sh` and `mkdir` for the opt-in.
+See
+[ADR-0103](../docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md)
+§ Amendment (2026-12-07).
+
+```yaml
+runners:
+  k8s-dev: !<kubernetes>
+    image: ubuntu:24.04
+    retryUnstartedExec: true
+```
+
+The same in JSON: `{"runners":{"k8s-dev":{"type":"kubernetes","image":"ubuntu:24.04","retryUnstartedExec":true}}}`.
 
 **A stalled API server.** Every non-streaming call the runner makes to the
 API server — creating, reading, patching and deleting pods and Jobs, listing
