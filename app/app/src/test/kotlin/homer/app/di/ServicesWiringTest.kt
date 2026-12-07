@@ -12,6 +12,7 @@ import homer.app.models.Server
 import homer.app.services.AgentFilesService
 import homer.app.services.AgentsService
 import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
@@ -67,6 +68,7 @@ class ServicesWiringTest {
                     single { processManager }
                     single { mockk<QuestionsService>(relaxed = true) }
                     single { mockk<DispatchService>(relaxed = true) }
+                    single { mockk<DispatchRecordService>(relaxed = true) }
                     single { mockk<DispatchGroupService>(relaxed = true) }
                     single { mockk<RunMessagesService>(relaxed = true) }
                     single { mockk<ServerMetaRepository>(relaxed = true) }
