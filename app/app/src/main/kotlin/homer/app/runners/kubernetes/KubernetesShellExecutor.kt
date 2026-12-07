@@ -62,7 +62,7 @@ class KubernetesShellExecutor(
 
     /**
      * Claims of commands that returned an exit status, removed by the next launch's wrapper; one executor lives per
-     * session, and a claim Homer won or could not answer for is never listed, so it stays for that session.
+     * session, and a claim Homer won or could not answer for is never listed, so it stays for that session (ADR-0103).
      */
     private val finishedClaims = mutableListOf<String>()
 

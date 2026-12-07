@@ -50,7 +50,7 @@ internal class PodProcessControl(
     /**
      * [argv] behind a launcher that takes [claim] before it runs anything: a claim the pod already holds makes the
      * launcher exit [RemoteShell.CLAIM_TAKEN] without exec'ing, so a re-exec of a command that did start cannot run a
-     * second copy. [finished] holds only claims whose launcher returned an exit status, removed once [claim] is taken.
+     * second copy. [finished] holds only claims whose launcher returned an exit status, removed once [claim] is taken (ADR-0103).
      */
     fun claimLaunch(
         claim: String,
