@@ -9,6 +9,8 @@ import homer.app.executors.ParallelRunsManager
 import homer.app.executors.ProcessDeps
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.ProcessTerminalCleanup
+import homer.app.executors.RunInputCap
 import homer.app.executors.RunMessageExpiry
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
@@ -79,10 +81,14 @@ class CooldownEndpointTest {
             ProcessExecutor(
                 telemetryService = TestFixtures.mockTelemetryService(),
                 processManager = processManager,
-                runInputBytes = processManager,
-                maxInputBytes = maxInputBytes,
-                questionsService = mockk<QuestionsService>(relaxed = true),
-                runMessages = mockk<RunMessageExpiry>(relaxed = true),
+                inputCap = RunInputCap(runInputBytes = processManager, maxInputBytes = maxInputBytes),
+                terminalCleanup =
+                    ProcessTerminalCleanup(
+                        questions = mockk<QuestionsService>(relaxed = true),
+                        runMessages = mockk<RunMessageExpiry>(relaxed = true),
+                        statusReads = processManager,
+                        logger = TestFixtures.mockLogger(),
+                    ),
                 coroutineScope = CoroutineScope(Dispatchers.Default + Job()),
                 logger = TestFixtures.mockLogger(),
             )

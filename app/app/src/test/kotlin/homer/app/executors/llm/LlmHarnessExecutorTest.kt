@@ -146,14 +146,11 @@ class LlmHarnessExecutorTest {
         random: Random = Random.Default,
         settlementScope: CoroutineScope = settlement,
     ) = LlmHarnessExecutor(
-        harness,
-        langfuse,
-        telemetry,
-        processManager,
-        costMeter,
-        settlementScope,
-        LocalFileOperations(),
-        llmCostResolver = resolver,
+        harness = harness,
+        langfuseClient = langfuse,
+        recording = LlmAttemptRecording(harness, telemetry, processManager, costMeter, settlementScope, resolver),
+        stepRecords = processManager,
+        fileOperations = LocalFileOperations(),
         random = random,
     )
 

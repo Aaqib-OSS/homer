@@ -14,19 +14,10 @@ import java.nio.file.Path
 import kotlin.io.path.Path
 
 class WorkspaceConfigFactory(
-    private val workspaceRoot: String,
-    private val globalEnv: Map<String, String>,
+    private val config: WorkspaceEnvConfig,
     private val textCompiler: DefaultTextCompiler,
-    private val parentEnvAllowlist: List<String> = emptyList(),
     // Injected for testability; production wiring passes `System::getenv`.
     private val hostEnvSupplier: () -> Map<String, String> = { emptyMap() },
-    private val maxOutputBytes: Long = Long.MAX_VALUE,
-    // `globalEnv` keys sourced from the host env via `@SYSENV:`: that declares them credentials, so every run
-    // redacts them.
-    private val sysEnvBackedGlobalEnvNames: Set<String> = emptySet(),
-    // Same contract, per runner alias: names behind a runner's `env` whose raw
-    // value referenced `@SYSENV:`. Resolved by alias in createWorkspaceConfig.
-    private val sysEnvBackedRunnerEnvNames: Map<String, Set<String>> = emptyMap(),
 ) {
     fun createWorkspaceConfig(
         lineage: RunLineage,
@@ -36,13 +27,13 @@ class WorkspaceConfigFactory(
         runner: RunnerEnvLayer = RunnerEnvLayer(),
     ): WorkspaceConfig {
         // A blank alias would silently drop every @SYSENV:-backed runner env name from the redacted set.
-        require(runner.alias.isNotBlank() || sysEnvBackedRunnerEnvNames.isEmpty()) {
+        require(runner.alias.isNotBlank() || config.sysEnvBackedRunnerEnvNames.isEmpty()) {
             "runnerAlias must not be blank when sysEnvBackedRunnerEnvNames is non-empty"
         }
         val hostEnv = hostEnvSupplier()
         val env = composeEnv(hostEnv, runner, agent.env, queryParams, lineage)
 
-        val serverRoot = Path(textCompiler.replaceArguments(workspaceRoot, globalEnv))
+        val serverRoot = Path(textCompiler.replaceArguments(config.workspaceRoot, config.globalEnv))
         val requestedRoot =
             serverRoot.resolve(textCompiler.replaceArguments(agent.workspace.path, env))
         val projectRoot = resolveProjectRoot(serverRoot, requestedRoot, agent.workspace.path)
@@ -62,14 +53,14 @@ class WorkspaceConfigFactory(
             clearAfterFinish = agent.workspace.cleanAfterFinish,
             lockKey = renderTemplatedKey(agent.lockStrategy.key, env, textCompiler),
             ancestorLockKeys = lineage.ancestorLockKeys,
-            maxOutputBytes = maxOutputBytes,
+            maxOutputBytes = config.maxOutputBytes,
             parentEnvLayerNames = if (runner.includeParentEnv) parentEnvLayerNames(hostEnv, env) else emptySet(),
             // Union of declared secrets, host-sourced globals and the callback token Homer appends to env after this
             // call; the redactor resolves names at redact time, so the name still hits.
             secretEnvNames =
                 secretEnvNames +
-                    sysEnvBackedGlobalEnvNames +
-                    (sysEnvBackedRunnerEnvNames[runner.alias] ?: emptySet()) +
+                    config.sysEnvBackedGlobalEnvNames +
+                    (config.sysEnvBackedRunnerEnvNames[runner.alias] ?: emptySet()) +
                     CALLBACK_TOKEN,
         )
     }
@@ -89,11 +80,11 @@ class WorkspaceConfigFactory(
         buildMap {
             // Lowest precedence: only the operator-allowlisted host env keys.
             if (runner.includeParentEnv) {
-                parentEnvAllowlist.forEach { key ->
+                config.parentEnvAllowlist.forEach { key ->
                     hostEnv[key]?.let { put(key, it) }
                 }
             }
-            putAll(globalEnv)
+            putAll(config.globalEnv)
             putAll(runner.env)
             putAll(agentEnv)
             putAll(queryParams)
@@ -153,7 +144,7 @@ class WorkspaceConfigFactory(
     private fun parentEnvLayerNames(
         hostEnv: Map<String, String>,
         env: Map<String, String>,
-    ): Set<String> = parentEnvAllowlist.filterTo(mutableSetOf()) { key -> hostEnv[key] != null && env[key] == hostEnv[key] }
+    ): Set<String> = config.parentEnvAllowlist.filterTo(mutableSetOf()) { key -> hostEnv[key] != null && env[key] == hostEnv[key] }
 }
 
 /**

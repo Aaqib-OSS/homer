@@ -173,8 +173,8 @@ class SizeLimitsTest {
 
         /**
          * The widest non-`data` constructor (ADR-0082); it may only be lowered. A `data` class is a
-         * parameter object. Recomputed after the service-constructor split: the widest is still 13, in
-         * `ContinuationService` and `AgentExecutor`, so no lower value passes.
+         * parameter object. Recomputed after the service-constructor and execution-core splits: the
+         * widest is still 13, in `ContinuationService`, so no lower value passes.
          */
         const val MAX_CONSTRUCTOR_PARAMETERS = 13
         val DECLARATION_KEYWORD = Regex("""\b(fun|class|object|interface)\b""")

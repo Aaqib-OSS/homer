@@ -20,6 +20,7 @@ import homer.app.infra.TelemetryService
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.infra.WorkspaceEnvConfig
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.LockStrategy
@@ -1232,8 +1233,7 @@ class ProcessTest {
             processDeps().copy(
                 workspaceConfigFactory =
                     WorkspaceConfigFactory(
-                        workspaceRoot = "/tmp/homer",
-                        globalEnv = emptyMap(),
+                        config = WorkspaceEnvConfig(workspaceRoot = "/tmp/homer", globalEnv = emptyMap()),
                         textCompiler = DefaultTextCompiler(),
                     ),
                 lockManager = lockManager,
@@ -1322,8 +1322,7 @@ class ProcessTest {
                     processDeps().copy(
                         workspaceConfigFactory =
                             WorkspaceConfigFactory(
-                                workspaceRoot = "/tmp/homer",
-                                globalEnv = emptyMap(),
+                                config = WorkspaceEnvConfig(workspaceRoot = "/tmp/homer", globalEnv = emptyMap()),
                                 textCompiler = DefaultTextCompiler(),
                             ),
                         lockManager = lockManager,

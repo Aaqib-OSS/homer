@@ -21,6 +21,8 @@ import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import homer.app.services.persistence.ProcessRecordReads
 import homer.app.services.persistence.ServerMetaRepository
 import io.ktor.client.request.header
@@ -225,11 +227,13 @@ class MaintenanceStartGateTest {
                     processExecutor = executor,
                     processFactory = mockk(relaxed = true),
                     telemetryService = TestFixtures.mockTelemetryService(),
-                    costMeter = mockk(relaxed = true),
-                    maxInvocationDepth = 5,
-                    cooldownGate = mockk(relaxed = true),
-                    maintenanceGate = gate,
-                    processReads = reads,
+                    preflight =
+                        RunPreflight(
+                            maxInvocationDepth = 5,
+                            costMeter = mockk(relaxed = true),
+                            cooldownGate = mockk(relaxed = true),
+                        ),
+                    admission = StartAdmission(maintenanceGate = gate, processReads = reads),
                 )
         }
     }
