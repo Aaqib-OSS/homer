@@ -14,6 +14,7 @@ import homer.app.models.ExtraUploadSpec
 import homer.app.models.RunnerConfig
 import homer.app.runners.DownloadMode
 import homer.app.runners.RunnerSessionParams
+import homer.app.runners.TransferTooLargeException
 import homer.app.runners.queue.RunnerClaimQueue
 import io.mockk.every
 import io.mockk.mockk
@@ -51,7 +52,7 @@ class ExternalRunnerSessionTest {
     private val queue = RunnerClaimQueue(maxPending = 10)
 
     private fun domain(config: RunnerConfig.External = RunnerConfig.External(token = "t", homerApiUrl = "https://homer.internal")) =
-        ExternalRunnerDomain("workers", config, queue, clock = { now })
+        ExternalRunnerDomain("workers", config, queue, nowMs = { now })
 
     private fun params(projectRoot: Path): RunnerSessionParams {
         val ws =
@@ -926,6 +927,10 @@ class ExternalRunnerSessionTest {
             }
             assertThrows<RunnerTransferTooLargeException> {
                 pastDeadline(slowDomain()) { throw RunnerTransferTooLargeException(16) }
+            }
+            // The tar bounds moved to :runner-protocol and throw a module-local type: it keeps its 413 too.
+            assertThrows<TransferTooLargeException> {
+                pastDeadline(slowDomain()) { throw TransferTooLargeException(16) }
             }
             assertThrows<RunnerTransferTimeoutException> {
                 pastDeadline(slowDomain()) { throw java.io.IOException("channel cancelled") }

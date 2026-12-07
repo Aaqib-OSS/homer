@@ -1,8 +1,6 @@
 package homer.app.runners
 
-import homer.app.exceptions.RunnerTransferTooLargeException
-import homer.app.fixtures.TestFixtures
-import homer.app.models.RunnerConfig
+import homer.app.fixtures.TransferFixtures
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -222,7 +220,7 @@ class TarStreamsTest {
         val dst = tmp.resolve("bomb-dst").createDirectories()
         val bound = 64L * 1024
 
-        assertThrows<RunnerTransferTooLargeException> {
+        assertThrows<TransferTooLargeException> {
             TarStreams.extract(
                 ByteArrayInputStream(bytes),
                 dst,
@@ -781,7 +779,7 @@ class TarStreamsTest {
     @Test
     fun `a failed landing delete is reported as content left behind (CWE-59)`() {
         assumeTrue(
-            TestFixtures.posixPermissionsEnforced(),
+            TransferFixtures.posixPermissionsEnforced(),
             "POSIX write bits not enforced (root or non-POSIX FS); the denied unlink cannot be exercised",
         )
         val dst = tmp.resolve("failclosed-landing-dst").createDirectories()
@@ -879,7 +877,7 @@ class TarStreamsTest {
         incompressibleFile(src, "big.bin", 64 * 1024)
         val budget = 4L * 1024
 
-        val refused = assertThrows<RunnerTransferTooLargeException> { packedWithinBudget(src, budget) }
+        val refused = assertThrows<TransferTooLargeException> { packedWithinBudget(src, budget) }
 
         assertEquals("Workspace archive exceeds the pack limit of $budget bytes", refused.message)
         assertFalse(refused.message!!.contains(tmp.toString()), "the reason must carry no host path")
@@ -893,7 +891,7 @@ class TarStreamsTest {
         val budget = 8L * 1024
         val out = ByteArrayOutputStream()
 
-        assertThrows<RunnerTransferTooLargeException> { TarStreams.pack(out, src, maxBytes = budget) }
+        assertThrows<TransferTooLargeException> { TarStreams.pack(out, src, maxBytes = budget) }
 
         assertTrue(out.size() <= budget + 1024, "the walk stopped near the budget, wrote ${out.size()} bytes")
     }
@@ -905,7 +903,7 @@ class TarStreamsTest {
         repeat(32) { Files.createSymbolicLink(src.resolve("link$it"), target) }
 
         // The one 8 KiB file behind 32 links fits the budget once; each link packs it again.
-        assertThrows<RunnerTransferTooLargeException> { packedWithinBudget(src, 64L * 1024) }
+        assertThrows<TransferTooLargeException> { packedWithinBudget(src, 64L * 1024) }
     }
 
     @Test
@@ -924,12 +922,7 @@ class TarStreamsTest {
         val needed = tarBytes(packed(src)).size.toLong()
 
         assertContentEquals(tarBytes(packed(src)), tarBytes(packedWithinBudget(src, needed)))
-        assertThrows<RunnerTransferTooLargeException> { packedWithinBudget(src, needed - 1) }
-    }
-
-    @Test
-    fun `the pack budget stays at or under the transfer ceiling an external domain applies (ADR-0066)`() {
-        assertTrue(TarStreams.MAX_PACKED_BYTES <= RunnerConfig.External(token = "t").maxTransferBytes)
+        assertThrows<TransferTooLargeException> { packedWithinBudget(src, needed - 1) }
     }
 
     @Test
@@ -938,7 +931,7 @@ class TarStreamsTest {
         val bounded = BoundedOutputStream(inner, 1)
 
         bounded.write(7)
-        assertThrows<RunnerTransferTooLargeException> { bounded.write(8) }
+        assertThrows<TransferTooLargeException> { bounded.write(8) }
 
         assertContentEquals(byteArrayOf(7), inner.toByteArray())
     }
@@ -949,7 +942,7 @@ class TarStreamsTest {
         val bounded = BoundedOutputStream(inner, 4)
 
         bounded.write(byteArrayOf(1, 2, 3, 4))
-        assertThrows<RunnerTransferTooLargeException> { bounded.write(byteArrayOf(5, 6), 0, 2) }
+        assertThrows<TransferTooLargeException> { bounded.write(byteArrayOf(5, 6), 0, 2) }
         bounded.write(byteArrayOf(9, 9), 0, 0)
 
         assertContentEquals(byteArrayOf(1, 2, 3, 4), inner.toByteArray())

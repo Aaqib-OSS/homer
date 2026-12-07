@@ -5,6 +5,7 @@ import homer.app.infra.AgentInputChecks
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.AgentLoadErrors
 import homer.app.infra.AgentReloadDiff
+import homer.app.infra.AgentScanConfig
 import homer.app.infra.AgentScanner
 import homer.app.infra.AgentSysEnvAllowlist
 import homer.app.infra.InputSchemaValidator
@@ -45,11 +46,10 @@ class AgentsService(
     private val scanner: AgentScanner =
         AgentInputChecks(logger, paramValidator).let { inputChecks ->
             AgentScanner(
-                agentsSearchPath,
+                AgentScanConfig(agentsSearchPath, maxConfigFileBytes),
                 logger,
                 sysEnvResolver,
                 sysEnvAllowlist,
-                maxConfigFileBytes,
                 AgentDefinitionValidator(logger, runnerAliases, runnerTagSets, inputResolver, inputSchemaValidator, inputChecks),
                 inputChecks,
             )

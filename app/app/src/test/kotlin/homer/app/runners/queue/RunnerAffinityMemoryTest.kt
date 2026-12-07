@@ -11,7 +11,7 @@ class RunnerAffinityMemoryTest {
     private fun memory(
         maxEntries: Int = 8,
         ttlMs: Long = 60_000,
-    ) = RunnerAffinityMemory(maxEntries = maxEntries, ttlMs = ttlMs, clock = { now })
+    ) = RunnerAffinityMemory(maxEntries = maxEntries, ttlMs = ttlMs, nowMs = { now })
 
     @Test
     fun `an unknown key resolves to nothing and a recorded one to its instance`() {

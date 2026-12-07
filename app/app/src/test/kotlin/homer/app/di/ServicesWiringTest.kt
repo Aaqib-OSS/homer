@@ -7,11 +7,19 @@ import homer.app.infra.FileOperations
 import homer.app.models.AppConfig
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
+import homer.app.models.QuestionsConfig
+import homer.app.models.Server
 import homer.app.services.AgentFilesService
 import homer.app.services.AgentsService
+import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchService
+import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
+import homer.app.services.QuestionsMcpToolFactory
 import homer.app.services.QuestionsService
+import homer.app.services.RunMessagesService
 import homer.app.services.WorkspacePurgeService
+import homer.app.services.persistence.ServerMetaRepository
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.verify
@@ -23,8 +31,10 @@ import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.assertContains
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * `ServicesWiring` is built only by the real boot. This resolves its bindings from the module: `AgentFilesService`
@@ -56,6 +66,10 @@ class ServicesWiringTest {
                     single { agentsService }
                     single { processManager }
                     single { mockk<QuestionsService>(relaxed = true) }
+                    single { mockk<DispatchService>(relaxed = true) }
+                    single { mockk<DispatchGroupService>(relaxed = true) }
+                    single { mockk<RunMessagesService>(relaxed = true) }
+                    single { mockk<ServerMetaRepository>(relaxed = true) }
                     single { DefaultTextCompiler() }
                 },
             )
@@ -109,5 +123,33 @@ class ServicesWiringTest {
             .purgeExpired()
 
         assertFalse(Files.exists(projectRoot), "the purge deletes under the root the wiring resolved")
+    }
+
+    @Test
+    fun `MaintenanceModeService reads the drain flag from the app's shutdown state`() {
+        val draining = homer.app.isDraining
+        val previous = draining.get()
+        draining.set(true)
+        try {
+            assertTrue(koin().get<MaintenanceModeService>().isDraining())
+        } finally {
+            draining.set(previous)
+        }
+    }
+
+    @Test
+    fun `QuestionsMcpToolFactory takes its wait cap from the config`() {
+        val config =
+            AppConfig(
+                agentsSearchPath = "unused-in-this-test",
+                workspaceRootPath = "unused-in-this-test",
+                databasePath = "unused-in-this-test",
+                server = Server(questions = QuestionsConfig(maxWaitSec = 42)),
+            )
+
+        val factory = koin(config = config).get<QuestionsMcpToolFactory>()
+        val ask = factory.buildServer(processId = 1).tools.getValue("ask_user_and_wait")
+
+        assertContains(ask.tool.description.orEmpty(), "cap: 42")
     }
 }

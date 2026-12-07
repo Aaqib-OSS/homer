@@ -13,11 +13,9 @@ plugins {
 }
 
 dependencies {
-    // The protocol DTOs, TarStreams and ProcessGroupSupport come from :app; logback is excluded so
-    // slf4j-simple stays the sole SLF4J binding.
-    implementation(project(":app")) {
-        exclude(group = "ch.qos.logback")
-    }
+    // The protocol DTOs, TarStreams and ProcessGroupSupport come from :runner-protocol, so the runner
+    // jar carries no server dependency; slf4j-simple stays the sole SLF4J binding (ADR-0119).
+    implementation(project(":runner-protocol"))
     implementation(libs.clikt)
     implementation(libs.kotlinxSerialization)
     implementation(libs.kotlinxCoroutines)
@@ -107,7 +105,7 @@ val generateRunnerVersion =
 
 sourceSets.named("main") { resources.srcDir(generateRunnerVersion) }
 
-// The runner image ships its own few runtime dependencies on top of :app's, so it gets the same
+// The runner image ships its own few runtime dependencies on top of :runner-protocol's, so it gets the same
 // CVE gate as :app (ADR-0088): the NVD mirror, runtimeClasspath only, :app's suppressions.
 dependencyCheck {
     failBuildOnCVSS = 7.0f

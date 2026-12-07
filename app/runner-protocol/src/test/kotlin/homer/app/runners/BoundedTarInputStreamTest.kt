@@ -1,6 +1,5 @@
 package homer.app.runners
 
-import homer.app.exceptions.RunnerTransferTooLargeException
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.list
 import io.kotest.property.arbitrary.long
@@ -88,7 +87,7 @@ class BoundedTarInputStreamTest {
         assertTrue(tar.size < 1024, "the fixture must be small compressed, got ${tar.size}")
         val dst = destination()
 
-        assertThrows<RunnerTransferTooLargeException> { extract(tar, dst, bound) }
+        assertThrows<TransferTooLargeException> { extract(tar, dst, bound) }
 
         val written = writtenBytes(dst)
         assertTrue(written <= bound, "extraction stopped at the bound, wrote $written bytes")
@@ -100,7 +99,7 @@ class BoundedTarInputStreamTest {
         val dst = destination()
         dst.resolve("f0").writeText("kept")
 
-        assertThrows<RunnerTransferTooLargeException> { extract(sparseTar(listOf(16 * bound)), dst, bound, DownloadMode.OVERLAY) }
+        assertThrows<TransferTooLargeException> { extract(sparseTar(listOf(16 * bound)), dst, bound, DownloadMode.OVERLAY) }
 
         assertEquals("kept", dst.resolve("f0").readText())
     }
@@ -131,7 +130,7 @@ class BoundedTarInputStreamTest {
                 if (expanded > bound) assertTrue(outcome.isFailure, "holes $holes past bound $bound were extracted")
                 val clearlyUnder = expanded + paxHeaderSlack * holes.size <= bound
                 if (clearlyUnder) assertTrue(outcome.isSuccess, "holes $holes under bound $bound: $outcome")
-                outcome.exceptionOrNull()?.let { assertTrue(it is RunnerTransferTooLargeException, "unexpected failure $it") }
+                outcome.exceptionOrNull()?.let { assertTrue(it is TransferTooLargeException, "unexpected failure $it") }
             }
         }
     }

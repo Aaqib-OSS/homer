@@ -57,11 +57,11 @@ class QuestionsMcpToolFactoryTest {
         runMessagesService: RunMessagesService = mockk(relaxed = true),
     ) = QuestionsMcpToolFactory(
         questionsService = service,
-        questionsConfig = config,
         dispatchRecordService = dispatchRecordService,
         dispatchGroupService = dispatchGroupService,
         runMessagesService = runMessagesService,
         logger = TestFixtures.mockLogger(),
+        waitPolicy = QuestionWaitPolicy(config.maxWaitSec),
     )
 
     private fun request(
@@ -365,6 +365,17 @@ class QuestionsMcpToolFactoryTest {
             assertTrue("check_answer" in firstText(result), "timeout must instruct re-polling: ${firstText(result)}")
             assertEquals(30_000, currentTime)
         }
+
+    @Test
+    fun `the wait policy clamps a requested ttl to its maximum`() {
+        val policy = QuestionWaitPolicy(maxWaitSec = 60)
+
+        assertEquals(60, policy.ttlSec(5_000.0), "a ttl past the cap is clamped to it")
+        assertEquals(7, policy.ttlSec(7.0))
+        assertEquals(1, policy.ttlSec(0.0), "a ttl below one second is floored at one")
+        assertEquals(60, policy.ttlSec(null), "an absent ttl is the cap")
+        assertEquals(15, policy.holdChunkSec)
+    }
 
     @Test
     fun `ask_user_and_wait clamps ttl to maxWaitSec`() =

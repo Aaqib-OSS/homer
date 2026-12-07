@@ -16,7 +16,7 @@ import kotlin.math.abs
  * wins. With a [replayCache] and a `timestampHeader`, a signature already seen in its window is a replay (ADR-0010).
  */
 class HmacVerifier(
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
     private val replayCache: HmacReplayCache? = null,
 ) {
     sealed class Result {
@@ -83,7 +83,7 @@ class HmacVerifier(
         val tsRaw = cfg.timestampHeader?.let { headers(it) }
         if (cfg.timestampHeader != null) {
             val tsMillis = parseTimestampMillis(tsRaw) ?: return null
-            if (abs(clock() - tsMillis) / 1000 > cfg.replayToleranceSec) return null
+            if (abs(nowMs() - tsMillis) / 1000 > cfg.replayToleranceSec) return null
         }
         val values =
             mapOf(

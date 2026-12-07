@@ -368,7 +368,7 @@ class KubernetesRunnerJobStartupTest {
         api: CoreV1Api,
         batch: BatchV1Api,
         cfg: RunnerConfig.Kubernetes = config,
-    ) = KubernetesRunner("k8s-dev", cfg, api, { _, _, _, _ -> mockk(relaxed = true) }, clock = { 0L }, batchApi = batch)
+    ) = KubernetesRunner("k8s-dev", cfg, api, { _, _, _, _ -> mockk(relaxed = true) }, nowMs = { 0L }, batchApi = batch)
 
     /** A batch API answering the create with a Job carrying a uid, the read with [read], and the delete with `{}`. */
     private fun jobApi(

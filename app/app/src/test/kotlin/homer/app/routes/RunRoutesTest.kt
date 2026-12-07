@@ -23,6 +23,7 @@ import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.LangGraphRunStatusService
 import homer.app.services.MaintenanceModeService
+import homer.app.services.MaintenanceModeTuning
 import homer.app.services.ProcessManager
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -103,7 +104,7 @@ class RunRoutesTest : ApiRouteTestBase() {
             config = MaintenanceConfig(),
             initialEnabled = false,
             logger = logger,
-            isDraining = homer.app.isDraining::get,
+            tuning = MaintenanceModeTuning(isDraining = homer.app.isDraining::get),
         )
 
     @Test

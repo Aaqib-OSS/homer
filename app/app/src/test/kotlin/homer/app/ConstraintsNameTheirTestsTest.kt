@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /**
  * Doc-drift backstop for the `Constraint:` bullets of the backend CLAUDE.md guides under `app/`: each ends with
- * `Enforced by `Class#test name`.` naming a test of `:app`, `:architecture`, `:homer-runner` or `agentdebug`. A bullet
+ * `Enforced by `Class#test name`.` naming a test of `:app`, `:architecture`, `:homer-runner`, `:runner-protocol` or `agentdebug`. A bullet
  * naming none, an undeclared class or a non-`@Test` function fails; that the test fails on a break is review's check.
  */
 class ConstraintsNameTheirTestsTest {
@@ -20,7 +20,7 @@ class ConstraintsNameTheirTestsTest {
 
     private val testSources: Map<String, String> =
         // Exactly the trees guardedRepoFiles declares (app/app is a test input already).
-        listOf("app", "architecture", "homer-runner", "agentdebug")
+        listOf("app", "architecture", "homer-runner", "runner-protocol", "agentdebug")
             .map { File(repoRoot, "app/$it/src/test/kotlin") }
             .filter { it.isDirectory }
             .flatMap { it.walkTopDown().filter { f -> f.isFile && f.extension == "kt" }.toList() }

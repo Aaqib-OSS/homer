@@ -12,10 +12,13 @@ import kotlin.test.assertTrue
  */
 class RawFileReadRuleTest {
     @Test
-    fun `app main code reads a run file only through the bounded read`() {
+    fun `app and runner-protocol main code read a run file only through the bounded read`() {
+        val sources =
+            (Sources.appMain.files + Sources.main("runner-protocol").files)
+                .associate { it.path to File(it.path).readText() }
         val violations =
             rawReadsOutsideAllowlist(
-                Sources.appMain.files.associate { it.path to File(it.path).readText() },
+                sources,
                 ALLOWLIST,
             ).map {
                 Violation(
@@ -98,8 +101,9 @@ class RawFileReadRuleTest {
 
     private companion object {
         /**
-         * The raw reads left in `:app` main, each with why it may stay. A read of a run/agent/runner
-         * path never belongs here; a stale entry (one whose file no longer matches) fails the rule.
+         * The raw reads left in `:app` and `:runner-protocol` main, each with why it may stay. A read of
+         * a run/agent/runner path never belongs here; a stale entry (one whose file no longer matches)
+         * fails the rule.
          */
         val ALLOWLIST =
             mapOf(

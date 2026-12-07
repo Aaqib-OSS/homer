@@ -3,13 +3,6 @@ package homer.app.models
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/**
- * How long Homer holds a pull runner's `claim` or `next` long-poll before answering 204.
- * `RunnerProtocol.POLL_SEC` is defined as this, so the heartbeat floor below and the protocol
- * cannot drift apart.
- */
-const val RUNNER_LONG_POLL_SEC = 30
-
 /** Kubernetes object a run executes in: a bare Pod (default) or a Job. */
 @Serializable
 enum class KubernetesWorkload { Pod, Job }

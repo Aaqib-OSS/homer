@@ -306,7 +306,14 @@ class LlmEventStreamService(
         stopWhen: suspend () -> Boolean = { false },
     ): Long {
         val tail =
-            LlmLineTail(processId, cmdIndex, artifact, harnesses.getValue(artifact.kind), logger, startOffset, skipThroughEventIndex)
+            LlmLineTail(
+                processId,
+                cmdIndex,
+                artifact,
+                harnesses.getValue(artifact.kind),
+                logger,
+                LlmResumePoint(startOffset, skipThroughEventIndex),
+            )
         if (emitPrompt) tail.emitPrompt(this)
         var file: SeekableByteChannel? = null
         // A refused file stays refused: the follow then only waits for its usual end.
