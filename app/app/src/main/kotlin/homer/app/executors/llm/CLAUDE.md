@@ -94,7 +94,11 @@ A new LLM coding CLI is a small `Command` subclass (the `LlmCommand`
 contract) plus an `LlmHarness` adapter, not a new executor —
 `LlmHarnessExecutor` (retry; `LlmAttemptRecording` owns the attempt's output
 shaping, pricing, accounting and telemetry hand-off) is shared. See
-ADR-0070. An adapter is stateless: the only state it may keep lives in the
+ADR-0070. `LlmAttemptRecording` deliberately stays the facade that builds
+`LlmAttemptOutput`, `LlmAttemptAccounting` and `LlmTelemetryHandOff` with
+their shared harness-named logger in one place — the executor holds none of
+the three directly, and unpacking them into it was the rejected alternative.
+An adapter is stateless: the only state it may keep lives in the
 translation `translator()` returns for one read (see "LLM cost accounting" above).
 
 0. Add the `Command` subclass implementing `Command.LlmCommand`, with its

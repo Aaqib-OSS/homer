@@ -180,7 +180,7 @@ Streams, `HOMER_LOG_LEVEL` and `HOMER_LOG_DIR` are documented in [`SERVER.md`](S
 ## Adding a new command type
 
 1. Add a subclass of the sealed `Command` class in [`models/Command.kt`](app/src/main/kotlin/homer/app/models/Command.kt) with the appropriate kaml tag (e.g. `@SerialName("myType")`).
-2. Implement the executor in `executors/MyCmdExecutor.kt` satisfying the `CommandExecutor` contract, and register it in `CommandExecutorFactory`; add a test at `executors/MyCmdExecutorTest.kt`.
+2. Implement the executor in `executors/MyCmdExecutor.kt` satisfying the `CommandExecutor` contract, and register it — an `LlmCommand` kind in `LlmCommandExecutors.create` (the LLM guide's recipe, step 3), any other kind in `CommandExecutorFactory`; add a test at `executors/MyCmdExecutorTest.kt`.
 3. Update the schema, `AGENT.md` and the rest of the contract surface per root §10 — `SchemaValidationTest` and `AgentMdExamplesTest` backstop the sync.
 
 ## Adding a new field to `Agent` or a `Command` subclass
