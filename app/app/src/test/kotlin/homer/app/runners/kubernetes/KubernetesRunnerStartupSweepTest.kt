@@ -56,7 +56,7 @@ class KubernetesRunnerStartupSweepTest {
             val deletedNames = mutableListOf<String>()
             stubDelete(api, deletedNames)
 
-            val runner = KubernetesRunner("k8s", config, api, dummyExec())
+            val runner = kubernetesRunner("k8s", config, api, dummyExec())
             val registry = RunnerRegistry(listOf(runner))
             val status = SweepStatus()
 
@@ -81,7 +81,7 @@ class KubernetesRunnerStartupSweepTest {
             val deleted = mutableListOf<String>()
             stubDelete(api, deleted)
 
-            val runner = KubernetesRunner("k8s", config, api, dummyExec())
+            val runner = kubernetesRunner("k8s", config, api, dummyExec())
             val registry = RunnerRegistry(listOf(runner))
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
@@ -102,7 +102,7 @@ class KubernetesRunnerStartupSweepTest {
                 }
             every { api.listNamespacedPod(any()) } returns listReq
 
-            val runner = KubernetesRunner("k8s", config, api, dummyExec())
+            val runner = kubernetesRunner("k8s", config, api, dummyExec())
             val registry = RunnerRegistry(listOf(runner))
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
@@ -147,7 +147,7 @@ class KubernetesRunnerStartupSweepTest {
                 }
             every { api.deleteNamespacedPod(any(), any()) } returns deleteReq
 
-            val runner = KubernetesRunner("k8s", config, api, dummyExec())
+            val runner = kubernetesRunner("k8s", config, api, dummyExec())
             val registry = RunnerRegistry(listOf(runner))
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
@@ -167,7 +167,7 @@ class KubernetesRunnerStartupSweepTest {
             val deleted = mutableListOf<String>()
             stubDelete(api, deleted)
 
-            val runner = KubernetesRunner("k8s", config, api, dummyExec())
+            val runner = kubernetesRunner("k8s", config, api, dummyExec())
             val registry = RunnerRegistry(listOf(runner))
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
@@ -193,7 +193,7 @@ class KubernetesRunnerStartupSweepTest {
                 }
             every { api.listNamespacedPod(any()) } returns listReq
 
-            val runner = KubernetesRunner("k8s", config, api, dummyExec(), instanceId = "inst-xyz")
+            val runner = kubernetesRunner("k8s", config, api, dummyExec(), instanceId = "inst-xyz")
             val registry = RunnerRegistry(listOf(runner))
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
@@ -221,7 +221,7 @@ class KubernetesRunnerStartupSweepTest {
                     job("homer-stray", processId = null),
                 )
             val batch = interceptedBatchV1Api(seen) { if (it.method == "GET") 200 to jobs else 200 to "{}" }
-            val runner = KubernetesRunner("k8s", jobConfig, api, dummyExec(), instanceId = "inst-xyz", batchApi = batch)
+            val runner = kubernetesRunner("k8s", jobConfig, api, dummyExec(), instanceId = "inst-xyz", batchApi = batch)
             val status = SweepStatus()
 
             val logged = sweepLog { KubernetesRunnerStartupSweep(RunnerRegistry(listOf(runner)), pm, status).sweep() }
@@ -258,7 +258,7 @@ class KubernetesRunnerStartupSweepTest {
             val deleted = mutableListOf<String>()
             stubDelete(api, deleted)
             val batch = interceptedBatchV1Api(mutableListOf()) { if (it.method == "GET") 200 to jobList() else 200 to "{}" }
-            val runner = KubernetesRunner("k8s", jobConfig, api, dummyExec(), batchApi = batch)
+            val runner = kubernetesRunner("k8s", jobConfig, api, dummyExec(), batchApi = batch)
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
 
@@ -276,7 +276,7 @@ class KubernetesRunnerStartupSweepTest {
             val deleted = mutableListOf<String>()
             stubDelete(api, deleted)
             val seen = mutableListOf<Request>()
-            val runner = KubernetesRunner("k8s", config, api, dummyExec(), batchApi = interceptedBatchV1Api(seen))
+            val runner = kubernetesRunner("k8s", config, api, dummyExec(), batchApi = interceptedBatchV1Api(seen))
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
 
@@ -295,7 +295,7 @@ class KubernetesRunnerStartupSweepTest {
             val deleted = mutableListOf<String>()
             stubDelete(api, deleted)
             val batch = interceptedBatchV1Api(mutableListOf()) { 403 to """{"message":"jobs.batch is forbidden"}""" }
-            val runner = KubernetesRunner("k8s", jobConfig, api, dummyExec(), batchApi = batch)
+            val runner = kubernetesRunner("k8s", jobConfig, api, dummyExec(), batchApi = batch)
             val pm = PersistenceTestSupport.processManager(logger = LoggerFactory.getLogger("pm-test"))
             val status = SweepStatus()
 

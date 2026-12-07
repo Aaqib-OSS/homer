@@ -38,21 +38,47 @@ class SshRunnerSessionTest {
             session = clientSession,
             shell = shell,
             sync = sync,
-            remoteWorkspaceRoot = "/remote",
-            remoteProjectRoot = remoteProjectRoot,
-            remoteWorkdir = "$remoteProjectRoot/workdir",
-            translator =
-                RemotePathTranslator(
-                    serverProjectRoot = "/local/p1",
-                    remoteProjectRoot = "/remote/p1",
-                    remoteAgentDir = "/remote/p1/.homer/agent",
-                    apiUrl = null,
+            layout =
+                SshRemoteLayout(
+                    remoteWorkspaceRoot = "/remote",
+                    remoteProjectRoot = remoteProjectRoot,
+                    remoteWorkdir = "$remoteProjectRoot/workdir",
                 ),
-            initialEnv = mapOf(EnvConstants.WORK_DIR to "/local/p1/workdir"),
-            syncExcludes = excludes,
-            runnerAlias = "ssh-box",
-            extraUploads = extras,
+            spec =
+                SshSessionSpec(
+                    runnerAlias = "ssh-box",
+                    translator =
+                        RemotePathTranslator(
+                            serverProjectRoot = "/local/p1",
+                            remoteProjectRoot = "/remote/p1",
+                            remoteAgentDir = "/remote/p1/.homer/agent",
+                            apiUrl = null,
+                        ),
+                    initialEnv = mapOf(EnvConstants.WORK_DIR to "/local/p1/workdir"),
+                    syncExcludes = excludes,
+                    extraUploads = extras,
+                ),
         )
+
+    @Test
+    fun `the session spec's toString names env variables without their values`() {
+        val token = "s3cr3t-token-value"
+        val spec =
+            SshSessionSpec(
+                runnerAlias = "ssh-box",
+                translator = mockk(relaxed = true),
+                initialEnv = mapOf("HMR_API_URL" to "https://homer.internal", "TOKEN" to token),
+                syncExcludes = emptyList(),
+                extraUploads = listOf(ExtraUploadSpec("/app/scripts", ".homer/scripts", env = "SCRIPTS_DIR")),
+            )
+
+        val text = spec.toString()
+
+        assertTrue(text.contains("TOKEN"), text)
+        assertTrue(text.contains("SCRIPTS_DIR"), text)
+        assertFalse(text.contains(token), text)
+        assertFalse(text.contains("homer.internal"), text)
+    }
 
     @Test
     fun `createWorkspace mkdirs remote root and workdir and returns translated overrides`() =

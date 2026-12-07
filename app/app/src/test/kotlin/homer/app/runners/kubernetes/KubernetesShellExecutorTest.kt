@@ -60,7 +60,7 @@ class KubernetesShellExecutorTest {
                 proc
             }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         val result =
             executor.cmd(
                 ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds, env = mapOf("FOO" to "bar")),
@@ -80,7 +80,7 @@ class KubernetesShellExecutorTest {
         val api = mockk<CoreV1Api>(relaxed = true)
         val proc = fakeProcess(stdout = "hi\n", stderr = "warn\n", exit = 0)
         val client = KubernetesExecClient { _, _, _, _ -> proc }
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
@@ -97,7 +97,7 @@ class KubernetesShellExecutorTest {
         val api = mockk<CoreV1Api>(relaxed = true)
         val proc = fakeProcess(stdout = "keep 1\ndrop me\nkeep 2\n", stderr = "drop err\n", exit = 0)
         val client = KubernetesExecClient { _, _, _, _ -> proc }
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
@@ -139,7 +139,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else neverFinishes
             }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         val err = tmp.resolve("err")
         // Timeout must propagate so callers fail fast.
         var thrown: Throwable? = null
@@ -188,7 +188,7 @@ class KubernetesShellExecutorTest {
             }
         val client = KubernetesExecClient { _, _, _, _ -> proc }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertThrows<PodFailedDuringExecutionException> {
             executor.cmd(
@@ -229,7 +229,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else neverFinishes
             }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, maxOutputBytes = cap)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, maxOutputBytes = cap)
 
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
@@ -296,7 +296,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else overflowing
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -364,7 +364,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else overflowing
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -399,7 +399,7 @@ class KubernetesShellExecutorTest {
                 every { exitValue() } returns 0
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> exited },
                 mockk(relaxed = true),
                 "homer",
@@ -430,7 +430,7 @@ class KubernetesShellExecutorTest {
         val exited = CountDownLatch(1)
         val lateClosing = lateClosingProcess(exited, lateStdout = "last stdout line\n")
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> lateClosing },
                 mockk(relaxed = true),
                 "homer",
@@ -456,7 +456,7 @@ class KubernetesShellExecutorTest {
         val exited = CountDownLatch(1)
         val lateClosing = lateClosingProcess(exited, lateStderr = "last stderr line\n")
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> lateClosing },
                 mockk(relaxed = true),
                 "homer",
@@ -498,7 +498,7 @@ class KubernetesShellExecutorTest {
                 every { exitValue() } returns 0
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> exited },
                 mockk(relaxed = true),
                 "homer",
@@ -538,7 +538,7 @@ class KubernetesShellExecutorTest {
                 every { exitValue() } returns 0
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> blockedOnStderr },
                 mockk(relaxed = true),
                 "homer",
@@ -567,7 +567,7 @@ class KubernetesShellExecutorTest {
         // step must not report that exit code as success (ADR-0063).
         val proc = fakeProcess(stdout = "hi\n", stderr = "", exit = 0)
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> proc },
                 mockk(relaxed = true),
                 "homer",
@@ -674,7 +674,7 @@ class KubernetesShellExecutorTest {
         val seen = mutableListOf<PodTermination>()
 
         val executor =
-            KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -717,7 +717,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 KubernetesExecClient { _, _, _, _ -> closed },
                 api,
                 "homer",
@@ -750,7 +750,7 @@ class KubernetesShellExecutorTest {
             }
         var killedBeforeFailing = false
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 runningPodApi(),
                 "homer",
@@ -771,7 +771,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val proc = fakeProcess(stdout = "", stderr = "", exit = EXEC_ENDED_WITHOUT_EXIT_CODE)
         val client = KubernetesExecClient { _, _, _, _ -> proc }
-        val executor = KubernetesShellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -789,7 +789,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 proc
             }
-        val executor = KubernetesShellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -808,7 +808,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -834,7 +834,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -875,7 +875,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -914,7 +914,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -952,7 +952,7 @@ class KubernetesShellExecutorTest {
                     IllegalThreadStateException("wss://api/exec?command=env&command=TOKEN=$encoded raw TOKEN=$secret")
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -991,7 +991,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -1025,7 +1025,7 @@ class KubernetesShellExecutorTest {
                 proc
             }
 
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         executor.cmd(
             ExecRequest(command = listOf("sh", "-s", "-"), timeout = 10.seconds, stdIn = "echo hi"),
             ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
@@ -1045,7 +1045,7 @@ class KubernetesShellExecutorTest {
         val stdErr = tmp.resolve("err")
 
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -1102,7 +1102,7 @@ class KubernetesShellExecutorTest {
         val seen = mutableListOf<PodTermination>()
         val client = KubernetesExecClient { _, _, _, _ -> fakeProcess("", "", 137) }
         val executor =
-            KubernetesShellExecutor(client, stoppedPodApi(), "homer", "pod-1", maxRunSeconds = 60, onTermination = { seen += it })
+            shellExecutor(client, stoppedPodApi(), "homer", "pod-1", maxRunSeconds = 60, onTermination = { seen += it })
 
         val e = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -1119,7 +1119,7 @@ class KubernetesShellExecutorTest {
         var called = false
         val client = KubernetesExecClient { _, _, _, _ -> fakeProcess("", "", 1) }
         val executor =
-            KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 called =
                     true
             })
@@ -1136,7 +1136,7 @@ class KubernetesShellExecutorTest {
         val api = podStatusApi(podWithStatus("Failed"))
         val client = KubernetesExecClient { _, _, _, _ -> fakeProcess("", "", 0) }
 
-        assertEquals(0, run(KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS), tmp).exitCode)
+        assertEquals(0, run(shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS), tmp).exitCode)
         verify(exactly = 0) { api.readNamespacedPodStatus(any(), any()) }
     }
 
@@ -1160,7 +1160,7 @@ class KubernetesShellExecutorTest {
             }
         var starts = 0
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 KubernetesExecClient { _, _, _, _ ->
                     starts++
                     proc
@@ -1194,7 +1194,7 @@ class KubernetesShellExecutorTest {
                 every { fieldSelector(any()) } returns this
                 every { execute() } returns CoreV1EventList()
             }
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val e = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -1209,7 +1209,7 @@ class KubernetesShellExecutorTest {
         val seen = mutableListOf<PodTermination>()
         val api = stoppedPodApi(podWithStatus("Failed", "Evicted", "The node was low on resource: memory."))
         val executor =
-            KubernetesShellExecutor(killedClient(1), api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(killedClient(1), api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -1235,7 +1235,7 @@ class KubernetesShellExecutorTest {
                 fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL)
             }
         val executor =
-            KubernetesShellExecutor(client, stoppedPodApi(oomKilled), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, stoppedPodApi(oomKilled), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -1259,7 +1259,7 @@ class KubernetesShellExecutorTest {
                 ),
             )
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(EXEC_NO_EXIT_STATUS_SENTINEL),
                 sequencedPodApi(sidecarFailed, sidecarFailed),
                 "homer",
@@ -1306,7 +1306,7 @@ class KubernetesShellExecutorTest {
         val failed = podWithStatus("Failed", "DeadlineExceeded", "Pod was active longer than the deadline")
         val api = sequencedPodApi(running, running, failed, failed)
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1328,7 +1328,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = podStatusApi(podWithStatus("Running"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(143),
                 api,
                 "homer",
@@ -1348,7 +1348,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = podStatusApi(podWithStatus("Running"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(1),
                 api,
                 "homer",
@@ -1368,7 +1368,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = sequencedPodApi(podWithStatus("Running"), error = ApiException(404, "gone"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1390,7 +1390,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = sequencedPodApi(podWithStatus("Running"), error = ApiException(500, "boom"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1416,7 +1416,7 @@ class KubernetesShellExecutorTest {
             running
         }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1443,7 +1443,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val result =
             executor.cmd(
@@ -1476,7 +1476,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
             ExecRequest(command = listOf("echo"), timeout = 10.seconds, interruptGrace = 5.seconds),
@@ -1496,7 +1496,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
             ExecRequest(
@@ -1528,7 +1528,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 if (isSignalling(argv) || argv.last() == "true") fakeProcess("", "", 0) else neverFinishing()
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
@@ -1595,7 +1595,7 @@ class KubernetesShellExecutorTest {
                     else -> neverFinishing()
                 }
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
@@ -1626,7 +1626,7 @@ class KubernetesShellExecutorTest {
                     else -> neverFinishing()
                 }
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
@@ -1668,7 +1668,7 @@ class KubernetesShellExecutorTest {
                 }
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -1706,7 +1706,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 if (argv.last() == "true") throw IllegalStateException("setsid: not found") else fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
             ExecRequest(
@@ -1767,6 +1767,47 @@ class KubernetesShellExecutorTest {
             every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
             every { exitValue() } returns exit
         }
+
+    @Test
+    fun `the exec settings' defaults are the tuning the executor carried before they were grouped`() {
+        val settings = KubernetesExecSettings(maxRunSeconds = RUN_LIMIT_SECONDS)
+
+        assertEquals(Long.MAX_VALUE, settings.maxOutputBytes)
+        assertEquals(5_000L, settings.pumpJoinMs)
+        assertEquals(500L, settings.stopReasonPollMs)
+        assertEquals(5_000L, settings.stopReasonBudgetMs)
+        assertEquals(5_000L, settings.signalExecSlackMs)
+        assertEquals(KubernetesRunnerSession.REMOTE_ENV_DIR, settings.envDir)
+    }
+
+    /** The executor under test, with the pod identity fixed and the tuning passed as settings. */
+    private fun shellExecutor(
+        client: KubernetesExecClient,
+        api: CoreV1Api,
+        namespace: String = "homer",
+        podName: String = "pod-1",
+        maxRunSeconds: Long,
+        maxOutputBytes: Long = Long.MAX_VALUE,
+        pumpJoinMs: Long = 5_000L,
+        stopReasonPollMs: Long = 500L,
+        stopReasonBudgetMs: Long = 5_000L,
+        signalExecSlackMs: Long = 5_000L,
+        onTermination: suspend (PodTermination) -> Unit = {},
+    ) = KubernetesShellExecutor(
+        client,
+        api,
+        namespace,
+        podName,
+        KubernetesExecSettings(
+            maxRunSeconds = maxRunSeconds,
+            maxOutputBytes = maxOutputBytes,
+            pumpJoinMs = pumpJoinMs,
+            stopReasonPollMs = stopReasonPollMs,
+            stopReasonBudgetMs = stopReasonBudgetMs,
+            signalExecSlackMs = signalExecSlackMs,
+        ),
+        onTermination,
+    )
 
     private companion object {
         /** The pod-wide kill the channel-loss path runs, as the executor's killInsidePod starts it. */
