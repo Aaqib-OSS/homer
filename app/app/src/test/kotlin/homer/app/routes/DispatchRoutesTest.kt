@@ -64,6 +64,16 @@ class DispatchRoutesTest {
                 processManager = processManager,
             )
 
+        /** The registration and row outlets over the same database, as the operator routes wire them. */
+        val dispatchRecords =
+            PersistenceTestSupport.dispatchRecordService(
+                db = db,
+                questionsService = questions,
+                agentsService = agents,
+                inputResolver = inputResolver,
+                processManager = processManager,
+            )
+
         /** The group create path over the same database, wired as the callback route wires it. */
         val groups =
             PersistenceTestSupport.dispatchGroupService(
@@ -103,12 +113,13 @@ class DispatchRoutesTest {
             val token = runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatches.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
                 }
 
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             // Operator answers the question -> fire starts the target run.
@@ -137,6 +148,7 @@ class DispatchRoutesTest {
             mountCallbackRoutes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             val resp =
@@ -148,7 +160,7 @@ class DispatchRoutesTest {
 
             assertEquals(HttpStatusCode.OK, resp.status)
             val created = apiJson.decodeFromString<CreateDispatchResponse>(resp.bodyAsText())
-            assertEquals(created.questionId, runBlocking { h.dispatches.get(created.dispatchId) }?.questionId)
+            assertEquals(created.questionId, runBlocking { h.dispatchRecords.get(created.dispatchId) }?.questionId)
         }
 
     @Test
@@ -159,6 +171,7 @@ class DispatchRoutesTest {
             mountCallbackRoutes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             val resp =
@@ -179,6 +192,7 @@ class DispatchRoutesTest {
             mountCallbackRoutes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             val resp =
@@ -201,12 +215,13 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatches.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
                 }
 
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             // fire() catches all non-cancellation exceptions and marks the dispatch FAILED immediately.
@@ -235,12 +250,13 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatches.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
                 }
 
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             val answerResp =
@@ -264,11 +280,12 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatches.create(7, "Which region?", emptyList(), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(7, "Which region?", emptyList(), "handler", "answer", emptyMap(), null)
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             val cancelResp = client.delete("/api/v1/dispatches/${created.dispatchId}")
@@ -291,6 +308,7 @@ class DispatchRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
                 every { agentsService } returns h.agents
             }
 
@@ -312,6 +330,7 @@ class DispatchRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/dispatches/${group.dispatchId}").status)
@@ -334,6 +353,7 @@ class DispatchRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
                 every { authorizer } returns denied
             }
 
@@ -352,11 +372,12 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val ids =
                 runBlocking {
-                    (1..3).map { h.dispatches.create(7, "Q$it?", emptyList(), "handler", "answer", emptyMap(), null).dispatchId }
+                    (1..3).map { h.dispatchRecords.create(7, "Q$it?", emptyList(), "handler", "answer", emptyMap(), null).dispatchId }
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             val first = apiJson.decodeFromString<DispatchListResponse>(client.get("/api/v1/dispatches?limit=2").bodyAsText())
@@ -379,6 +400,7 @@ class DispatchRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             for (query in listOf("limit=0", "limit=1001", "offset=-1")) {
@@ -394,6 +416,7 @@ class DispatchRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             // A typo in the filter must not silently page over every status.
@@ -408,6 +431,7 @@ class DispatchRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns h.questions
                 every { dispatchService } returns h.dispatches
+                every { dispatchRecordService } returns h.dispatchRecords
             }
 
             assertEquals(HttpStatusCode.BadRequest, client.get("/api/v1/dispatches/not-a-number").status)

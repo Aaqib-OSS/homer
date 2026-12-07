@@ -1,14 +1,12 @@
 package homer.app.services
 
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
 import homer.app.exceptions.DispatchGroupTooLargeException
 import homer.app.exceptions.TooManyOpenQuestionsException
 import homer.app.exceptions.TooManyPendingDispatchesException
 import homer.app.exceptions.ValidationException
-import homer.app.infra.AgentInputResolver
 import homer.app.infra.validatePayloadParam
-import homer.app.models.DispatchConfig
-import homer.app.models.QuestionsConfig
 import homer.app.services.QuestionsService.Question
 import homer.app.services.persistence.DispatchRepository
 import kotlinx.serialization.builtins.ListSerializer
@@ -16,32 +14,22 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.slf4j.Logger
 import java.util.UUID
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 
 /**
  * Grouped ask-and-dispatch: N questions answered independently, the target started once after the
- * last with every answer in question order. [create] runs the gates of [DispatchService.create], and
- * [DispatchService.fire] consults [aggregateAnswers] before it claims the group. See ADR-0109.
+ * last with every answer in question order. [create] runs the gates of [DispatchRecordService.create],
+ * and [DispatchService.fire] consults [aggregateAnswers] before it claims the group. See ADR-0109.
  */
-@OptIn(ExperimentalTime::class)
 internal class DispatchGroupService(
     private val repository: DispatchRepository,
     private val questionsService: QuestionsService,
-    agentsService: AgentsService,
-    authorizer: Authorizer,
-    agentInputResolver: AgentInputResolver,
-    processManager: ProcessManager,
+    private val targetGate: DispatchTargetGate,
     private val broadcaster: ProcessEventBroadcaster,
     private val logger: Logger,
-    private val config: DispatchConfig = DispatchConfig(),
-    private val questionsConfig: QuestionsConfig = QuestionsConfig(),
-    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
+    private val tuning: DispatchTuning = DispatchTuning(),
 ) {
-    private val targetGate = DispatchTargetGate(authorizer, agentsService, agentInputResolver, processManager, logger)
-
     /** The bound [create] enforces; the MCP tool and `homer-ask.sh` name it in their help. */
-    val maxGroupSize: Int get() = config.maxGroupSize
+    val maxGroupSize: Int get() = tuning.dispatch.maxGroupSize
 
     /** One question of the group being registered: its text and its optional answer options. */
     data class QuestionSpec(
@@ -70,15 +58,15 @@ internal class DispatchGroupService(
         if (questions.isEmpty()) {
             throw ValidationException("A dispatch group needs at least one question", "questions")
         }
-        if (questions.size > config.maxGroupSize) {
-            throw DispatchGroupTooLargeException(config.maxGroupSize)
+        if (questions.size > tuning.dispatch.maxGroupSize) {
+            throw DispatchGroupTooLargeException(tuning.dispatch.maxGroupSize)
         }
         val registration = questionsService.liveRegistration(originProcessId)
         validatePayloadParam(answerParam, "answerParam", params)
         questions.forEach { questionsService.validateQuestionInput(it.text, it.options) }
-        val effectiveTtl = ttlSec ?: config.defaultTtlSec
+        val effectiveTtl = ttlSec ?: tuning.dispatch.defaultTtlSec
         val owner = targetGate.check(originProcessId, registration.agentName, agent, answerParam, params, effectiveTtl, "Dispatch group")
-        val now = nowSec()
+        val now = tuning.nowSec()
         val members = questions.map { targetGate.questionRow(originProcessId, registration.agentName, it.text, it.options, now) }
         val dispatch =
             targetGate.dispatchRow(
@@ -114,18 +102,18 @@ internal class DispatchGroupService(
     ): Int =
         when (
             val outcome =
-                repository.createGroup(members, dispatch, config.maxPending, questionsConfig.maxOpenPerProcess)
+                repository.createGroup(members, dispatch, tuning.dispatch.maxPending, tuning.questions.maxOpenPerProcess)
         ) {
             is DispatchRepository.GroupCreateOutcome.Created -> {
                 outcome.dispatchId
             }
 
             DispatchRepository.GroupCreateOutcome.PendingCapReached -> {
-                throw TooManyPendingDispatchesException(config.maxPending)
+                throw TooManyPendingDispatchesException(tuning.dispatch.maxPending)
             }
 
             DispatchRepository.GroupCreateOutcome.OpenQuestionCapReached -> {
-                throw TooManyOpenQuestionsException(dispatch.originProcessId, questionsConfig.maxOpenPerProcess)
+                throw TooManyOpenQuestionsException(dispatch.originProcessId, tuning.questions.maxOpenPerProcess)
             }
         }
 

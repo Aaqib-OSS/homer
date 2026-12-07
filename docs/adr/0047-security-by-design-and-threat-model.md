@@ -316,7 +316,7 @@ name with `NOFOLLOW_LINKS` on the bounded, timed open pool, and reads at most
 swapped in bounds only the caller's wait: the blocked open keeps one of the pool's 8 threads, and
 once all 8 are held every file read through the pool fails at once for every caller.
 
-`ContinuationFireService.extractResult` reads a watched run's stdout into a continuation's resume
+`ContinuationResultReader.extractResult` reads a watched run's stdout into a continuation's resume
 payload the same way. It refuses a symlinked artifacts directory and a recorded stdout path that is
 not a direct child of it, then reads at most the 64 KiB inline-result cap through
 `readTextBounded`, so a FIFO planted at `cmd_N.out` can no longer block the fire.

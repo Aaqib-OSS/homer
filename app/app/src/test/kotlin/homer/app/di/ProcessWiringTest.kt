@@ -101,6 +101,9 @@ class ProcessWiringTest {
                         }
                     }
                     single { mockk<AgentInputResolver>(relaxed = true) }
+                    // `HookFireService` starts through the shared `DerivedRunStarter`, a Services-layer
+                    // single the boot's own graph supplies; built here over the mocks above.
+                    single { buildDerivedRunStarter() }
                 },
                 processModule,
                 hookModule,

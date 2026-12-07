@@ -1,5 +1,6 @@
 package homer.app.services
 
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.AgentNotDispatchableException
 import homer.app.exceptions.DispatchAgentNotFoundException
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
@@ -59,17 +60,13 @@ class DispatchGroupServiceTest {
         config: DispatchConfig = DispatchConfig(),
         questionsConfig: QuestionsConfig = QuestionsConfig(),
     ) = DispatchGroupService(
-        repo,
-        questions,
-        agents,
-        authorizer,
-        inputResolver,
-        processManager,
-        broadcaster,
-        logger,
-        config,
-        questionsConfig,
-    ) { 1000L }
+        repository = repo,
+        questionsService = questions,
+        targetGate = DispatchTargetGate(authorizer, agents, inputResolver, processManager, logger),
+        broadcaster = broadcaster,
+        logger = logger,
+        tuning = DispatchTuning(dispatch = config, questions = questionsConfig, nowSec = { 1000L }),
+    )
 
     /** A live origin registration plus a dispatch-enabled target named `h`. */
     private fun liveOrigin(originAgent: String = "asker") {

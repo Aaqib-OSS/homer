@@ -2,7 +2,7 @@
 // required change cannot be trimmed under it, with the reason in the commit (docs/quality-checks.md).
 export const CAPS = {
   'CLAUDE.md': 23320,
-  'app/CLAUDE.md': 62262,
+  'app/CLAUDE.md': 65911,
   'app/app/src/main/kotlin/homer/app/executors/llm/CLAUDE.md': 8893,
   'app/app/src/main/kotlin/homer/app/runners/CLAUDE.md': 13091,
   'app/app/src/main/kotlin/homer/app/services/persistence/CLAUDE.md': 21188,

@@ -23,7 +23,7 @@ import homer.app.models.TokenConfig
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.external.RegisterInstanceRequest
 import homer.app.services.ContinuationService
-import homer.app.services.DispatchService
+import homer.app.services.DispatchRecordService
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
 import homer.app.services.ResultTokenService
@@ -188,7 +188,7 @@ class RouteAuthorizationMatrixTest {
         val hidden = processes.obtainProcessId(NewRunRecord(HIDDEN_AGENT, owner = ADMIN))
         val hiddenRunToken = questions.registerProcess(hidden, HIDDEN_AGENT)
         val question = questions.ask(hidden, "Proceed?")
-        val dispatch = app.get<DispatchService>().create(hidden, "Pick?", emptyList(), HIDDEN_AGENT, "answer", emptyMap(), null)
+        val dispatch = app.get<DispatchRecordService>().create(hidden, "Pick?", emptyList(), HIDDEN_AGENT, "answer", emptyMap(), null)
         val watched = processes.obtainProcessId(NewRunRecord(HIDDEN_AGENT, owner = ADMIN))
         val continuation =
             app.get<ContinuationService>().create(hidden, watched, HIDDEN_AGENT, emptyMap(), "result", null, null)

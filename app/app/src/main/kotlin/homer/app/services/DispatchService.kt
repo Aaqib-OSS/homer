@@ -1,29 +1,14 @@
 package homer.app.services
 
-import homer.app.exceptions.AgentNotDispatchableException
-import homer.app.exceptions.DispatchAgentNotFoundException
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
-import homer.app.exceptions.DispatchNotFoundException
-import homer.app.exceptions.DispatchNotPendingException
 import homer.app.exceptions.HomerException
 import homer.app.exceptions.QuestionsClosedForProcessException
 import homer.app.exceptions.ServerDrainingException
-import homer.app.exceptions.TooManyPendingDispatchesException
-import homer.app.exceptions.ValidationException
-import homer.app.infra.AgentInputResolver
-import homer.app.infra.reservedControlParams
-import homer.app.infra.validatePayloadParam
 import homer.app.models.Agent
-import homer.app.models.DispatchConfig
-import homer.app.models.RecordPageRequest
-import homer.app.models.RunStartRequest
 import homer.app.services.persistence.DispatchRepository
-import homer.app.services.persistence.RecordPage
-import io.opentelemetry.api.common.Attributes
 import kotlinx.coroutines.CancellationException
 import org.slf4j.Logger
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 
 /** Status names used as the `dispatches.status` column value. */
 enum class DispatchStatus { PENDING, DISPATCHING, DISPATCHED, FAILED, CANCELLED }
@@ -68,64 +53,19 @@ data class Dispatch(
     val questionIds: List<String> = emptyList(),
 )
 
-@OptIn(ExperimentalTime::class)
+/**
+ * The fire side of ask-and-dispatch: [fire] claims the answered row and starts the target through
+ * [DerivedRunStarter], settling it DISPATCHED, deferred or FAILED; the registration and row
+ * administration live on [DispatchRecordService]. See ADR-0021, ADR-0109.
+ */
 internal class DispatchService(
     private val repository: DispatchRepository,
     private val questionsService: QuestionsService,
-    private val agentsService: AgentsService,
-    private val authorizer: Authorizer,
-    private val agentRunStarter: AgentRunStarter,
-    private val agentInputResolver: AgentInputResolver,
-    private val processManager: ProcessManager,
-    private val broadcaster: ProcessEventBroadcaster,
     private val groupService: DispatchGroupService,
+    private val derivedRunStarter: DerivedRunStarter,
     private val logger: Logger,
-    private val config: DispatchConfig = DispatchConfig(),
-    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
+    private val tuning: DispatchTuning = DispatchTuning(),
 ) {
-    private val targetGate = DispatchTargetGate(authorizer, agentsService, agentInputResolver, processManager, logger)
-
-    data class CreateResult(
-        val dispatchId: Int,
-        val questionId: String,
-    )
-
-    suspend fun create(
-        originProcessId: Int,
-        text: String,
-        options: List<String>,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
-    ): CreateResult {
-        val registration = questionsService.liveRegistration(originProcessId)
-        validatePayloadParam(answerParam, "answerParam", params)
-        questionsService.validateQuestionInput(text, options)
-        val effectiveTtl = ttlSec ?: config.defaultTtlSec
-        val owner = targetGate.check(originProcessId, registration.agentName, agent, answerParam, params, effectiveTtl, "Dispatch")
-        val now = nowSec()
-        val question = targetGate.questionRow(originProcessId, registration.agentName, text, options, now)
-        val dispatch =
-            targetGate.dispatchRow(
-                questionId = question.id,
-                agent = agent,
-                answerParam = answerParam,
-                params = params,
-                originProcessId = originProcessId,
-                originAgentName = registration.agentName,
-                effectiveTtl = effectiveTtl,
-                now = now,
-                owner = owner,
-            )
-        val dispatchId =
-            repository.create(question, dispatch, config.maxPending)
-                ?: throw TooManyPendingDispatchesException(config.maxPending)
-        logger.info("Process {} registered dispatch {} -> agent '{}'", originProcessId, dispatchId, agent)
-        broadcaster.emit(ProcessEvent.QuestionAsked(originProcessId, question.id, registration.agentName))
-        return CreateResult(dispatchId, question.id)
-    }
-
     /**
      * Fires the dispatch of the answered [questionId]: claims it PENDING→DISPATCHING before the start, so
      * a crash cannot fire it twice. Null when there is nothing to fire or the claim is lost; after the
@@ -149,13 +89,35 @@ internal class DispatchService(
         payload: String,
     ): Dispatch? {
         if (!repository.claim(dispatch.id)) return null
-        val now = nowSec()
-        val agent =
-            agentsService.agents[dispatch.agentName]
-                ?: return markFailed(dispatch, "Target agent '${dispatch.agentName}' not found", now)
-        val denial = targetGate.hopDenial(dispatch, agent)
-        if (denial != null) return markFailed(dispatch, denial, now)
-        return startTarget(dispatch, agent, payload, now)
+        val now = tuning.nowSec()
+        return when (
+            val check =
+                derivedRunStarter.checkTarget(
+                    targetAgentName = dispatch.agentName,
+                    owner = dispatch.owner,
+                    dispatchingAgent = dispatch.originAgentName,
+                )
+        ) {
+            is DerivedTargetCheck.Ready -> {
+                startTarget(dispatch, check.agent, payload, now)
+            }
+
+            DerivedTargetCheck.NotLoaded -> {
+                markFailed(dispatch, "Target agent '${dispatch.agentName}' not found", now)
+            }
+
+            DerivedTargetCheck.NotAuthorized -> {
+                markFailed(
+                    dispatch,
+                    "agent '${dispatch.originAgentName}' is not authorized to dispatch to '${dispatch.agentName}'",
+                    now,
+                )
+            }
+
+            DerivedTargetCheck.NotOptedIn -> {
+                markFailed(dispatch, "Target agent '${dispatch.agentName}' is no longer an allowed dispatch target", now)
+            }
+        }
     }
 
     /**
@@ -169,7 +131,7 @@ internal class DispatchService(
                 groupService.aggregateAnswers(dispatch.id) ?: return null
             } catch (e: DispatchGroupAnswersTooLargeException) {
                 if (!repository.claim(dispatch.id)) return null
-                return markFailed(dispatch, e.message ?: "Group answers exceed the payload bound", nowSec())
+                return markFailed(dispatch, e.message ?: "Group answers exceed the payload bound", tuning.nowSec())
             }
         return claimAndStart(dispatch, payload)
     }
@@ -238,47 +200,19 @@ internal class DispatchService(
         dispatch: Dispatch,
         agent: Agent,
         answer: String,
-    ): Int {
-        val inherited =
-            inheritedOriginInputs(
-                { processManager.getProcessInfo(dispatch.originProcessId) },
-                dispatch.originAgentName,
-                dispatch.owner,
-                agent,
-                "Dispatch",
-                logger,
-            )
-        val inputParams = inherited.params + dispatch.params + (dispatch.answerParam to answer)
-        return agentRunStarter.start(
-            RunStartRequest(
-                agent = agent,
-                invocationChain = emptyList(),
-                source = "dispatch",
-                owner = dispatch.owner,
-                parentProcessId = dispatch.originProcessId,
-                // The root is gated on the dispatch owner's visibility: a foreign flow-root id reaches no
-                // row, env or span (CWE-200, ADR-0058).
-                rootProcessId =
-                    processManager.visibleOriginRootProcessId(
-                        dispatch.originProcessId,
-                        dispatch.owner,
-                        authorizer,
-                    ),
-                resolveInputs = {
-                    // Stored inherited values are already transformed — validate, never re-transform.
-                    agentInputResolver.resolveFromParams(
-                        inputParams,
-                        agent,
-                        skipTransformFor = inherited.storedParamNames(dispatch.params.keys + dispatch.answerParam),
-                    ) + reservedControlParams(inputParams)
-                },
-            ),
-            extraSecretInputKeys = dispatch.secretInputKeys.orEmpty() + inherited.secretInputKeys,
-            // The origin asked for this dispatch: while it is `WORKING` the start is admitted and
-            // skips the maintenance queue; an ended origin parks. ADR-0092.
-            serverDerivedParent = true,
+    ): Int =
+        derivedRunStarter.startInheriting(
+            originProcessId = dispatch.originProcessId,
+            originAgentName = dispatch.originAgentName,
+            owner = dispatch.owner,
+            agent = agent,
+            params = dispatch.params,
+            payloadParam = dispatch.answerParam,
+            payload = { answer },
+            secretInputKeys = dispatch.secretInputKeys.orEmpty(),
+            source = "dispatch",
+            label = "Dispatch",
         )
-    }
 
     /**
      * Starts [agent] now, with no question or dispatch row, on a fresh invocation chain, and returns its
@@ -291,31 +225,7 @@ internal class DispatchService(
         params: Map<String, String>,
     ): Int {
         val registration = questionsService.liveRegistration(originProcessId)
-        val owner = processManager.getProcessInfo(originProcessId)?.owner
-        val target = authorizer.dispatchableTarget(agentsService, owner, registration.agentName, agent)
-        val refererAttributes =
-            Attributes
-                .builder()
-                .put("referer.process.id", originProcessId.toLong())
-                .put("referer.agent.name", registration.agentName)
-                .build()
-        val processId =
-            agentRunStarter.start(
-                RunStartRequest(
-                    agent = target,
-                    invocationChain = emptyList(),
-                    source = "dispatch",
-                    owner = owner,
-                    parentProcessId = originProcessId,
-                    // Same root-visibility gate as fire: the run carries the owner's grant (CWE-200, ADR-0058).
-                    rootProcessId = processManager.visibleOriginRootProcessId(originProcessId, owner, authorizer),
-                    resolveInputs = { agentInputResolver.resolveFromParams(params, target) },
-                ),
-                extraAttributes = refererAttributes,
-                // The origin, proved live above, makes this dispatch: while it is `WORKING` the
-                // start is admitted and skips the maintenance queue. ADR-0092.
-                serverDerivedParent = true,
-            )
+        val processId = derivedRunStarter.startDispatchNow(originProcessId, registration.agentName, agent, params)
         logger.info(
             "Process {} ('{}') dispatched run {} -> agent '{}'",
             originProcessId,
@@ -336,82 +246,12 @@ internal class DispatchService(
         params: Map<String, String>,
     ) {
         val registration = questionsService.liveRegistration(originProcessId)
-        val owner = processManager.getProcessInfo(originProcessId)?.owner
-        val target = authorizer.dispatchableTarget(agentsService, owner, registration.agentName, agent)
-        agentInputResolver.resolveFromParams(params, target)
-    }
-
-    suspend fun get(id: Int): Dispatch? = repository.get(id)
-
-    suspend fun page(
-        status: DispatchStatus?,
-        agentName: String?,
-        request: RecordPageRequest,
-    ): RecordPage<Dispatch> = repository.page(status, agentName, request)
-
-    suspend fun findByQuestionIds(ids: Collection<String>): Map<String, Dispatch> = repository.findByQuestionIds(ids)
-
-    /** The answer [question] is served with, given its dispatch row [dispatch] — the batch a page already
-     * reads. A dispatch-bound answer is the target run's input under the dispatch's `answerParam`, masked by
-     * [redactDispatchAnswer]; a plain question keeps its own answer. See ADR-0052. */
-    fun maskedAnswer(
-        question: QuestionsService.Question,
-        dispatch: Dispatch?,
-    ): String? =
-        if (question.dispatchBound) {
-            redactDispatchAnswer(question.answer, dispatch, dispatch?.let { agentsService.agents[it.agentName] })
-        } else {
-            question.answer
-        }
-
-    /** The answer [question] is served with on a single-question outlet; its dispatch row is read here. */
-    suspend fun maskedAnswer(question: QuestionsService.Question): String? =
-        maskedAnswer(question, if (question.dispatchBound) repository.findByQuestionId(question.id) else null)
-
-    suspend fun cancel(id: Int) {
-        // The pre-read only tells 404 from 409; cancelWithQuestion re-checks PENDING atomically,
-        // so a claim racing this read still resolves correctly.
-        val existing = repository.get(id) ?: throw DispatchNotFoundException(id)
-        if (existing.status != DispatchStatus.PENDING) {
-            throw DispatchNotPendingException(id, existing.status.name)
-        }
-        val cancelled =
-            repository.cancelWithQuestion(id)
-                ?: throw DispatchNotPendingException(id, repository.get(id)?.status?.name ?: existing.status.name)
-        // One event per question the dispatch owned, so a cancelled group's members each leave
-        // the questions inbox rather than only the sentinel. See ADR-0109.
-        questionIdsOf(existing).forEach {
-            broadcaster.emit(ProcessEvent.QuestionExpired(cancelled.originProcessId, it))
-        }
-    }
-
-    /** The questions a dispatch owns: a GROUP's ordered member set, or a SINGLE's one question. */
-    private fun questionIdsOf(dispatch: Dispatch): List<String> =
-        if (dispatch.kind == DispatchKind.GROUP) dispatch.questionIds else listOf(dispatch.questionId)
-
-    suspend fun sweepExpired() {
-        val cancelled = repository.expirePending(nowSec())
-        cancelled.forEach { dispatch ->
-            questionIdsOf(dispatch).forEach {
-                broadcaster.emit(ProcessEvent.QuestionExpired(dispatch.originProcessId, it))
-            }
-        }
-        if (cancelled.isNotEmpty()) {
-            logger.info("Swept {} expired dispatch(es)", cancelled.size)
-        }
-    }
-
-    /** Deletes settled dispatches older than `settledRetentionSec`, with their questions. See ADR-0021. */
-    suspend fun pruneSettled() {
-        val pruned = repository.pruneSettled(nowSec() - config.settledRetentionSec)
-        if (pruned > 0) {
-            logger.info("Pruned {} settled dispatch(es) older than {} s", pruned, config.settledRetentionSec)
-        }
+        derivedRunStarter.validateDispatchNow(originProcessId, registration.agentName, agent, params)
     }
 
     /** Fails dispatches left DISPATCHING by a restart (avoids duplicate re-fire). Boot only. */
     suspend fun failOrphanedDispatching() {
-        val orphaned = repository.failOrphanedDispatching(nowSec())
+        val orphaned = repository.failOrphanedDispatching(tuning.nowSec())
         if (orphaned.isNotEmpty()) {
             logger.warn("Failed {} dispatch(es) interrupted mid-dispatch by restart", orphaned.size)
         }

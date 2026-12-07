@@ -6,7 +6,7 @@ import homer.app.fixtures.SECRET_ANSWER
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.TestFixtures.firstText
 import homer.app.fixtures.all
-import homer.app.fixtures.passthroughDispatchService
+import homer.app.fixtures.passthroughDispatchRecordService
 import homer.app.models.NewRunRecord
 import homer.app.models.QuestionsConfig
 import homer.app.models.RunMessagesConfig
@@ -52,12 +52,12 @@ class QuestionsMcpToolFactoryTest {
     private fun factory(
         service: QuestionsService,
         config: QuestionsConfig = QuestionsConfig(),
-        dispatchService: DispatchService = passthroughDispatchService(),
+        dispatchRecordService: DispatchRecordService = passthroughDispatchRecordService(),
         dispatchGroupService: DispatchGroupService = mockk(relaxed = true),
         runMessagesService: RunMessagesService = mockk(relaxed = true),
     ) = QuestionsMcpToolFactory(
         questionsService = service,
-        dispatchService = dispatchService,
+        dispatchRecordService = dispatchRecordService,
         dispatchGroupService = dispatchGroupService,
         runMessagesService = runMessagesService,
         logger = TestFixtures.mockLogger(),
@@ -411,7 +411,7 @@ class QuestionsMcpToolFactoryTest {
     fun `check_answer masks a dispatch-bound answer whose answerParam is secret for the target`() =
         runBlocking {
             val f = DispatchAnswerFixture()
-            val factory = factory(f.questions, dispatchService = f.dispatches)
+            val factory = factory(f.questions, dispatchRecordService = f.dispatchRecords)
 
             val result = factory.checkAnswer(7, request(buildJsonObject { put("questionId", f.questionId) }))
 
@@ -424,7 +424,7 @@ class QuestionsMcpToolFactoryTest {
     fun `check_answer masks a group member's answer under the group's secret answerParam`() =
         runBlocking {
             val f = DispatchAnswerFixture(group = true)
-            val factory = factory(f.questions, dispatchService = f.dispatches)
+            val factory = factory(f.questions, dispatchRecordService = f.dispatchRecords)
 
             val result = factory.checkAnswer(7, request(buildJsonObject { put("questionId", f.questionId) }))
 
@@ -437,7 +437,7 @@ class QuestionsMcpToolFactoryTest {
     fun `check_answer serves a dispatch-bound answer whose answerParam is not secret unchanged`() =
         runBlocking {
             val f = DispatchAnswerFixture(secretAtRegistration = false, secretNow = false)
-            val factory = factory(f.questions, dispatchService = f.dispatches)
+            val factory = factory(f.questions, dispatchRecordService = f.dispatchRecords)
 
             val result = factory.checkAnswer(7, request(buildJsonObject { put("questionId", f.questionId) }))
 
@@ -453,7 +453,7 @@ class QuestionsMcpToolFactoryTest {
             // answered one: the outlet masks whatever question it returns (ADR-0052).
             val questions = spyk(f.questions)
             coEvery { questions.ask(7, any(), any()) } returns assertNotNull(f.questions.get(f.questionId))
-            val factory = factory(questions, dispatchService = f.dispatches)
+            val factory = factory(questions, dispatchRecordService = f.dispatchRecords)
 
             val result = factory.askUserAndWait(connection, 7, request(askArgs()))
 
@@ -465,11 +465,11 @@ class QuestionsMcpToolFactoryTest {
     @Test
     fun `ask_and_dispatch tool creates a dispatch and returns ids`() =
         runTest {
-            val dispatchService = mockk<DispatchService>()
+            val dispatchRecordService = mockk<DispatchRecordService>()
             coEvery {
-                dispatchService.create(5, "q", emptyList(), "handler", "reply", mapOf("p1" to "v1"), null)
-            } returns DispatchService.CreateResult(dispatchId = 11, questionId = "qid-1")
-            val factory = factory(service(), dispatchService = dispatchService)
+                dispatchRecordService.create(5, "q", emptyList(), "handler", "reply", mapOf("p1" to "v1"), null)
+            } returns DispatchRecordService.CreateResult(dispatchId = 11, questionId = "qid-1")
+            val factory = factory(service(), dispatchRecordService = dispatchRecordService)
 
             val args =
                 buildJsonObject {

@@ -27,7 +27,7 @@ import homer.app.models.TagValidation
 import homer.app.models.TokenConfig
 import homer.app.services.AgentsService
 import homer.app.services.ContinuationService
-import homer.app.services.DispatchService
+import homer.app.services.DispatchRecordService
 import homer.app.services.ProcessEvent
 import homer.app.services.ProcessEventBroadcaster
 import homer.app.services.ProcessManager
@@ -356,13 +356,13 @@ class SecretRedactionCanaryTest {
         val question = questions.ask(watched, "Proceed?")
         val dispatch =
             app
-                .get<DispatchService>()
+                .get<DispatchRecordService>()
                 .create(watched, "Pick?", emptyList(), CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null)
         // A dispatch-bound answer that becomes the target's `secret: true` input: the questions list must
         // serve it masked, or the canary reaches the sweep through this row (ADR-0052).
         val answered =
             app
-                .get<DispatchService>()
+                .get<DispatchRecordService>()
                 .create(watched, "Which token?", emptyList(), CANARY_AGENT, "canary", emptyMap(), null)
         questions.answer(answered.questionId, secretCanary)
         val watchedToo = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))

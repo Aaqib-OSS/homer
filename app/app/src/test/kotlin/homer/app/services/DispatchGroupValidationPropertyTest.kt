@@ -1,5 +1,6 @@
 package homer.app.services
 
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
 import homer.app.exceptions.DispatchGroupTooLargeException
 import homer.app.exceptions.ValidationException
@@ -51,16 +52,13 @@ class DispatchGroupValidationPropertyTest {
         maxGroupSize: Int,
         questionsService: QuestionsService = questions,
     ) = DispatchGroupService(
-        repo,
-        questionsService,
-        agents,
-        authorizer,
-        inputResolver,
-        processManager,
-        broadcaster,
-        LoggerFactory.getLogger("t"),
-        DispatchConfig(maxGroupSize = maxGroupSize),
-    ) { 1000L }
+        repository = repo,
+        questionsService = questionsService,
+        targetGate = DispatchTargetGate(authorizer, agents, inputResolver, processManager, LoggerFactory.getLogger("t")),
+        broadcaster = broadcaster,
+        logger = LoggerFactory.getLogger("t"),
+        tuning = DispatchTuning(dispatch = DispatchConfig(maxGroupSize = maxGroupSize), nowSec = { 1000L }),
+    )
 
     init {
         every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)

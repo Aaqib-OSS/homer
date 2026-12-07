@@ -59,6 +59,7 @@ import homer.app.services.Continuation
 import homer.app.services.ContinuationService
 import homer.app.services.ContinuationStatus
 import homer.app.services.Dispatch
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.DispatchStatus
 import homer.app.services.LangGraphRunStatusService
@@ -142,6 +143,7 @@ class ProcessVisibilityTest {
         questionsService: QuestionsService = mockk(relaxed = true),
         processExecutor: ProcessExecutor = mockk(relaxed = true),
         dispatchService: DispatchService = mockk(relaxed = true),
+        dispatchRecordService: DispatchRecordService = mockk(relaxed = true),
         continuationService: ContinuationService = mockk(relaxed = true),
         processEventBroadcaster: ProcessEventBroadcaster = mockk(relaxed = true),
         logTailService: LogTailService = mockk(relaxed = true),
@@ -170,6 +172,7 @@ class ProcessVisibilityTest {
             every { this@mockk.agentRunStarter } returns
                 routeAgentRunStarter(processFactory, processExecutor, TestFixtures.mockTelemetryService())
             every { this@mockk.dispatchService } returns dispatchService
+            every { this@mockk.dispatchRecordService } returns dispatchRecordService
             every { this@mockk.continuationService } returns continuationService
             every { this@mockk.processEventBroadcaster } returns processEventBroadcaster
             every { this@mockk.logTailService } returns logTailService
@@ -1569,8 +1572,8 @@ class ProcessVisibilityTest {
             val owned = ask("other", owner = "reader")
             ask("other", owner = "mallory")
             ask("other", owner = null)
-            val dispatchService = mockk<DispatchService>(relaxed = true)
-            coEvery { dispatchService.findByQuestionIds(any()) } returns emptyMap()
+            val dispatchRecordService = mockk<DispatchRecordService>(relaxed = true)
+            coEvery { dispatchRecordService.findByQuestionIds(any()) } returns emptyMap()
             application {
                 installGrantsApp(
                     tokens,
@@ -1578,7 +1581,7 @@ class ProcessVisibilityTest {
                         authorizerFor(tokens),
                         processManagerOverride = pm,
                         questionsService = questionsService,
-                        dispatchService = dispatchService,
+                        dispatchRecordService = dispatchRecordService,
                     ),
                 )
             }
@@ -1674,16 +1677,15 @@ class ProcessVisibilityTest {
             val owned = seed(2, agentName = "other", owner = "reader")
             // Newest: a filter applied after the limit would put it on the first page or in the total.
             seed(3, agentName = "other", owner = "mallory")
-            val dispatchService =
-                PersistenceTestSupport.dispatchService(
+            val dispatchRecordService =
+                PersistenceTestSupport.dispatchRecordService(
                     db = db,
                     questionsService = PersistenceTestSupport.questionsService(db = db),
                     agentsService = mockk(relaxed = true),
-                    runStarter = mockk(relaxed = true),
                     inputResolver = mockk(relaxed = true),
                 )
             application {
-                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchService = dispatchService))
+                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchRecordService = dispatchRecordService))
             }
 
             val first = client.get("/api/v1/dispatches?limit=1") { header(HttpHeaders.Authorization, "Bearer read-token") }
@@ -1761,16 +1763,15 @@ class ProcessVisibilityTest {
             val granted = seed(1, "deploy")
             seed(2, "other")
             seed(3, "depot")
-            val dispatchService =
-                PersistenceTestSupport.dispatchService(
+            val dispatchRecordService =
+                PersistenceTestSupport.dispatchRecordService(
                     db = db,
                     questionsService = PersistenceTestSupport.questionsService(db = db),
                     agentsService = mockk(relaxed = true),
-                    runStarter = mockk(relaxed = true),
                     inputResolver = mockk(relaxed = true),
                 )
             application {
-                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchService = dispatchService))
+                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchRecordService = dispatchRecordService))
             }
 
             val res = client.get("/api/v1/dispatches?limit=1") { header(HttpHeaders.Authorization, "Bearer prefix-token") }
@@ -1817,10 +1818,10 @@ class ProcessVisibilityTest {
     fun `GET dispatch by id 404s for a principal who cannot see it`() =
         testApplication {
             val tokens = mapOf("foreign" to foreignToken)
-            val dispatchService = mockk<DispatchService>(relaxed = true)
-            coEvery { dispatchService.get(1) } returns dispatch(id = 1, owner = "alice", agentName = "deploy")
+            val dispatchRecordService = mockk<DispatchRecordService>(relaxed = true)
+            coEvery { dispatchRecordService.get(1) } returns dispatch(id = 1, owner = "alice", agentName = "deploy")
             application {
-                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchService = dispatchService))
+                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchRecordService = dispatchRecordService))
             }
 
             val res = client.get("/api/v1/dispatches/1") { header(HttpHeaders.Authorization, "Bearer foreign-token") }
@@ -1831,10 +1832,10 @@ class ProcessVisibilityTest {
     fun `GET dispatch by id succeeds for the owner`() =
         testApplication {
             val tokens = mapOf("alice" to ownerToken)
-            val dispatchService = mockk<DispatchService>(relaxed = true)
-            coEvery { dispatchService.get(1) } returns dispatch(id = 1, owner = "alice", agentName = "deploy")
+            val dispatchRecordService = mockk<DispatchRecordService>(relaxed = true)
+            coEvery { dispatchRecordService.get(1) } returns dispatch(id = 1, owner = "alice", agentName = "deploy")
             application {
-                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchService = dispatchService))
+                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchRecordService = dispatchRecordService))
             }
 
             val res = client.get("/api/v1/dispatches/1") { header(HttpHeaders.Authorization, "Bearer owner-token") }
@@ -1845,15 +1846,15 @@ class ProcessVisibilityTest {
     fun `DELETE dispatch by id 404s without control`() =
         testApplication {
             val tokens = mapOf("reader" to readToken)
-            val dispatchService = mockk<DispatchService>(relaxed = true)
-            coEvery { dispatchService.get(1) } returns dispatch(id = 1, owner = "alice", agentName = "deploy")
+            val dispatchRecordService = mockk<DispatchRecordService>(relaxed = true)
+            coEvery { dispatchRecordService.get(1) } returns dispatch(id = 1, owner = "alice", agentName = "deploy")
             application {
-                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchService = dispatchService))
+                installGrantsApp(tokens, deps(authorizerFor(tokens), dispatchRecordService = dispatchRecordService))
             }
 
             val res = client.delete("/api/v1/dispatches/1") { header(HttpHeaders.Authorization, "Bearer read-token") }
             assertEquals(HttpStatusCode.NotFound, res.status)
-            coVerify(exactly = 0) { dispatchService.cancel(1) }
+            coVerify(exactly = 0) { dispatchRecordService.cancel(1) }
         }
 
     @Test

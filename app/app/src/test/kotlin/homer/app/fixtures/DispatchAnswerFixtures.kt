@@ -6,6 +6,7 @@ import homer.app.models.Param
 import homer.app.models.ParamSource
 import homer.app.services.AgentsService
 import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.QuestionsService
 import io.mockk.every
@@ -51,6 +52,15 @@ internal class DispatchAnswerFixture(
             inputResolver = mockk(relaxed = true),
         )
 
+    /** The registration and row outlets over the same database, as the operator routes wire them. */
+    val dispatchRecords: DispatchRecordService =
+        PersistenceTestSupport.dispatchRecordService(
+            db = db,
+            questionsService = questions,
+            agentsService = agents,
+            inputResolver = mockk(relaxed = true),
+        )
+
     /** The origin run's callback token, for the outlets a running command polls. */
     val callbackToken: String
     val questionId: String
@@ -79,7 +89,7 @@ internal class DispatchAnswerFixture(
                             )
                     created.dispatchId to created.questionIds.single()
                 } else {
-                    val created = dispatches.create(7, "Proceed?", emptyList(), "handler", "answer", emptyMap(), null)
+                    val created = dispatchRecords.create(7, "Proceed?", emptyList(), "handler", "answer", emptyMap(), null)
                     created.dispatchId to created.questionId
                 }
             }

@@ -1,6 +1,5 @@
 package homer.app.services
 
-import homer.app.infra.AgentInputResolver
 import homer.app.infra.coRunCatching
 import homer.app.models.HookConfig
 import homer.app.models.ProcessStatus
@@ -40,28 +39,12 @@ data class PendingHook(
 @OptIn(ExperimentalTime::class)
 internal class HookService(
     private val repository: HookRepository,
-    agentRunStarter: AgentRunStarter,
+    private val fires: HookFireService,
     private val agents: AgentsService,
-    authorizer: Authorizer,
-    agentInputResolver: AgentInputResolver,
-    processManager: ProcessManager,
     private val logger: Logger,
     private val config: HookConfig = HookConfig(),
     private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
 ) {
-    private val fires =
-        HookFireService(
-            repository,
-            agents,
-            authorizer,
-            agentRunStarter,
-            agentInputResolver,
-            processManager,
-            logger,
-            config.maxChainDepth,
-            nowSec,
-        )
-
     /**
      * Fires the rows a just-committed transition recorded, as the insert built them, and logs the shed
      * ones. Called after the commit, never inside it, since a fire writes a run row; a failure is logged,
