@@ -8,8 +8,6 @@ import homer.app.infra.AgentReloadDiff
 import homer.app.infra.AgentScanConfig
 import homer.app.infra.AgentScanner
 import homer.app.infra.AgentSysEnvAllowlist
-import homer.app.infra.InputSchemaValidator
-import homer.app.infra.ParamValidator
 import homer.app.infra.ReloadComputation
 import homer.app.infra.SysEnvResolver
 import homer.app.models.Agent
@@ -18,6 +16,25 @@ import org.slf4j.Logger
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
+/** Largest agent definition file the scanner reads; a definition's own author writes it (CWE-400). */
+private const val DEFAULT_MAX_CONFIG_FILE_BYTES: Long = 1L * 1024 * 1024
+
+/**
+ * The tuning values of one [AgentsService]: the scan's byte cap, the runner aliases and tag sets a
+ * definition may name, and the host env names an agent `env` may reference.
+ */
+data class AgentLoadConfig(
+    val maxConfigFileBytes: Long = DEFAULT_MAX_CONFIG_FILE_BYTES,
+    val runnerAliases: Set<String> = setOf("local"),
+    /**
+     * Tag sets the configured runners serve, read at load time for the unmatched-tags
+     * warning. Warn-only, so a throw here degrades to a warning; see ADR-0066 deviation (9).
+     */
+    val runnerTagSets: () -> Collection<Set<String>> = { emptyList() },
+    /** Host variable names an agent `env` may reference with `@SYSENV:`; empty refuses all. See ADR-0037. */
+    val agentSysEnvNames: Set<String> = emptySet(),
+)
+
 /**
  * Loads agent definitions from [agentsSearchPath] and publishes them as one atomic snapshot. The
  * [AgentScanner] and the [AgentReloadDiff] are built from the constructor's parameters. See ADR-0068.
@@ -25,32 +42,29 @@ import java.util.concurrent.atomic.AtomicReference
 class AgentsService(
     private val agentsSearchPath: String,
     private val logger: Logger,
+    config: AgentLoadConfig = AgentLoadConfig(),
     sysEnvResolver: SysEnvResolver = SysEnvResolver(),
     private val broadcaster: ProcessEventBroadcaster = ProcessEventBroadcaster(),
-    maxConfigFileBytes: Long = DEFAULT_MAX_CONFIG_FILE_BYTES,
-    inputSchemaValidator: InputSchemaValidator = InputSchemaValidator(),
-    paramValidator: ParamValidator = ParamValidator(),
-    inputResolver: AgentInputResolver = AgentInputResolver(inputSchemaValidator, paramValidator),
-    runnerAliases: Set<String> = setOf("local"),
-    /**
-     * Tag sets the configured runners serve, read at load time for the unmatched-tags
-     * warning. Warn-only, so a throw here degrades to a warning; see ADR-0066 deviation (9).
-     */
-    runnerTagSets: () -> Collection<Set<String>> = { emptyList() },
-    /** Host variable names an agent `env` may reference with `@SYSENV:`; empty refuses all. See ADR-0037. */
-    agentSysEnvNames: Set<String> = emptySet(),
+    inputResolver: AgentInputResolver = AgentInputResolver(),
 ) {
     /** Also gates the agent-file API's definition writes, so a refused definition never lands. */
-    internal val sysEnvAllowlist = AgentSysEnvAllowlist(agentSysEnvNames)
+    internal val sysEnvAllowlist = AgentSysEnvAllowlist(config.agentSysEnvNames)
 
     private val scanner: AgentScanner =
-        AgentInputChecks(logger, paramValidator).let { inputChecks ->
+        AgentInputChecks(logger, inputResolver.paramValidator).let { inputChecks ->
             AgentScanner(
-                AgentScanConfig(agentsSearchPath, maxConfigFileBytes),
+                AgentScanConfig(agentsSearchPath, config.maxConfigFileBytes),
                 logger,
                 sysEnvResolver,
                 sysEnvAllowlist,
-                AgentDefinitionValidator(logger, runnerAliases, runnerTagSets, inputResolver, inputSchemaValidator, inputChecks),
+                AgentDefinitionValidator(
+                    logger,
+                    config.runnerAliases,
+                    config.runnerTagSets,
+                    inputResolver,
+                    inputResolver.inputSchemaValidator,
+                    inputChecks,
+                ),
                 inputChecks,
             )
         }
@@ -148,6 +162,5 @@ class AgentsService(
 
     private companion object {
         const val MAX_RELOAD_CAS_ATTEMPTS = 8
-        const val DEFAULT_MAX_CONFIG_FILE_BYTES: Long = 1L * 1024 * 1024
     }
 }

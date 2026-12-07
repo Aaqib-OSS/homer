@@ -10,9 +10,12 @@ import homer.app.services.AgentsService
 import homer.app.services.Authorizer
 import homer.app.services.HookService
 import homer.app.services.ProcessManager
+import homer.app.services.ProcessTransitionEffects
 import homer.app.services.persistence.DatabaseService
+import homer.app.services.persistence.HookRecording
 import homer.app.services.persistence.HookRepository
 import homer.app.services.persistence.ProcessRepository
+import homer.app.services.persistence.RecordedHooks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -50,8 +53,12 @@ internal class HookChainFixture(
             logger = logger,
             // Both resolved at call time, as the DI wiring does, so the hook service can be
             // built after the manager that calls back into it.
-            hookRecording = { hookService.recording() },
-            onHooksRecorded = { recorded -> hookService.onRowsRecorded(recorded) },
+            effects =
+                object : ProcessTransitionEffects {
+                    override fun hookRecording(): HookRecording? = hookService.recording()
+
+                    override suspend fun onHooksRecorded(recorded: RecordedHooks) = hookService.onRowsRecorded(recorded)
+                },
         )
 
     val hookService: HookService by lazy {

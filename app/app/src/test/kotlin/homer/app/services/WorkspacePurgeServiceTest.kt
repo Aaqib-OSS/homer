@@ -580,7 +580,13 @@ class WorkspacePurgeServiceTest {
             val db = PersistenceTestSupport.tempDatabase()
             val repository = ProcessRepository(db, ProcessJobRegistry())
             val realQuestions = QuestionsService(QuestionsRepository(db), TestFixtures.mockLogger(), ProcessEventBroadcaster())
-            val realManager = ProcessManager(repository, ProcessJobRegistry(), TestFixtures.mockLogger(), workspaceRoot = root)
+            val realManager =
+                ProcessManager(
+                    repository,
+                    ProcessJobRegistry(),
+                    TestFixtures.mockLogger(),
+                    config = ProcessManagerConfig(workspaceRoot = root),
+                )
             val purge = WorkspacePurgeService(realManager, realQuestions, root, 16L * 1024 * 1024, TestFixtures.mockLogger())
             val base = AgentFixtures.simpleAgent(name = "keeper")
             val keeper =
@@ -613,16 +619,21 @@ class WorkspacePurgeServiceTest {
 
             // The restart happened two days ago: keeper's 1d workspace window has passed,
             // its 7d record window and the default 5d window have not.
+            val hookService = TestFixtures.mockHookService()
             StartupReconciliation(
-                repository,
-                realQuestions,
-                mockk<RunMessageExpiry>(relaxed = true),
+                InterruptedRunReconciler(
+                    processRepository = repository,
+                    questionsService = realQuestions,
+                    runMessagesService = mockk<RunMessageExpiry>(relaxed = true),
+                    hookService = hookService,
+                    agentsService = agentsService,
+                    logger = TestFixtures.mockLogger(),
+                ),
                 mockk(relaxed = true),
                 mockk(relaxed = true),
-                TestFixtures.mockHookService(),
-                agentsService,
-                TestFixtures.mockLogger(),
-            ) { now - 2 * day }.reconcile()
+                hookService,
+                ReconciliationConfig { now - 2 * day },
+            ).reconcile()
 
             purge.purgeExpired()
 
@@ -651,7 +662,13 @@ class WorkspacePurgeServiceTest {
             val db = PersistenceTestSupport.tempDatabase()
             val repository = ProcessRepository(db, ProcessJobRegistry())
             val realQuestions = QuestionsService(QuestionsRepository(db), TestFixtures.mockLogger(), ProcessEventBroadcaster())
-            val realManager = ProcessManager(repository, ProcessJobRegistry(), TestFixtures.mockLogger(), workspaceRoot = root)
+            val realManager =
+                ProcessManager(
+                    repository,
+                    ProcessJobRegistry(),
+                    TestFixtures.mockLogger(),
+                    config = ProcessManagerConfig(workspaceRoot = root),
+                )
             val purge = WorkspacePurgeService(realManager, realQuestions, root, 16L * 1024 * 1024, logger)
 
             // purgeExpired reads the wall clock, so the stamps are relative to now, never absolute.
@@ -682,7 +699,13 @@ class WorkspacePurgeServiceTest {
             val db = PersistenceTestSupport.tempDatabase()
             val repository = ProcessRepository(db, ProcessJobRegistry())
             val realQuestions = QuestionsService(QuestionsRepository(db), TestFixtures.mockLogger(), ProcessEventBroadcaster())
-            val realManager = ProcessManager(repository, ProcessJobRegistry(), TestFixtures.mockLogger(), workspaceRoot = root)
+            val realManager =
+                ProcessManager(
+                    repository,
+                    ProcessJobRegistry(),
+                    TestFixtures.mockLogger(),
+                    config = ProcessManagerConfig(workspaceRoot = root),
+                )
             val purge = WorkspacePurgeService(realManager, realQuestions, root, 16L * 1024 * 1024, logger)
 
             suspend fun runOf(status: ProcessStatus): Pair<Int, Path> {

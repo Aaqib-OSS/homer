@@ -108,11 +108,14 @@ class LangGraphRunStatusServiceTest {
         appConfig = appConfig,
         continuationRepository = continuationRepository,
         processManager = processManager,
-        stateCacheTtl = 4.seconds,
-        maxCachedStates = maxCachedStates,
-        maxConcurrentStateRuns = maxConcurrentStateRuns,
-        maxQueueWait = maxQueueWait,
-        nowMillis = nowMillis,
+        config =
+            LangGraphStateReadConfig(
+                stateCacheTtl = 4.seconds,
+                maxCachedStates = maxCachedStates,
+                maxConcurrentStateRuns = maxConcurrentStateRuns,
+                maxQueueWait = maxQueueWait,
+                nowMillis = nowMillis,
+            ),
     )
 
     /** Artifacts naming a fresh thread on every read, so no two polls share a cache key. */
@@ -1284,7 +1287,7 @@ class LangGraphRunStatusServiceTest {
                     appConfig = appConfig,
                     continuationRepository = mockk(),
                     processManager = mockk(),
-                    nowMillis = { clock },
+                    config = LangGraphStateReadConfig(nowMillis = { clock }),
                 )
 
             service.status(processInfo(), agent, includeGraph = true)

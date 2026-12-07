@@ -17,12 +17,10 @@ import homer.app.runners.kubernetes.ActiveRunIds
 import homer.app.services.persistence.DefaultProcessRecordReads
 import homer.app.services.persistence.DefaultProcessRetentionRecords
 import homer.app.services.persistence.DefaultProcessRunRecords
-import homer.app.services.persistence.HookRecording
 import homer.app.services.persistence.ProcessRecordReads
 import homer.app.services.persistence.ProcessRepository
 import homer.app.services.persistence.ProcessRetentionRecords
 import homer.app.services.persistence.ProcessRunRecords
-import homer.app.services.persistence.RecordedHooks
 import homer.app.services.persistence.SettlementSwap
 import homer.app.services.persistence.completeStep
 import homer.app.services.persistence.encodedParamsBytes
@@ -39,6 +37,16 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 /**
+ * [ProcessManager]'s tuning values: the capacity terminal rows are evicted at, and the configured
+ * `workspaceRootPath` eviction's recursive delete is asserted to stay inside it, so a poisoned
+ * persisted path cannot steer it outside the workspace tree (CWE-22).
+ */
+data class ProcessManagerConfig(
+    val maxProcesses: Int = ProcessManager.DEFAULT_MAX_PROCESSES,
+    val workspaceRoot: Path = Path.of("."),
+)
+
+/**
  * Process lifecycle FSM (`CREATED → WORKING → FINISHED/FAILED/KILLED`, plus `UNKNOWN` after a restart) over SQLite via
  * [ProcessRepository], with no in-memory cache; only the live [Job] in [ProcessJobRegistry] is runtime-only. Owns the
  * transitions and their events; record reads, retention and run annotations are the repository's, by delegation. See ADR-0020.
@@ -48,19 +56,10 @@ class ProcessManager(
     private val jobRegistry: ProcessJobRegistry,
     private val logger: Logger,
     private val broadcaster: ProcessEventBroadcaster = ProcessEventBroadcaster(),
-    private val maxProcesses: Int = DEFAULT_MAX_PROCESSES,
-    // Configured `workspaceRootPath`: eviction's recursive delete is asserted to stay inside it,
-    // so a poisoned persisted path cannot steer it outside the workspace tree (CWE-22).
-    workspaceRoot: Path = Path.of("."),
-    // Capacity eviction skips the WorkspacePurgeService path, so per-process
-    // state held elsewhere (question registrations) must be released here.
-    private val onProcessEvicted: suspend (Int) -> Unit = {},
-    // The hooks a transition records and the pending cap, resolved per transition from the current catalog
-    // with no database read, so it is safe inside the write transaction; null records none. See ADR-0107.
-    private val hookRecording: () -> HookRecording? = { null },
-    // Fires the hook rows a transition recorded and logs the entries the pending cap shed. Called after
-    // the write commits, never inside it: a fire starts a run, whose row write must not nest (ADR-0107).
-    private val onHooksRecorded: suspend (RecordedHooks) -> Unit = {},
+    private val config: ProcessManagerConfig = ProcessManagerConfig(),
+    // Capacity eviction skips the purge path, so per-process state held elsewhere must be released
+    // here; the hook rows a transition records are handed over after its commit. See ADR-0107.
+    private val effects: ProcessTransitionEffects = ProcessTransitionEffects.NONE,
 ) : ProcessRecordReads by DefaultProcessRecordReads(repository),
     ProcessRetentionRecords by DefaultProcessRetentionRecords(repository),
     ProcessRunRecords by DefaultProcessRunRecords(repository),
@@ -85,7 +84,7 @@ class ProcessManager(
     private val unappliedSettlements = ConcurrentHashMap<Int, MutableMap<LlmAccounting, LlmAccounting>>()
 
     // `this` is the retention records the cleanup's claim protocol needs, by delegation.
-    private val evictedWorkspaceCleanup = EvictedWorkspaceCleanup(workspaceRoot, logger, this)
+    private val evictedWorkspaceCleanup = EvictedWorkspaceCleanup(config.workspaceRoot, logger, this)
 
     override suspend fun setCommandArtifacts(
         processId: Int,
@@ -113,7 +112,7 @@ class ProcessManager(
         reason: String,
     ) {
         val job = jobRegistry.get(processId)
-        val killed = repository.killTransition(processId, Clock.System.now().epochSeconds, hookRecording())
+        val killed = repository.killTransition(processId, Clock.System.now().epochSeconds, effects.hookRecording())
         val killedAgent = killed.agentName
         if (killedAgent != null) {
             logger.info("Killing process: {}, reason: {}", processId, reason)
@@ -121,7 +120,7 @@ class ProcessManager(
             broadcaster.emit(ProcessEvent.StatusChanged(processId, ProcessStatus.KILLED, killedAgent))
             broadcaster.emit(ProcessEvent.CurrentCommandChanged(processId, null, null))
         }
-        onHooksRecorded(killed.hooks)
+        effects.onHooksRecorded(killed.hooks)
     }
 
     override fun storedInputBytes(params: Map<String, String>): Long = encodedParamsBytes(params)
@@ -129,11 +128,11 @@ class ProcessManager(
     override suspend fun obtainProcessId(record: NewRunRecord): Int {
         val result =
             try {
-                repository.obtainProcessId(record, maxProcesses, hookRecording = hookRecording())
+                repository.obtainProcessId(record, config.maxProcesses, hookRecording = effects.hookRecording())
             } catch (e: ProcessManagerAtCapacityException) {
                 logger.warn(
                     "ProcessManager at capacity ({}) and no terminal processes to evict; refusing new process",
-                    maxProcesses,
+                    config.maxProcesses,
                 )
                 throw e
             }
@@ -149,11 +148,11 @@ class ProcessManager(
             // in-memory entries are dropped here or leak for the uptime (ADR-0047 rule 4).
             commandArtifacts.remove(evicted.id)
             unappliedSettlements.remove(evicted.id)
-            onProcessEvicted(evicted.id)
+            effects.onProcessEvicted(evicted.id)
         }
         // After the INSERT's commit: a CREATED hook fires here, and the run it starts writes
         // its own row in its own transaction. See ADR-0107.
-        onHooksRecorded(result.hooks)
+        effects.onHooksRecorded(result.hooks)
         return result.processId
     }
 
@@ -188,14 +187,14 @@ class ProcessManager(
                 newStatus,
                 Clock.System.now().epochSeconds,
                 guard,
-                hookRecording(),
+                effects.hookRecording(),
             )
         if (result.updated) {
             result.agentName?.let { broadcaster.emit(ProcessEvent.StatusChanged(processId, newStatus, it)) }
         }
         // After the status write's commit, and only for a write that applied: a guard-rejected
         // CAS records no hook rows, so there is nothing to fire. See ADR-0107.
-        onHooksRecorded(result.hooks)
+        effects.onHooksRecorded(result.hooks)
         return result.updated
     }
 
