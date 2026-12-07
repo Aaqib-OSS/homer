@@ -118,7 +118,10 @@ nothing can tell whether it has. They are answered differently from here.
   argv ran twice. **A claim Homer won stays in the pod for the life of the session**: it is never
   removed, so the launcher of the lost attempt is refused whenever it resumes — after the re-exec,
   after any later step. Only the claim of a command that *returned an exit status* is removed, by
-  the next launch, since that exit is the proof its launcher ran the argv.
+  the next launch: the exit shows that attempt's exec has ended, so no launcher of it is still in
+  flight behind the claim. The exit is not itself proof the argv ran — a launcher that finds its
+  claim taken exits 125 without exec'ing — the safety is in what is never listed: a claim Homer
+  won, or could not answer for, whose launcher may still run.
 
 The claim gates whether a command runs, and it lives in a directory the agent can write, so
 ADR-0047 rule 2 applies at the point of use: the name carries 128 random bits an agent cannot guess

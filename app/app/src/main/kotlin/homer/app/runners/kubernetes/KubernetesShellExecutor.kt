@@ -130,9 +130,9 @@ class KubernetesShellExecutor(
     }
 
     /**
-     * Lists [attempt]'s claim for removal once its launcher returned an exit status: that exit proves the launcher
-     * ran, so the next launch `rmdir`s the claim, and the earlier claims this attempt's own wrapper removed leave the
-     * list. A claim Homer won, or could not answer for, is never listed — it stays for the session (ADR-0103 amendment).
+     * Lists [attempt]'s claim for removal once its launcher returned an exit status: the exec has ended, so no launcher
+     * of the attempt is still in flight behind the claim, and the next launch `rmdir`s it — the earlier claims this
+     * attempt's own wrapper removed leave the list. A claim Homer won or could not answer for stays for the session (ADR-0103).
      */
     private fun recordFinishedClaim(attempt: Launch) {
         val claim = attempt.claim ?: return
