@@ -42,7 +42,7 @@ class WorkspaceSyncPrivateFileTest {
     fun setup() {
         server = EmbeddedSshServer().also { it.start() }
         client = SshClient.setUpDefaultClient().also { it.start() }
-        sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(30.seconds))
+        sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncSettings(30.seconds))
     }
 
     @AfterEach
@@ -102,7 +102,7 @@ class WorkspaceSyncPrivateFileTest {
             every { sftp.lstat(any()) } returns SftpClient.Attributes().perms(S_IFDIR or permissions("rwx------"))
             every { sftp.open(any<String>(), *anyVararg<SftpClient.OpenMode>()) } returns handle
             every { sftp.stat(any<SftpClient.Handle>()) } returns SftpClient.Attributes().perms(permissions("rw-r--r--"))
-            val ignoring = WorkspaceSync(mockk<ClientSession>(relaxed = true), WorkspaceSyncLimits(30.seconds), openSftp = { sftp })
+            val ignoring = WorkspaceSync(mockk<ClientSession>(relaxed = true), WorkspaceSyncSettings(30.seconds), openSftp = { sftp })
 
             assertThrows<SecurityException> { ignoring.writePrivateFile("/w/.homer/env/a.env", "s3cr3t-Ab9-env-value".toByteArray()) }
             verify(exactly = 0) { sftp.write(any<SftpClient.Handle>(), any<Long>(), any<ByteArray>(), any<Int>(), any<Int>()) }
@@ -118,7 +118,7 @@ class WorkspaceSyncPrivateFileTest {
             every { sftp.stat(any<SftpClient.Handle>()) } returns SftpClient.Attributes().perms(permissions("rw-------"))
             every { sftp.write(any<SftpClient.Handle>(), any<Long>(), any<ByteArray>(), any<Int>(), any<Int>()) } throws
                 IOException("quota")
-            val failing = WorkspaceSync(mockk<ClientSession>(relaxed = true), WorkspaceSyncLimits(30.seconds), openSftp = { sftp })
+            val failing = WorkspaceSync(mockk<ClientSession>(relaxed = true), WorkspaceSyncSettings(30.seconds), openSftp = { sftp })
 
             assertThrows<IOException> { failing.writePrivateFile("/w/.homer/env/a.env", "x".toByteArray()) }
             verify { sftp.remove("/w/.homer/env/a.env") }
@@ -148,7 +148,7 @@ class WorkspaceSyncPrivateFileTest {
                 unblocked.countDown()
                 mockk(relaxed = true)
             }
-            val stalled = WorkspaceSync(session, WorkspaceSyncLimits(30.seconds), openSftp = { sftp })
+            val stalled = WorkspaceSync(session, WorkspaceSyncSettings(30.seconds), openSftp = { sftp })
 
             val startedAt = System.nanoTime()
             val e = assertThrows<IOException> { stalled.removeIfExists("/w/.homer/env/a.env", 1.seconds) }
@@ -166,7 +166,7 @@ class WorkspaceSyncPrivateFileTest {
             val missing = SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "missing")
             val symlink = SftpClient.Attributes().perms(S_IFLNK or permissions("rwxrwxrwx"))
             every { sftp.lstat("/w/.homer/env") } throws missing andThen symlink
-            val racing = WorkspaceSync(mockk<ClientSession>(relaxed = true), WorkspaceSyncLimits(30.seconds), openSftp = { sftp })
+            val racing = WorkspaceSync(mockk<ClientSession>(relaxed = true), WorkspaceSyncSettings(30.seconds), openSftp = { sftp })
 
             assertThrows<SecurityException> { racing.writePrivateFile("/w/.homer/env/a.env", "x".toByteArray()) }
             verify(exactly = 0) { sftp.setStat(any<String>(), any()) }

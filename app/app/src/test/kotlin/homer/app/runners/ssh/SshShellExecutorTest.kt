@@ -78,7 +78,7 @@ class SshShellExecutorTest {
     ) = SshShellExecutor(
         session = session,
         remoteWorkdir = workdir.toString(),
-        sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 30.seconds)),
+        sync = WorkspaceSync(session, WorkspaceSyncSettings(transferTimeout = 30.seconds)),
         settings =
             SshExecSettings(
                 envDir = envDir.toString(),
@@ -249,7 +249,7 @@ class SshShellExecutorTest {
         return SshShellExecutor(
             session = stalled,
             remoteWorkdir = workdir.toString(),
-            sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(transferTimeout = 30.seconds)),
+            sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncSettings(transferTimeout = 30.seconds)),
             settings = SshExecSettings(envDir = envDir.toString()),
         )
     }
@@ -312,7 +312,7 @@ class SshShellExecutorTest {
             SshShellExecutor(
                 session,
                 workdir.toString(),
-                WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 30.seconds), openSftp = failingRemove),
+                WorkspaceSync(session, WorkspaceSyncSettings(transferTimeout = 30.seconds), openSftp = failingRemove),
                 SshExecSettings(envDir = envDir.toString()),
             )
 

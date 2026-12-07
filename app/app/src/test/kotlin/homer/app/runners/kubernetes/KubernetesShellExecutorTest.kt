@@ -1768,6 +1768,18 @@ class KubernetesShellExecutorTest {
             every { exitValue() } returns exit
         }
 
+    @Test
+    fun `the exec settings' defaults are the tuning the executor carried before they were grouped`() {
+        val settings = KubernetesExecSettings(maxRunSeconds = RUN_LIMIT_SECONDS)
+
+        assertEquals(Long.MAX_VALUE, settings.maxOutputBytes)
+        assertEquals(5_000L, settings.pumpJoinMs)
+        assertEquals(500L, settings.stopReasonPollMs)
+        assertEquals(5_000L, settings.stopReasonBudgetMs)
+        assertEquals(5_000L, settings.signalExecSlackMs)
+        assertEquals(KubernetesRunnerSession.REMOTE_ENV_DIR, settings.envDir)
+    }
+
     /** The executor under test, with the pod identity fixed and the tuning passed as settings. */
     private fun shellExecutor(
         client: KubernetesExecClient,

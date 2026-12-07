@@ -143,7 +143,7 @@ class KubernetesRunnerSession(
             // any command (a runnerCmd check may run before uploads).
             sync.mkdirs(REMOTE_WORKDIR)
             spec.translator.overrides(spec.initialEnv) +
-                extraUploads.mapNotNull { spec -> spec.env?.let { it to "$REMOTE_PROJECT_ROOT/${spec.remote}" } }
+                extraUploads.mapNotNull { upload -> upload.env?.let { it to "$REMOTE_PROJECT_ROOT/${upload.remote}" } }
         }
 
     override suspend fun upload(

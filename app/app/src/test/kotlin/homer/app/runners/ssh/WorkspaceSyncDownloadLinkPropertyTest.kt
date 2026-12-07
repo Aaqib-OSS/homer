@@ -41,7 +41,7 @@ class WorkspaceSyncDownloadLinkPropertyTest {
     fun setup() {
         server = EmbeddedSshServer().also { it.start() }
         client = SshClient.setUpDefaultClient().also { it.start() }
-        sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(60.seconds))
+        sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncSettings(60.seconds))
     }
 
     @AfterEach

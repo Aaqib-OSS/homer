@@ -33,7 +33,7 @@ import kotlin.time.TimeSource
  * The transfer bounds: the per-round-trip timeout and the cumulative per-sync-down budgets. A parameter object,
  * so it is exempt from the constructor-width cap (ADR-0082).
  */
-data class WorkspaceSyncLimits(
+data class WorkspaceSyncSettings(
     val transferTimeout: Duration,
     val maxDirEntries: Int = WorkspaceSync.DEFAULT_MAX_DIR_ENTRIES,
     val maxDownloadBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
@@ -44,11 +44,11 @@ data class WorkspaceSyncLimits(
 /**
  * Recursive SFTP transfer over an authenticated [session], on a fresh SftpClient per operation: uploads before a run,
  * downloads after, removes the remote project root on cleanup. Round trips and one sync-down are bounded by
- * [WorkspaceSyncLimits] and the nesting cap (ADR-0064, ADR-0047).
+ * [WorkspaceSyncSettings] and the nesting cap (ADR-0064, ADR-0047).
  */
 class WorkspaceSync(
     session: ClientSession,
-    private val limits: WorkspaceSyncLimits,
+    private val limits: WorkspaceSyncSettings,
     // Test seam: runs after a file's link checks and before its open, so a test can
     // swap the file for a symlink inside that window deterministically.
     internal val beforeLocalOpen: (Path) -> Unit = {},

@@ -65,7 +65,7 @@ class SshRunner(
                 // util-linux). Where absent, fall back to close(true)-only teardown.
                 val reapCapable = canReapProcessGroup(session)
                 val reapDir = if (reapCapable) "$remoteProjectRoot/.homer/reap" else null
-                val sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = config.sftpTransferTimeoutSeconds.seconds))
+                val sync = WorkspaceSync(session, WorkspaceSyncSettings(transferTimeout = config.sftpTransferTimeoutSeconds.seconds))
                 val execSettings =
                     SshExecSettings(
                         envDir = "$remoteProjectRoot/.homer/env",
