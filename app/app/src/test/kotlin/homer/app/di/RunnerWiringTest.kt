@@ -8,10 +8,10 @@ import homer.app.models.LocalRunnerConfig
 import homer.app.models.RunnerConfig
 import homer.app.models.Server
 import homer.app.models.SshAuth
+import homer.app.runners.kubernetes.KubernetesClients
 import homer.app.runners.kubernetes.KubernetesRunner
 import homer.app.runners.kubernetes.RunnerStateSink
 import io.kubernetes.client.openapi.ApiClient
-import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.opentelemetry.api.OpenTelemetry
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -160,11 +160,11 @@ class RunnerWiringTest {
         assertEquals(30_000, job.wiredApiClient().readTimeout)
     }
 
-    /** The client the runner's REST APIs are built on, read off the private `api` for this wiring test. */
+    /** The client the runner's REST APIs are built on, read off the private `clients` for this wiring test. */
     private fun KubernetesRunner.wiredApiClient(): ApiClient {
-        val field = KubernetesRunner::class.java.getDeclaredField("api")
+        val field = KubernetesRunner::class.java.getDeclaredField("clients")
         field.isAccessible = true
-        return (field.get(this) as CoreV1Api).apiClient
+        return (field.get(this) as KubernetesClients).api.apiClient
     }
 
     private companion object {

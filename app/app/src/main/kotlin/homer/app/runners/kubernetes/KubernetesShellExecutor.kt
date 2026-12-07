@@ -38,26 +38,34 @@ import kotlin.io.path.outputStream
 import kotlin.time.Duration
 
 /**
- * Runs each command in an already-started pod over a new exec channel. A non-empty env goes in a file in [envDir] that
- * an `sh` launcher sources before it `exec`s the argv; without one a Cmd runs unshelled. With an `interruptGrace` the
- * command runs in its own process group, so that group can be interrupted before the kill (ADR-0108).
+ * The executor's tuning: the run bound, the pump and stop-reason budgets, and the in-pod env-file directory.
+ * A parameter object, so it is exempt from the constructor-width cap (ADR-0082).
+ */
+data class KubernetesExecSettings(
+    val maxRunSeconds: Long,
+    val maxOutputBytes: Long = Long.MAX_VALUE,
+    val pumpJoinMs: Long = 5_000L,
+    val stopReasonPollMs: Long = 500L,
+    val stopReasonBudgetMs: Long = 5_000L,
+    /** Slack added to the grace for the signalling exec's own bound. */
+    val signalExecSlackMs: Long = 5_000L,
+    val envDir: String = KubernetesRunnerSession.REMOTE_ENV_DIR,
+)
+
+/**
+ * Runs each command in an already-started pod over a new exec channel. A non-empty env goes in a file under
+ * [KubernetesExecSettings.envDir] that an `sh` launcher sources before it `exec`s the argv; without one a Cmd runs
+ * unshelled, and an `interruptGrace` gives the command its own process group, interrupted before the kill (ADR-0108).
  */
 class KubernetesShellExecutor(
     private val execClient: KubernetesExecClient,
     private val api: CoreV1Api,
     private val namespace: String,
     private val podName: String,
-    private val maxRunSeconds: Long,
-    private val maxOutputBytes: Long = Long.MAX_VALUE,
-    private val pumpJoinMs: Long = PUMP_JOIN_MS,
-    private val stopReasonPollMs: Long = STOP_REASON_POLL_MS,
-    private val stopReasonBudgetMs: Long = STOP_REASON_BUDGET_MS,
-    /** Slack added to the grace for the signalling exec's own bound. */
-    signalExecSlackMs: Long = SIGNAL_EXEC_SLACK_MS,
+    private val settings: KubernetesExecSettings,
     private val onTermination: suspend (PodTermination) -> Unit = {},
-    private val envDir: String = KubernetesRunnerSession.REMOTE_ENV_DIR,
 ) : ShellExecutor {
-    private val podControl = PodProcessControl(execClient, namespace, podName, signalExecSlackMs)
+    private val podControl = PodProcessControl(execClient, namespace, podName, settings.signalExecSlackMs)
     private val sync = KubernetesWorkspaceSync(execClient, namespace, podName)
 
     override suspend fun cmd(
@@ -67,7 +75,7 @@ class KubernetesShellExecutor(
         withContext(Dispatchers.IO) {
             val env = request.env
             // Rendered before the `setsid -w` probe, so a name or value the file refuses fails before any exec.
-            val envFile = if (env.isNotEmpty()) RemoteEnvFile.render(envDir, env) else null
+            val envFile = if (env.isNotEmpty()) RemoteEnvFile.render(settings.envDir, env) else null
             // Null without a grace: the launch is then exactly today's. With one, the probe runs here, before the upload.
             val pgidFile = podControl.pgidFileFor(env, request.interruptGrace)
             RemoteEnvFile.removingUnlessSucceeded(envFile?.path, { sync.removeIfExists(it, RemoteEnvFile.REMOVE_TIMEOUT) }) {
@@ -121,7 +129,7 @@ class KubernetesShellExecutor(
             exec.stdInJob?.let { joinStdin(remote, it) }
             // Bounded: a background child in the pod can hold the exec stream open past the
             // command's exit. Past the bound the pumps close their files, so the cap check is final.
-            exec.pumps.forEach { it.join(pumpJoinMs) }
+            exec.pumps.forEach { it.join(settings.pumpJoinMs) }
 
             failIfOverCap(output.stdOut, output.stdErr)
 
@@ -169,7 +177,7 @@ class KubernetesShellExecutor(
         }
 
     /**
-     * Waits for the stdin writer after the command exited, at most [pumpJoinMs]: a pod that never
+     * Waits for the stdin writer after the command exited, at most [KubernetesExecSettings.pumpJoinMs]: a pod that never
      * drained its stdin, with a child still holding the exec open, would block the write, and this
      * wait, forever. Past the bound the stream is closed, failing the blocked write as a kill would.
      */
@@ -177,7 +185,7 @@ class KubernetesShellExecutor(
         remote: Process,
         stdInJob: Job,
     ) {
-        if (withTimeoutOrNull(pumpJoinMs) { stdInJob.join() } != null) return
+        if (withTimeoutOrNull(settings.pumpJoinMs) { stdInJob.join() } != null) return
         runCatching { remote.outputStream.close() }
         stdInJob.join()
     }
@@ -196,12 +204,12 @@ class KubernetesShellExecutor(
         exec.stdInJob?.cancelAndJoin()
         // A pump writes from offset 0 of a file it truncated on open, so one still running would
         // overwrite the marker below: drain them first, bounded, as LocalShellExecutor.tearDown does.
-        exec.pumps.forEach { it.join(pumpJoinMs) }
+        exec.pumps.forEach { it.join(settings.pumpJoinMs) }
         if (kill.byTimeout) {
             stdErr.toFile().appendText("\n[HOMER] Command killed due to TTL timeout (${request.timeout})\n")
         }
         if (kill.byCap) {
-            stdErr.toFile().appendText("\n[HOMER] Output cap exceeded ($maxOutputBytes bytes)\n")
+            stdErr.toFile().appendText("\n[HOMER] Output cap exceeded (${settings.maxOutputBytes} bytes)\n")
         }
     }
 
@@ -213,11 +221,11 @@ class KubernetesShellExecutor(
         stdOut: Path,
         stdErr: Path,
     ) {
-        if (exceedsOutputCap(stdOut, stdErr, maxOutputBytes)) {
+        if (exceedsOutputCap(stdOut, stdErr, settings.maxOutputBytes)) {
             withContext(NonCancellable) {
-                stdErr.toFile().appendText("\n[HOMER] Output cap exceeded ($maxOutputBytes bytes)\n")
+                stdErr.toFile().appendText("\n[HOMER] Output cap exceeded (${settings.maxOutputBytes} bytes)\n")
             }
-            throw OutputCapExceededException("Output cap exceeded: $maxOutputBytes bytes.")
+            throw OutputCapExceededException("Output cap exceeded: ${settings.maxOutputBytes} bytes.")
         }
     }
 
@@ -255,10 +263,10 @@ class KubernetesShellExecutor(
         if (!currentCoroutineContext().isActive) {
             throw CancellationException("Command cancelled after $timeout")
         }
-        if (!finished && exceedsOutputCap(stdOut, stdErr, maxOutputBytes)) {
+        if (!finished && exceedsOutputCap(stdOut, stdErr, settings.maxOutputBytes)) {
             kill.byCap = true
             throw OutputCapExceededException(
-                "Output cap exceeded: $maxOutputBytes bytes.",
+                "Output cap exceeded: ${settings.maxOutputBytes} bytes.",
             )
         }
         return finished
@@ -266,8 +274,8 @@ class KubernetesShellExecutor(
 
     /**
      * The exited command's code. After a non-zero exit or a lost channel, a pod Kubernetes stopped fails with its reason
-     * (re-read up to [stopReasonBudgetMs] after a signal exit); a channel lost on a running pod kills the leftover command
-     * and fails as [EXEC_CHANNEL_LOST] (ADR-0103).
+     * (re-read up to [KubernetesExecSettings.stopReasonBudgetMs] after a signal exit); a channel lost on a running pod
+     * kills the leftover command and fails as [EXEC_CHANNEL_LOST] (ADR-0103).
      */
     private suspend fun exitCodeOf(
         remote: Process,
@@ -319,16 +327,19 @@ class KubernetesShellExecutor(
         val t = (if (patient) awaitPodTermination() else readPodTermination(api, namespace, podName)) ?: return
         onTermination(t)
         val snap = PodDiagnostics.tryCollect(api, namespace, podName, t.reason)
-        throw PodFailedDuringExecutionException(t.reason, t.message, snap.events, null, PodStop(t, t.summary(maxRunSeconds)))
+        throw PodFailedDuringExecutionException(t.reason, t.message, snap.events, null, PodStop(t, t.summary(settings.maxRunSeconds)))
     }
 
-    /** Re-reads the pod every [stopReasonPollMs] up to [stopReasonBudgetMs] until it reports a stop. */
+    /**
+     * Re-reads the pod every [KubernetesExecSettings.stopReasonPollMs] up to
+     * [KubernetesExecSettings.stopReasonBudgetMs] until it reports a stop.
+     */
     private suspend fun awaitPodTermination(): PodTermination? {
         var waited = 0L
         var t = readPodTermination(api, namespace, podName)
-        while (t == null && waited < stopReasonBudgetMs) {
-            delay(stopReasonPollMs)
-            waited += stopReasonPollMs
+        while (t == null && waited < settings.stopReasonBudgetMs) {
+            delay(settings.stopReasonPollMs)
+            waited += settings.stopReasonPollMs
             t = readPodTermination(api, namespace, podName)
         }
         return t
@@ -396,10 +407,6 @@ class KubernetesShellExecutor(
 
     companion object {
         private const val POLL_INTERVAL_MS = 250L
-        private const val PUMP_JOIN_MS = 5_000L
-        private const val STOP_REASON_POLL_MS = 500L
-        private const val STOP_REASON_BUDGET_MS = 5_000L
-        private const val SIGNAL_EXEC_SLACK_MS = 5_000L
         internal const val SIGNAL_REJECTED = 3
 
         /**
