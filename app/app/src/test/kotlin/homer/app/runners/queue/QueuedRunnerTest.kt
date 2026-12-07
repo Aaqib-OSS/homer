@@ -98,8 +98,8 @@ class QueuedRunnerTest {
     @Test
     fun `openSession resolves the preference from the run's own flow root`() =
         runTest {
-            val memory = RunnerAffinityMemory(clock = { testScheduler.currentTime })
-            val queue = RunnerClaimQueue(maxPending = 10, clock = { testScheduler.currentTime }, affinityMemory = memory)
+            val memory = RunnerAffinityMemory(nowMs = { testScheduler.currentTime })
+            val queue = RunnerClaimQueue(maxPending = 10, nowMs = { testScheduler.currentTime }, affinityMemory = memory)
             memory.record(7, "gpu", "dom:X")
             val x = Consumer("dom", tags = setOf("gpu"), affinityInstance = "dom:X").also { queue.registerConsumer(it) }
             val y = Consumer("dom", tags = setOf("gpu"), affinityInstance = "dom:Y").also { queue.registerConsumer(it) }

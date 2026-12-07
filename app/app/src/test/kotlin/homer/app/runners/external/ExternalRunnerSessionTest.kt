@@ -52,7 +52,7 @@ class ExternalRunnerSessionTest {
     private val queue = RunnerClaimQueue(maxPending = 10)
 
     private fun domain(config: RunnerConfig.External = RunnerConfig.External(token = "t", homerApiUrl = "https://homer.internal")) =
-        ExternalRunnerDomain("workers", config, queue, clock = { now })
+        ExternalRunnerDomain("workers", config, queue, nowMs = { now })
 
     private fun params(projectRoot: Path): RunnerSessionParams {
         val ws =

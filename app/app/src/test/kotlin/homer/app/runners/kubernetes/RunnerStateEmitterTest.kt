@@ -190,16 +190,16 @@ class RunnerStateEmitterTest {
 
     /**
      * What [emit] wrote, through a sink holding [prev] (null when it holds none). [job] is the Job
-     * name — set in Job mode, null in Pod mode (ADR-0100) — and [clock] fixes the emitted timestamps.
+     * name — set in Job mode, null in Pod mode (ADR-0100) — and [nowMs] fixes the emitted timestamps.
      */
     private suspend fun emitted(
         prev: RunnerState?,
         job: String? = JOB,
-        clock: () -> Long = { 9_000L },
+        nowMs: () -> Long = { 9_000L },
         emit: suspend (RunnerStateEmitter) -> Unit,
     ): RunnerState {
         var written: RunnerState? = null
-        val states = RunnerStateEmitter("k8s", 7, job, clock, { _, update -> written = update(prev) })
+        val states = RunnerStateEmitter("k8s", 7, job, nowMs, { _, update -> written = update(prev) })
         emit(states)
         return checkNotNull(written) { "the emitter wrote no state" }
     }

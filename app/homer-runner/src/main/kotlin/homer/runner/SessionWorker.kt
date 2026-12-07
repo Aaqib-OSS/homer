@@ -32,7 +32,7 @@ class SessionWorker(
     private val claim: ClaimResponse,
     root: Path,
     private val heartbeatTimeout: Duration,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     // Random per session, never the process id alone: ids repeat after a database reset, and a reused
     // path under a surviving --root volume would hand one run another's files. CWE-200.
@@ -89,12 +89,12 @@ class SessionWorker(
         }
 
     private suspend fun pollLoop() {
-        var lastOkAt = clock()
+        var lastOkAt = nowMs()
         while (true) {
-            val startedAt = clock()
+            val startedAt = nowMs()
             try {
                 val op = api.next(claim.sessionId, null)
-                lastOkAt = clock()
+                lastOkAt = nowMs()
                 onPolled(op, startedAt)
             } catch (e: CancellationException) {
                 throw e
@@ -103,7 +103,7 @@ class SessionWorker(
                 // lastOkAt while re-failing this send, and the heartbeat deadline would never trip.
                 return
             } catch (e: Exception) {
-                when (val verdict = pollFailureVerdict(e, claim.sessionId, clock() - lastOkAt, heartbeatTimeout)) {
+                when (val verdict = pollFailureVerdict(e, claim.sessionId, nowMs() - lastOkAt, heartbeatTimeout)) {
                     is PollVerdict.Lost -> {
                         return lost(verdict.reason)
                     }
@@ -126,7 +126,7 @@ class SessionWorker(
             op != null -> ops.send(op)
 
             // A 204 well under the long-poll window means Homer is not holding the poll open: pace it, no busy-loop.
-            clock() - startedAt < FAST_POLL_THRESHOLD.inWholeMilliseconds -> delay(FAST_POLL_DELAY)
+            nowMs() - startedAt < FAST_POLL_THRESHOLD.inWholeMilliseconds -> delay(FAST_POLL_DELAY)
         }
     }
 

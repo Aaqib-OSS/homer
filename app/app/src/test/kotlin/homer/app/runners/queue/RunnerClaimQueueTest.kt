@@ -627,7 +627,7 @@ class RunnerClaimQueueTest {
     fun `pendingSnapshot lists waiting requests oldest first with their enqueue time`() =
         runTest {
             var now = 1_000L
-            val queue = RunnerClaimQueue(maxPending = 10, clock = { now })
+            val queue = RunnerClaimQueue(maxPending = 10, nowMs = { now })
             val a = async { withTimeoutOrNull(60.seconds) { queue.awaitClaim(params(1), RunnerFilter.Alias("ssh-a"), 60.seconds) } }
             runCurrent()
             now = 5_000L
@@ -655,7 +655,7 @@ class RunnerClaimQueueTest {
     fun `nowMs reads the same clock that stamps enqueue times`() =
         runTest {
             var now = 42_000L
-            val queue = RunnerClaimQueue(maxPending = 10, clock = { now })
+            val queue = RunnerClaimQueue(maxPending = 10, nowMs = { now })
             val waiter = async { withTimeoutOrNull(60.seconds) { queue.awaitClaim(params(1), RunnerFilter.Alias("ssh-a"), 60.seconds) } }
             runCurrent()
             now = 45_000L
@@ -665,12 +665,17 @@ class RunnerClaimQueueTest {
             waiter.cancel()
         }
 
+    @Test
+    fun `the nowMs accessor reads the injected source, not itself`() {
+        assertEquals(7_000L, RunnerClaimQueue(maxPending = 10, nowMs = { 7_000L }).nowMs())
+    }
+
     // ---- runnerAffinity (ADR-0099): the queue clock and the memory clock are the same virtual one.
 
     private fun TestScope.affinityQueue(memory: RunnerAffinityMemory): RunnerClaimQueue =
-        RunnerClaimQueue(maxPending = 10, clock = { testScheduler.currentTime }, affinityMemory = memory)
+        RunnerClaimQueue(maxPending = 10, nowMs = { testScheduler.currentTime }, affinityMemory = memory)
 
-    private fun TestScope.memory() = RunnerAffinityMemory(clock = { testScheduler.currentTime })
+    private fun TestScope.memory() = RunnerAffinityMemory(nowMs = { testScheduler.currentTime })
 
     private fun gpuFilter() = RunnerFilter.Tags(setOf("gpu"))
 

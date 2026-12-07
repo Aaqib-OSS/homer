@@ -63,7 +63,7 @@ class StartupReconciliationTest {
                 hookService = TestFixtures.mockHookService(),
                 agentsService = agentsService,
                 logger = TestFixtures.mockLogger(),
-                clock = { 999L },
+                nowSec = { 999L },
             )
 
         /** (purge_at, record_purge_at, retain_artifacts) exactly as stored. */
@@ -506,6 +506,6 @@ class StartupReconciliationTest {
             hookService = f.hookService,
             agentsService = f.agentsService,
             logger = TestFixtures.mockLogger(),
-            clock = { HookChainFixture.NOW_SEC },
+            nowSec = { HookChainFixture.NOW_SEC },
         )
 }

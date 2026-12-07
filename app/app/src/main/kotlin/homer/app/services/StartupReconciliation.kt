@@ -19,10 +19,10 @@ internal class StartupReconciliation(
     private val hookService: HookService,
     private val agentsService: AgentsService,
     private val logger: Logger,
-    private val clock: () -> Long = { Clock.System.now().epochSeconds },
+    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     suspend fun reconcile() {
-        val now = clock()
+        val now = nowSec()
         // No delete attempt is running in a process that just started, so a claim still marked in flight is
         // one the crash interrupted: releasing it hands the directory to the purge sweep (ADR-0048).
         processRepository.resetInFlightWorkspaceDeletes()

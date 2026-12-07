@@ -43,7 +43,7 @@ class RunMessagesServiceTest {
         } as Logger
 
     private fun service(config: RunMessagesConfig = RunMessagesConfig()) =
-        RunMessagesService(repository, broadcaster, config, logger, clock = { 500L })
+        RunMessagesService(repository, broadcaster, config, logger, nowSec = { 500L })
 
     private suspend fun run(status: ProcessStatus = ProcessStatus.WORKING): Int {
         val id = processes.obtainProcessId(NewRunRecord("a"), 100).processId
@@ -147,7 +147,7 @@ class RunMessagesServiceTest {
                     broadcaster,
                     RunMessagesConfig(maxTextLength = 100, maxPerRun = rounds * perRound),
                     TestFixtures.mockLogger(),
-                    clock = { 500L },
+                    nowSec = { 500L },
                 )
 
             repeat(rounds) { round ->

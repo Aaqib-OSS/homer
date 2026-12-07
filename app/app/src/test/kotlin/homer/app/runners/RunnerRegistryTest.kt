@@ -153,8 +153,8 @@ class RunnerRegistryTest {
     @Test
     fun `forAgent carries the agent's affinity into the claim, forAlias carries none`() =
         runTest {
-            val memory = RunnerAffinityMemory(clock = { testScheduler.currentTime })
-            val queue = RunnerClaimQueue(maxPending = 10, clock = { testScheduler.currentTime }, affinityMemory = memory)
+            val memory = RunnerAffinityMemory(nowMs = { testScheduler.currentTime })
+            val queue = RunnerClaimQueue(maxPending = 10, nowMs = { testScheduler.currentTime }, affinityMemory = memory)
             val registry = RunnerRegistry(listOf(RegisteredRunner(stubRunner("local"))), queue = queue)
             registry.start(backgroundScope)
 
@@ -236,12 +236,12 @@ class RunnerRegistryTest {
         alias: String,
         queue: RunnerClaimQueue,
         allowedTags: List<String>? = null,
-        clock: () -> Long = System::currentTimeMillis,
+        nowMs: () -> Long = System::currentTimeMillis,
     ) = ExternalRunnerDomain(
         alias,
         RunnerConfig.External(token = "$alias-token", allowedTags = allowedTags, heartbeatTimeoutSec = 1),
         queue,
-        clock = clock,
+        nowMs = nowMs,
     )
 
     @Test
@@ -306,7 +306,7 @@ class RunnerRegistryTest {
         runTest {
             var now = 1_000_000L
             val queue = RunnerClaimQueue(maxPending = 10)
-            val workers = domain("workers", queue, clock = { now })
+            val workers = domain("workers", queue, nowMs = { now })
             val registry = RunnerRegistry(emptyList(), listOf(workers), queue, sweepInterval = 100.milliseconds)
             val inst = workers.register(RegisterInstanceRequest(name = "quiet"))
             registry.start(backgroundScope)

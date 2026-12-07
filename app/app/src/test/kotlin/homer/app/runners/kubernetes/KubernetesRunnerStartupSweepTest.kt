@@ -61,7 +61,7 @@ class KubernetesRunnerStartupSweepTest {
             val status = SweepStatus()
 
             // Milliseconds from the clock are truncated to epoch seconds for `ranAt`.
-            KubernetesRunnerStartupSweep(registry, pm, status, clock = { 42_000L }).sweep()
+            KubernetesRunnerStartupSweep(registry, pm, status, nowMs = { 42_000L }).sweep()
 
             assertEquals(listOf("homer-99-def"), deletedNames)
             val snap = status.get()!!
