@@ -15,6 +15,8 @@ import homer.app.exceptions.ServerDrainingException
 import homer.app.executors.ProcessDeps
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.ProcessTerminalCleanup
+import homer.app.executors.RunInputCap
 import homer.app.executors.RunSpec
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
@@ -84,11 +86,8 @@ class AgentRunStarterTest {
                 processExecutor = processExecutor,
                 processFactory = mockk(relaxed = true),
                 telemetryService = TestFixtures.mockTelemetryService(span),
-                costMeter = mockk(relaxed = true),
-                maxInvocationDepth = 5,
-                cooldownGate = mockk(relaxed = true),
-                maintenanceGate = mockk(relaxed = true),
-                processReads = mockk(relaxed = true),
+                preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+                admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
             )
         val agent =
             AgentFixtures
@@ -259,11 +258,8 @@ class AgentRunStarterTest {
                 processExecutor = processExecutor,
                 processFactory = processFactory,
                 telemetryService = TestFixtures.mockTelemetryService(span),
-                costMeter = mockk(relaxed = true),
-                maxInvocationDepth = 5,
-                cooldownGate = mockk(relaxed = true),
-                maintenanceGate = mockk(relaxed = true),
-                processReads = mockk(relaxed = true),
+                preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+                admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
             )
         val agent = AgentFixtures.simpleAgent(name = "child")
 
@@ -306,11 +302,8 @@ class AgentRunStarterTest {
                 processExecutor = processExecutor,
                 processFactory = processFactory,
                 telemetryService = TestFixtures.mockTelemetryService(span),
-                costMeter = mockk(relaxed = true),
-                maxInvocationDepth = 5,
-                cooldownGate = mockk(relaxed = true),
-                maintenanceGate = mockk(relaxed = true),
-                processReads = mockk(relaxed = true),
+                preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+                admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
             )
         val agent = AgentFixtures.simpleAgent(name = "child")
 
@@ -354,11 +347,8 @@ class AgentRunStarterTest {
                 processExecutor = processExecutor,
                 processFactory = mockk(relaxed = true),
                 telemetryService = TestFixtures.mockTelemetryService(span),
-                costMeter = mockk(relaxed = true),
-                maxInvocationDepth = 5,
-                cooldownGate = mockk(relaxed = true),
-                maintenanceGate = mockk(relaxed = true),
-                processReads = mockk(relaxed = true),
+                preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+                admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
             )
 
         runBlocking {
@@ -408,11 +398,8 @@ class AgentRunStarterTest {
             processExecutor = processExecutor,
             processFactory = processFactory,
             telemetryService = TestFixtures.mockTelemetryService(TestFixtures.mockSpan()),
-            costMeter = costMeter,
-            maxInvocationDepth = 5,
-            cooldownGate = cooldownGate,
-            maintenanceGate = gate,
-            processReads = processReads,
+            preflight = RunPreflight(maxInvocationDepth = 5, costMeter = costMeter, cooldownGate = cooldownGate),
+            admission = StartAdmission(maintenanceGate = gate, processReads = processReads),
         )
 
     /**
@@ -749,11 +736,21 @@ class AgentRunStarterTest {
                     processExecutor = processExecutor,
                     processFactory = mockk(relaxed = true),
                     telemetryService = TestFixtures.mockTelemetryService(span),
-                    costMeter = mockk(relaxed = true),
-                    maxInvocationDepth = 5,
-                    cooldownGate = mockk(relaxed = true),
-                    maintenanceGate = refusingGate(),
-                    processReads = mockk { coEvery { getProcessStatus(any()) } returns ProcessStatus.WORKING },
+                    preflight =
+                        RunPreflight(
+                            maxInvocationDepth = 5,
+                            costMeter = mockk(relaxed = true),
+                            cooldownGate = mockk(relaxed = true),
+                        ),
+                    admission =
+                        StartAdmission(
+                            maintenanceGate = refusingGate(),
+                            processReads =
+                                mockk {
+                                    coEvery { getProcessStatus(any()) } returns
+                                        ProcessStatus.WORKING
+                                },
+                        ),
                 )
 
             starter.start(
@@ -796,11 +793,13 @@ class AgentRunStarterTest {
                     processExecutor = processExecutor,
                     processFactory = mockk(relaxed = true),
                     telemetryService = TestFixtures.mockTelemetryService(span),
-                    costMeter = mockk(relaxed = true),
-                    maxInvocationDepth = 5,
-                    cooldownGate = mockk(relaxed = true),
-                    maintenanceGate = gate,
-                    processReads = processReads,
+                    preflight =
+                        RunPreflight(
+                            maxInvocationDepth = 5,
+                            costMeter = mockk(relaxed = true),
+                            cooldownGate = mockk(relaxed = true),
+                        ),
+                    admission = StartAdmission(maintenanceGate = gate, processReads = processReads),
                 )
 
             val processId =
@@ -1269,11 +1268,13 @@ class AgentRunStarterTest {
                     processExecutor = processExecutor,
                     processFactory = processFactory,
                     telemetryService = TestFixtures.mockTelemetryService(span),
-                    costMeter = mockk(relaxed = true),
-                    maxInvocationDepth = 5,
-                    cooldownGate = mockk(relaxed = true),
-                    maintenanceGate = mockk(relaxed = true),
-                    processReads = mockk(relaxed = true),
+                    preflight =
+                        RunPreflight(
+                            maxInvocationDepth = 5,
+                            costMeter = mockk(relaxed = true),
+                            cooldownGate = mockk(relaxed = true),
+                        ),
+                    admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
                 )
             val agent =
                 AgentFixtures
@@ -1333,10 +1334,14 @@ class AgentRunStarterTest {
             ProcessExecutor(
                 telemetryService = TestFixtures.mockTelemetryService(),
                 processManager = processManager,
-                runInputBytes = processManager,
-                maxInputBytes = maxInputBytes,
-                questionsService = mockk(relaxed = true),
-                runMessages = mockk(relaxed = true),
+                inputCap = RunInputCap(runInputBytes = processManager, maxInputBytes = maxInputBytes),
+                terminalCleanup =
+                    ProcessTerminalCleanup(
+                        questions = mockk(relaxed = true),
+                        runMessages = mockk(relaxed = true),
+                        statusReads = processManager,
+                        logger = TestFixtures.mockLogger(),
+                    ),
                 coroutineScope = CoroutineScope(Dispatchers.Default + Job()),
                 logger = TestFixtures.mockLogger(),
             )
@@ -1362,11 +1367,8 @@ class AgentRunStarterTest {
                         ),
                     ),
                 telemetryService = TestFixtures.mockTelemetryService(),
-                costMeter = mockk(relaxed = true),
-                maxInvocationDepth = 5,
-                cooldownGate = mockk(relaxed = true),
-                maintenanceGate = mockk(relaxed = true),
-                processReads = processManager,
+                preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+                admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = processManager),
             )
 
         suspend fun start(

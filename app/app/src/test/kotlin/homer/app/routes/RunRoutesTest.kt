@@ -25,6 +25,8 @@ import homer.app.services.LangGraphRunStatusService
 import homer.app.services.MaintenanceModeService
 import homer.app.services.MaintenanceModeTuning
 import homer.app.services.ProcessManager
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -90,11 +92,8 @@ class RunRoutesTest : ApiRouteTestBase() {
             processExecutor = processExecutor,
             processFactory = mockk(relaxed = true),
             telemetryService = mockTelemetryService,
-            costMeter = mockk(relaxed = true),
-            maxInvocationDepth = 5,
-            cooldownGate = mockk(relaxed = true),
-            maintenanceGate = drainingGate(),
-            processReads = mockk(relaxed = true),
+            preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+            admission = StartAdmission(maintenanceGate = drainingGate(), processReads = mockk(relaxed = true)),
         )
 
     /** A real gate reading the production drain flag, exactly as `ServicesWiring` wires it (see [drainingRunStarter]). */

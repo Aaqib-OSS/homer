@@ -11,6 +11,8 @@ import homer.app.executors.ArtifactNameResolver
 import homer.app.executors.ArtifactStemSecrets
 import homer.app.executors.CommandExecutorFactory
 import homer.app.executors.ExecutionContext
+import homer.app.executors.llm.LlmCommandExecutors
+import homer.app.executors.llm.LlmHarnessConfig
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.DescriptorOpen
 import homer.app.infra.LlmCostResolver
@@ -22,6 +24,7 @@ import homer.app.infra.SecretRedactor
 import homer.app.infra.WhenEvaluator
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.infra.WorkspaceEnvConfig
 import homer.app.models.Agent
 import homer.app.models.AppConfig
 import homer.app.models.Command
@@ -53,13 +56,15 @@ import kotlin.io.path.readText
 class DebugAgentRunner(
     private val appConfig: AppConfig,
     private val agent: Agent,
-    private val envOverrides: Map<String, String>,
-    private val inputMap: Map<String, String>,
-    private val dryRun: Boolean,
-    private val keepWorkspace: Boolean,
-    private val cmdIndex: Int?,
+    options: DebugRunOptions,
     private val logger: Logger,
 ) {
+    private val envOverrides = options.envOverrides
+    private val inputMap = options.inputMap
+    private val dryRun = options.dryRun
+    private val keepWorkspace = options.keepWorkspace
+    private val cmdIndex = options.cmdIndex
+
     private val fileOperations = DebugFileOperations().also { DescriptorOpen.logStatus(logger) }
 
     private val dummyLangfuseConfig =
@@ -133,19 +138,26 @@ class DebugAgentRunner(
         val processManager = ProcessManager(ProcessRepository(databaseService, jobRegistry), jobRegistry, logger)
         val costMeter = CostMeter(repository = CostRepository(databaseService))
         return CommandExecutorFactory(
-            langfuseClient,
-            llmTelemetryService,
-            fileOperations,
-            processManager,
-            costMeter,
-            // A debug run exits when its agent does; a session lookup still settling then is simply dropped.
-            settlementScope = CoroutineScope(SupervisorJob()),
-            llmCostResolver = LlmCostResolver(appConfig.llmPrice?.sessionSpend),
+            fileOperations = fileOperations,
+            llmExecutors =
+                LlmCommandExecutors.create(
+                    langfuseClient = langfuseClient,
+                    telemetry = llmTelemetryService,
+                    stepRecords = processManager,
+                    costRecorder = costMeter,
+                    // A debug run exits when its agent does; a session lookup still settling then is simply dropped.
+                    settlementScope = CoroutineScope(SupervisorJob()),
+                    fileOperations = fileOperations,
+                    llmCostResolver = LlmCostResolver(appConfig.llmPrice?.sessionSpend),
+                    config =
+                        LlmHarnessConfig(
+                            requireClaudeCodeVersion = appConfig.server.requireClaudeCodeVersion,
+                            claudeDropSystemSubtypes = appConfig.server.claudeDropSystemSubtypes.toSet(),
+                        ),
+                ),
             runAgentExecutor = skipRunAgentExecutor,
             langGraphExecutor = skipLangGraphExecutor,
             runnerCmdExecutor = skipRunnerCmdExecutor,
-            requireClaudeCodeVersion = appConfig.server.requireClaudeCodeVersion,
-            claudeDropSystemSubtypes = appConfig.server.claudeDropSystemSubtypes.toSet(),
         )
     }
 
@@ -153,14 +165,17 @@ class DebugAgentRunner(
     private fun debugWorkspace(textCompiler: DefaultTextCompiler): Workspace {
         val workspaceConfig =
             WorkspaceConfigFactory(
-                workspaceRoot = appConfig.workspaceRootPath,
-                globalEnv = appConfig.globalEnv,
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = appConfig.workspaceRootPath,
+                        globalEnv = appConfig.globalEnv,
+                        parentEnvAllowlist = appConfig.parentEnvAllowlist,
+                        // @SYSENV:-backed globalEnv names are secrets too; the factory folds
+                        // them into secretEnvNames for every redactor built from this config.
+                        sysEnvBackedGlobalEnvNames = appConfig.sysEnvBackedGlobalEnvNames,
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = appConfig.parentEnvAllowlist,
                 hostEnvSupplier = { System.getenv() },
-                // @SYSENV:-backed globalEnv names are secrets too; the factory folds
-                // them into secretEnvNames for every redactor built from this config.
-                sysEnvBackedGlobalEnvNames = appConfig.sysEnvBackedGlobalEnvNames,
             ).createWorkspaceConfig(
                 lineage = RunLineage(processId = 0),
                 agent = agent.copy(workspace = agent.workspace.copy(cleanAfterFinish = !keepWorkspace)),

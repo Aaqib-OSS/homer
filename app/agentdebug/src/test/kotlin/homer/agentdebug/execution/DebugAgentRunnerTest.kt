@@ -77,11 +77,14 @@ class DebugAgentRunnerTest {
         return DebugAgentRunner(
             appConfig = appConfig,
             agent = Agent(name = "debug-agent", commands = commands),
-            envOverrides = emptyMap(),
-            inputMap = emptyMap(),
-            dryRun = dryRun,
-            keepWorkspace = keepWorkspace,
-            cmdIndex = cmdIndex,
+            options =
+                DebugRunOptions(
+                    envOverrides = emptyMap(),
+                    inputMap = emptyMap(),
+                    dryRun = dryRun,
+                    keepWorkspace = keepWorkspace,
+                    cmdIndex = cmdIndex,
+                ),
             logger = LoggerFactory.getLogger("agentdebug-test"),
         )
     }
