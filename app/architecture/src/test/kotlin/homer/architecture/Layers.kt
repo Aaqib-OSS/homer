@@ -30,6 +30,7 @@ internal enum class Layer {
                         "AgentRunStarter",
                         "AgentSubRunStarter",
                         "ProcessManager",
+                        "ProcessTransitionEffects",
                         "CostMeter",
                         "ArtifactService",
                         "LogTailService",

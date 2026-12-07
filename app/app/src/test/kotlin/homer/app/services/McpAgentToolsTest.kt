@@ -5,11 +5,13 @@ import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.TestFixtures.firstText
 import homer.app.infra.AgentInputResolver
+import homer.app.models.Agent
 import homer.app.models.AgentMcpConfig
 import homer.app.models.McpServerConfig
 import homer.app.models.Param
 import homer.app.models.ParamSource
 import homer.app.models.ParamType
+import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
 import homer.app.models.RunStartRequest
 import io.mockk.coEvery
@@ -19,7 +21,9 @@ import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -514,6 +518,105 @@ class McpAgentToolsTest {
                 firstText(result).contains(QueryParamValidationException::class.simpleName!!),
                 "error text should carry the exception name",
             )
+        }
+
+    // ========== the _wait clamp ==========
+
+    /** Mocks for a run that never finishes, so a waited call can only end on the clamp's timeout. */
+    private fun runNeverFinishes(agent: Agent) {
+        coEvery { processManager.getProcessStatus(RUN_ID) } returns ProcessStatus.WORKING
+        coEvery { processManager.getProcessInfo(RUN_ID) } returns
+            ProcessInfo(id = RUN_ID, status = ProcessStatus.WORKING, agentName = agent.name)
+        coEvery { artifactService.listArtifacts(RUN_ID) } returns Result.failure(IllegalArgumentException("none"))
+    }
+
+    @Test
+    fun `callAgentTool clamps _wait to maxWaitSec and reports the run still working`() =
+        runTest {
+            val agent = AgentFixtures.simpleAgent(name = "clamped")
+            runNeverFinishes(agent)
+
+            val result =
+                agentTools(McpServerConfig(enabled = true, maxWaitSec = 1)).callAgentTool(
+                    agent,
+                    request(buildJsonObject { put("_wait", 9_999) }),
+                    null,
+                )
+
+            assertNull(result.isError)
+            val structured = assertNotNull(result.structuredContent)
+            assertEquals(RUN_ID, (structured["runId"] as JsonPrimitive).content.toInt())
+            assertEquals("WORKING", (structured["status"] as JsonPrimitive).content)
+            assertTrue(firstText(result).contains("still"), "text should say the run is still running")
+            // Waited the 1 s cap, not the requested 9 999 s.
+            assertEquals(1_000, currentTime)
+        }
+
+    @Test
+    fun `callAgentTool treats a negative _wait as an immediate started result`() =
+        runTest {
+            val agent = AgentFixtures.simpleAgent(name = "negative")
+            coEvery { processManager.getProcessStatus(RUN_ID) } returns ProcessStatus.WORKING
+
+            val result =
+                agentTools(McpServerConfig(enabled = true, maxWaitSec = 1)).callAgentTool(
+                    agent,
+                    request(buildJsonObject { put("_wait", -5) }),
+                    null,
+                )
+
+            assertNull(result.isError)
+            val structured = assertNotNull(result.structuredContent)
+            assertEquals(RUN_ID, (structured["runId"] as JsonPrimitive).content.toInt())
+            assertEquals("WORKING", (structured["status"] as JsonPrimitive).content)
+            assertTrue(firstText(result).contains("get_run_info"), "text should name the poll tool")
+            assertEquals(0, currentTime)
+        }
+
+    @Test
+    fun `callAgentTool treats a non-numeric or structural _wait as 0`() =
+        runTest {
+            val agent = AgentFixtures.simpleAgent(name = "unparseable")
+            coEvery { processManager.getProcessStatus(RUN_ID) } returns ProcessStatus.WORKING
+
+            val badWaits: List<JsonElement> =
+                listOf(
+                    JsonPrimitive("soon"),
+                    buildJsonObject { put("seconds", 5) },
+                )
+            for (bad in badWaits) {
+                val result =
+                    agentTools(McpServerConfig(enabled = true, maxWaitSec = 1)).callAgentTool(
+                        agent,
+                        request(buildJsonObject { put("_wait", bad) }),
+                        null,
+                    )
+
+                assertNull(result.isError, "_wait $bad must not error")
+                val structured = assertNotNull(result.structuredContent)
+                assertEquals(RUN_ID, (structured["runId"] as JsonPrimitive).content.toInt(), "_wait $bad must not wait")
+            }
+            assertEquals(0, currentTime)
+        }
+
+    @Test
+    fun `callAgentTool never waits when maxWaitSec is 0`() =
+        runTest {
+            val agent = AgentFixtures.simpleAgent(name = "nowait")
+            coEvery { processManager.getProcessStatus(RUN_ID) } returns ProcessStatus.WORKING
+
+            val result =
+                agentTools(McpServerConfig(enabled = true, maxWaitSec = 0)).callAgentTool(
+                    agent,
+                    request(buildJsonObject { put("_wait", 60) }),
+                    null,
+                )
+
+            assertNull(result.isError)
+            val structured = assertNotNull(result.structuredContent)
+            assertEquals(RUN_ID, (structured["runId"] as JsonPrimitive).content.toInt())
+            assertEquals("WORKING", (structured["status"] as JsonPrimitive).content)
+            assertEquals(0, currentTime)
         }
 
     companion object {
