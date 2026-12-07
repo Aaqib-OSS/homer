@@ -8,10 +8,15 @@ import homer.app.executors.ParallelRunsManager
 import homer.app.executors.ProcessDeps
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.ProcessTerminalCleanup
 import homer.app.executors.RunAgentExecutor
+import homer.app.executors.RunInputCap
 import homer.app.executors.RunnerCmdExecutor
+import homer.app.executors.llm.LlmCommandExecutors
+import homer.app.executors.llm.LlmHarnessConfig
 import homer.app.infra.TelemetryService
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.infra.WorkspaceEnvConfig
 import homer.app.models.AppConfig
 import homer.app.models.RunnerConfig
 import homer.app.runners.RunnerRegistry
@@ -26,6 +31,8 @@ import homer.app.services.LlmTelemetryService
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
 import homer.app.services.RunMessagesService
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import homer.app.services.persistence.ServerMetaRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,15 +50,21 @@ internal val executionModule =
     module {
         single {
             val config = get<AppConfig>()
-            WorkspaceConfigFactory(
+            WorkspaceEnvConfig(
                 workspaceRoot = config.workspaceRootPath,
                 globalEnv = config.globalEnv,
-                textCompiler = get(),
                 parentEnvAllowlist = config.parentEnvAllowlist,
-                hostEnvSupplier = { System.getenv() },
                 maxOutputBytes = config.server.maxOutputBytes,
                 sysEnvBackedGlobalEnvNames = config.sysEnvBackedGlobalEnvNames,
                 sysEnvBackedRunnerEnvNames = config.sysEnvBackedRunnerEnvNames,
+            )
+        }
+
+        single {
+            WorkspaceConfigFactory(
+                config = get(),
+                textCompiler = get(),
+                hostEnvSupplier = { System.getenv() },
             )
         }
 
@@ -113,18 +126,30 @@ internal val executionModule =
         single { ProcessFactory(get()) }
 
         single {
+            RunPreflight(
+                maxInvocationDepth = get<AppConfig>().server.maxAgentInvocationDepth,
+                costMeter = get(),
+                cooldownGate = get(),
+            )
+        }
+
+        single {
+            StartAdmission(
+                maintenanceGate = get(),
+                // The parent-liveness read behind the maintenance bypass: a start whose
+                // server-derived parent is still `WORKING` is admitted. ADR-0092.
+                processReads = get<ProcessManager>(),
+            )
+        }
+
+        single {
             AgentRunStarter(
                 serverId = homer.app.serverId,
                 processExecutor = get(),
                 processFactory = get(),
                 telemetryService = get<TelemetryService>(),
-                costMeter = get(),
-                maxInvocationDepth = get<AppConfig>().server.maxAgentInvocationDepth,
-                cooldownGate = get(),
-                maintenanceGate = get(),
-                // The parent-liveness read behind the maintenance bypass: a start whose
-                // server-derived parent is still `WORKING` is admitted. ADR-0092.
-                processReads = get<ProcessManager>(),
+                preflight = get(),
+                admission = get(),
             )
         }
 
@@ -135,20 +160,34 @@ internal val executionModule =
         }
 
         single {
-            ProcessExecutor(
-                telemetryService = get<TelemetryService>(),
-                processManager = get<ProcessManager>(),
-                // The stored form's size comes from the manager that writes the row, so the cap
-                // and the persisted bytes are one measurement. See ADR-0047 rule 4.
+            // The stored form's size comes from the manager that writes the row, so the cap
+            // and the persisted bytes are one measurement. See ADR-0047 rule 4.
+            RunInputCap(
                 runInputBytes = get<ProcessManager>(),
                 maxInputBytes = get<AppConfig>().server.maxInputBytes,
-                questionsService = get<QuestionsService>(),
+            )
+        }
+
+        single {
+            ProcessTerminalCleanup(
+                questions = get<QuestionsService>(),
                 runMessages = get<RunMessagesService>(),
-                coroutineScope = get<CoroutineScope>(named("applicationScope")),
-                logger = get { parametersOf("homer.app.executors.ProcessExecutor") },
+                statusReads = get<ProcessManager>(),
                 // Resolved at call time, not construction, to break the cycle
                 // ContinuationService → AgentRunStarter → ProcessExecutor. See ADR-0023.
                 onTerminal = { pid, status -> get<ContinuationService>().onProcessTerminal(pid, status) },
+                logger = get { parametersOf("homer.app.executors.ProcessExecutor") },
+            )
+        }
+
+        single {
+            ProcessExecutor(
+                telemetryService = get<TelemetryService>(),
+                processManager = get<ProcessManager>(),
+                inputCap = get(),
+                terminalCleanup = get(),
+                coroutineScope = get<CoroutineScope>(named("applicationScope")),
+                logger = get { parametersOf("homer.app.executors.ProcessExecutor") },
             )
         }
 
@@ -179,19 +218,33 @@ internal val executionModule =
         }
 
         single {
-            CommandExecutorFactory(
-                get(),
-                get<LlmTelemetryService>(),
-                get(),
-                get<ProcessManager>(),
-                get<CostMeter>(),
+            val config = get<AppConfig>()
+            LlmHarnessConfig(
+                requireClaudeCodeVersion = config.server.requireClaudeCodeVersion,
+                claudeDropSystemSubtypes = config.server.claudeDropSystemSubtypes.toSet(),
+            )
+        }
+
+        single {
+            LlmCommandExecutors.create(
+                langfuseClient = get(),
+                telemetry = get<LlmTelemetryService>(),
+                stepRecords = get<ProcessManager>(),
+                costRecorder = get<CostMeter>(),
                 settlementScope = get<CoroutineScope>(named("applicationScope")),
+                fileOperations = get(),
                 llmCostResolver = get(),
+                config = get(),
+            )
+        }
+
+        single {
+            CommandExecutorFactory(
+                fileOperations = get(),
+                llmExecutors = get(),
                 runAgentExecutor = get<RunAgentExecutor>(),
                 langGraphExecutor = get<LangGraphExecutor>(),
                 runnerCmdExecutor = get<RunnerCmdExecutor>(),
-                requireClaudeCodeVersion = get<AppConfig>().server.requireClaudeCodeVersion,
-                claudeDropSystemSubtypes = get<AppConfig>().server.claudeDropSystemSubtypes.toSet(),
             )
         }
     }

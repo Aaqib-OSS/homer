@@ -35,25 +35,26 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import kotlin.time.ExperimentalTime
 
-/**
- * Orchestrates agent execution by delegating command execution to specific executors
- */
+/** Orchestrates agent execution, delegating each command to its executor; collaborators come from [deps], the run from [run]. */
 class AgentExecutor(
-    private val agent: Agent,
-    private val workspace: Workspace,
-    private val executorFactory: CommandExecutorFactory,
-    private val telemetryService: TelemetryService,
-    private val config: ExecutionConfig,
-    private val parentContext: Context,
-    private val stepRecords: StepRecords,
+    deps: ProcessDeps,
+    run: RunSpec,
     private val processId: Int,
+    private val workspace: Workspace,
     private val runner: Runner,
-    private val activeSessions: ActiveSessionsRegistry,
-    private val commandIndices: List<Int>? = null,
-    private val owner: String? = null,
-    /** The flow's first run id, handed to the runner so `runnerAffinity` can key on it. See ADR-0099. */
-    private val rootProcessId: Int? = null,
 ) {
+    private val agent: Agent = run.agent
+    private val executorFactory: CommandExecutorFactory = deps.executorFactory
+    private val telemetryService: TelemetryService = deps.telemetryService
+    private val config: ExecutionConfig = deps.config
+    private val parentContext: Context = run.parentContext
+    private val stepRecords: StepRecords = deps.processManager
+    private val activeSessions: ActiveSessionsRegistry = deps.activeSessions
+    private val commandIndices: List<Int>? = run.commandIndices
+    private val owner: String? = run.owner
+
+    // The flow's first run id, handed to the runner so `runnerAffinity` can key on it. See ADR-0099.
+    private val rootProcessId: Int? = run.rootProcessId
     private val textCompiler: DefaultTextCompiler = DefaultTextCompiler()
 
     @OptIn(ExperimentalTime::class)

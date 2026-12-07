@@ -20,8 +20,11 @@ class WorkspaceConfigFactoryTest {
     private val globalEnv = mapOf("HMR_SERVER_ID" to "server-1", "GLOBAL_VAR" to "global-val")
     private val factory =
         WorkspaceConfigFactory(
-            workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-            globalEnv = globalEnv,
+            config =
+                WorkspaceEnvConfig(
+                    workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                    globalEnv = globalEnv,
+                ),
             textCompiler = textCompiler,
         )
 
@@ -81,10 +84,13 @@ class WorkspaceConfigFactoryTest {
     fun `HMR_PARENT_PROCESS_ID inherited from agent env or host env is cleared at the root`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = globalEnv,
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = globalEnv,
+                        parentEnvAllowlist = listOf(EnvConstants.PARENT_PROCESS_ID),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf(EnvConstants.PARENT_PROCESS_ID),
                 hostEnvSupplier = { mapOf(EnvConstants.PARENT_PROCESS_ID to "555") },
             )
         val fromHost =
@@ -146,10 +152,13 @@ class WorkspaceConfigFactoryTest {
     fun `HMR_ROOT_PROCESS_ID inherited from the host env is cleared at the root`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = globalEnv,
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = globalEnv,
+                        parentEnvAllowlist = listOf(EnvConstants.ROOT_PROCESS_ID),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf(EnvConstants.ROOT_PROCESS_ID),
                 hostEnvSupplier = { mapOf(EnvConstants.ROOT_PROCESS_ID to "555") },
             )
         val fromHost =
@@ -234,8 +243,11 @@ class WorkspaceConfigFactoryTest {
         // returns the canonical root; the raw serverRoot misses it behind a symlink (/var -> /private/var).
         val rootFactory =
             WorkspaceConfigFactory(
-                workspaceRoot = root.toString(),
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = root.toString(),
+                        globalEnv = emptyMap(),
+                    ),
                 textCompiler = textCompiler,
             )
         val ex =
@@ -421,10 +433,13 @@ class WorkspaceConfigFactoryTest {
             )
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = globalEnv,
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = globalEnv,
+                        parentEnvAllowlist = listOf("PATH", "HOME", "LANG", "TZ"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH", "HOME", "LANG", "TZ"),
                 hostEnvSupplier = { hostEnv },
             )
         val config =
@@ -443,10 +458,13 @@ class WorkspaceConfigFactoryTest {
     fun `globalEnv overrides allowlisted host env on collision`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = mapOf("PATH" to "/custom/bin"),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = mapOf("PATH" to "/custom/bin"),
+                        parentEnvAllowlist = listOf("PATH"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH"),
                 hostEnvSupplier = { mapOf("PATH" to "/usr/bin") },
             )
         val config =
@@ -462,10 +480,13 @@ class WorkspaceConfigFactoryTest {
     fun `allowlist entries missing from host env are skipped silently`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = emptyMap(),
+                        parentEnvAllowlist = listOf("PATH", "NOT_SET_ANYWHERE"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH", "NOT_SET_ANYWHERE"),
                 hostEnvSupplier = { mapOf("PATH" to "/usr/bin") },
             )
         val config =
@@ -484,10 +505,13 @@ class WorkspaceConfigFactoryTest {
     fun `includeParentEnv false drops every allowlisted host key`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = emptyMap(),
+                        parentEnvAllowlist = listOf("PATH", "HOME", "LANG", "TZ"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH", "HOME", "LANG", "TZ"),
                 hostEnvSupplier = {
                     mapOf(
                         "PATH" to "/usr/bin",
@@ -514,10 +538,13 @@ class WorkspaceConfigFactoryTest {
     fun `includeParentEnv false still honours globalEnv runnerEnv agentEnv and query params`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = mapOf("HOME" to "/from-global"),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = mapOf("HOME" to "/from-global"),
+                        parentEnvAllowlist = listOf("PATH", "HOME"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH", "HOME"),
                 hostEnvSupplier = { mapOf("PATH" to "/usr/bin", "HOME" to "/home/homer") },
             )
         val config =
@@ -543,10 +570,13 @@ class WorkspaceConfigFactoryTest {
         val hostEnv = mapOf("PATH" to "/usr/bin", "HOME" to "/home/homer", "LANG" to "C.UTF-8")
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = mapOf("PATH" to "/custom/bin"),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = mapOf("PATH" to "/custom/bin"),
+                        parentEnvAllowlist = listOf("PATH", "HOME", "LANG", "TZ"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH", "HOME", "LANG", "TZ"),
                 hostEnvSupplier = { hostEnv },
             )
         val config =
@@ -570,10 +600,13 @@ class WorkspaceConfigFactoryTest {
     fun `includeParentEnv false leaves parentEnvLayerNames empty`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = emptyMap(),
+                        parentEnvAllowlist = listOf("HOME"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("HOME"),
                 hostEnvSupplier = { mapOf("HOME" to "/home/homer") },
             )
         val config =
@@ -603,10 +636,13 @@ class WorkspaceConfigFactoryTest {
     fun `includeParentEnv default keeps the allowlisted host keys for the local runner`() {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer/{{HMR_SERVER_ID}}",
+                        globalEnv = emptyMap(),
+                        parentEnvAllowlist = listOf("PATH", "HOME"),
+                    ),
                 textCompiler = textCompiler,
-                parentEnvAllowlist = listOf("PATH", "HOME"),
                 hostEnvSupplier = { mapOf("PATH" to "/usr/bin", "HOME" to "/home/homer") },
             )
         val config =
@@ -623,10 +659,13 @@ class WorkspaceConfigFactoryTest {
     fun `@SYSENV-backed runnerEnv names are marked secret for the matching alias only`() {
         val redactingFactory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer",
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer",
+                        globalEnv = emptyMap(),
+                        sysEnvBackedRunnerEnvNames = mapOf("macos" to setOf("REPO_TOKEN")),
+                    ),
                 textCompiler = textCompiler,
-                sysEnvBackedRunnerEnvNames = mapOf("macos" to setOf("REPO_TOKEN")),
             )
 
         val macosRun =
@@ -660,10 +699,13 @@ class WorkspaceConfigFactoryTest {
     fun `a blank runner alias is refused when runner env names are @SYSENV-backed`() {
         val redactingFactory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer",
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer",
+                        globalEnv = emptyMap(),
+                        sysEnvBackedRunnerEnvNames = mapOf("macos" to setOf("REPO_TOKEN")),
+                    ),
                 textCompiler = textCompiler,
-                sysEnvBackedRunnerEnvNames = mapOf("macos" to setOf("REPO_TOKEN")),
             )
 
         assertFailsWith<IllegalArgumentException> {
@@ -682,10 +724,13 @@ class WorkspaceConfigFactoryTest {
     fun `@SYSENV-backed globalEnv names are marked secret so telemetry redacts them`() {
         val redactingFactory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer",
-                globalEnv = mapOf("REPO_TOKEN" to "tok-secret", "API_URL" to "https://example.test"),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer",
+                        globalEnv = mapOf("REPO_TOKEN" to "tok-secret", "API_URL" to "https://example.test"),
+                        sysEnvBackedGlobalEnvNames = setOf("REPO_TOKEN"),
+                    ),
                 textCompiler = textCompiler,
-                sysEnvBackedGlobalEnvNames = setOf("REPO_TOKEN"),
             )
 
         val config =
@@ -706,10 +751,13 @@ class WorkspaceConfigFactoryTest {
     fun `declared secret inputs are kept alongside the @SYSENV-backed globals`() {
         val redactingFactory =
             WorkspaceConfigFactory(
-                workspaceRoot = "/tmp/homer",
-                globalEnv = mapOf("REPO_TOKEN" to "tok-secret"),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = "/tmp/homer",
+                        globalEnv = mapOf("REPO_TOKEN" to "tok-secret"),
+                        sysEnvBackedGlobalEnvNames = setOf("REPO_TOKEN"),
+                    ),
                 textCompiler = textCompiler,
-                sysEnvBackedGlobalEnvNames = setOf("REPO_TOKEN"),
             )
 
         val config =
@@ -752,8 +800,11 @@ class WorkspaceConfigFactoryTest {
         Files.createSymbolicLink(root.resolve("7"), shared) // predictable next process id = 7
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = root.toString(),
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = root.toString(),
+                        globalEnv = emptyMap(),
+                    ),
                 textCompiler = DefaultTextCompiler(),
             )
         val ex =
@@ -773,8 +824,11 @@ class WorkspaceConfigFactoryTest {
     ) {
         val factory =
             WorkspaceConfigFactory(
-                workspaceRoot = root.toString(),
-                globalEnv = emptyMap(),
+                config =
+                    WorkspaceEnvConfig(
+                        workspaceRoot = root.toString(),
+                        globalEnv = emptyMap(),
+                    ),
                 textCompiler = DefaultTextCompiler(),
             )
         val cfg =
@@ -784,5 +838,13 @@ class WorkspaceConfigFactoryTest {
                 queryParams = emptyMap(),
             )
         assertTrue(cfg.projectRoot.endsWith("7"), "projectRoot=${cfg.projectRoot}")
+    }
+
+    @Test
+    fun `the env config's toString names the global env keys without their values`() {
+        val rendered = WorkspaceEnvConfig(workspaceRoot = "/tmp/homer", globalEnv = mapOf("REPO_TOKEN" to "tok-secret")).toString()
+
+        assertTrue("REPO_TOKEN" in rendered, "the key is named: $rendered")
+        assertFalse("tok-secret" in rendered, "the value never is: $rendered")
     }
 }

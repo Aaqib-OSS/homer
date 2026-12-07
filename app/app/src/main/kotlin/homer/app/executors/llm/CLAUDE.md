@@ -92,7 +92,8 @@ must stay a single pass with no predicate evaluated — `LlmHarnessExecutorTest`
 
 A new LLM coding CLI is a small `Command` subclass (the `LlmCommand`
 contract) plus an `LlmHarness` adapter, not a new executor —
-`LlmHarnessExecutor` (retry, accounting, telemetry hand-off) is shared. See
+`LlmHarnessExecutor` (retry; `LlmAttemptRecording` owns the attempt's output
+shaping, pricing, accounting and telemetry hand-off) is shared. See
 ADR-0070. An adapter is stateless: the only state it may keep lives in the
 translation `translator()` returns for one read (see "LLM cost accounting" above).
 
@@ -107,7 +108,7 @@ translation `translator()` returns for one read (see "LLM cost accounting" above
    `countsModelCalls` false unless each message id is one model request).
 2. Add a captured-stream fixture under
    `src/test/resources/llm/<id>/` and a `MyHarnessTest`.
-3. Register it in `CommandExecutorFactory` (`LlmHarnessExecutor(MyHarness(), …)`).
+3. Register it in `LlmCommandExecutors.create` (`LlmHarnessExecutor(MyHarness(), …)`).
 4. Register the adapter in the harness map passed to `LlmEventStreamService`
    in `di/ServicesWiring.kt`, so `/llm-events` serves the new kind.
 5. Add the kind to the console's `LLM_KINDS`.

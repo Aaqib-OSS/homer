@@ -3,6 +3,7 @@ package homer.agentdebug.commands
 import com.github.ajalt.clikt.core.ProgramResult
 import homer.agentdebug.ConfigLoader
 import homer.agentdebug.execution.DebugAgentRunner
+import homer.agentdebug.execution.DebugRunOptions
 import homer.app.models.AppConfig
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
@@ -37,11 +38,14 @@ class RunCommand(
                 DebugAgentRunner(
                     appConfig = appConfig,
                     agent = agent,
-                    envOverrides = envOverrides,
-                    inputMap = inputMap,
-                    dryRun = options.dryRun,
-                    keepWorkspace = options.keepWorkspace,
-                    cmdIndex = options.cmdIndex,
+                    options =
+                        DebugRunOptions(
+                            envOverrides = envOverrides,
+                            inputMap = inputMap,
+                            dryRun = options.dryRun,
+                            keepWorkspace = options.keepWorkspace,
+                            cmdIndex = options.cmdIndex,
+                        ),
                     logger = logger,
                 ).run()
             }

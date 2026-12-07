@@ -3,7 +3,6 @@ package homer.app.executors
 import homer.app.SpanAttributes
 import homer.app.exceptions.AnotherProcessStillActive
 import homer.app.exceptions.MaxParallelRunsExceededException
-import homer.app.exceptions.RunInputsTooLargeException
 import homer.app.exceptions.UnresolvedLockKeyPlaceholderException
 import homer.app.infra.TelemetryService
 import homer.app.infra.screenFailure
@@ -22,28 +21,16 @@ import org.slf4j.Logger
 class ProcessExecutor(
     private val telemetryService: TelemetryService,
     private val processManager: RunRecords,
-    // The per-run input cap and the size of the inputs as the row stores them, measured by the
-    // encoder that writes it. See ADR-0047 rule 4.
-    private val runInputBytes: RunInputBytes,
-    private val maxInputBytes: Long,
-    private val questionsService: QuestionExpiry,
-    private val runMessages: RunMessageExpiry,
+    private val inputCap: RunInputCap,
+    private val terminalCleanup: ProcessTerminalCleanup,
     private val coroutineScope: CoroutineScope,
     private val logger: Logger,
-    // Fires completion continuations with the committed terminal status; wired lazily in DI to break
-    // a cycle, and a failure is caught in releaseJob, never reaching the status. ADR-0023.
-    private val onTerminal: suspend (Int, ProcessStatus) -> Unit = { _, _ -> },
 ) {
     suspend fun execute(
         process: Process,
         parentContext: Context,
     ): ProcessCreationResult {
-        // Bounded here, the funnel every start path passes through, so a refused start writes no row at all:
-        // neither `processes` nor its `process_inputs`. CWE-770, ADR-0047 rule 4.
-        val inputBytes = runInputBytes.storedInputBytes(process.queryParams)
-        if (inputBytes > maxInputBytes) {
-            throw RunInputsTooLargeException(maxInputBytes, inputBytes)
-        }
+        inputCap.enforce(process.queryParams)
         // cooldown goes through obtainProcessId so the check is atomic with the row
         // INSERT; AgentRunStarter's pre-flight check cannot bind on its own. ADR-0051.
         val processId =
@@ -213,40 +200,14 @@ class ProcessExecutor(
         }
     }
 
-    /** Every exit is terminal: expire open questions, fire continuations, end the span, drop the job. */
+    /** Every exit is terminal: fire the terminal hooks, end the span, drop the job. */
     @Suppress("SuspendFunSwallowedCancellation") // runs under NonCancellable; a hook failure must not stop the release
     private suspend fun releaseJob(
         processId: Int,
         process: Process,
         processSpan: Span,
     ) {
-        // Every exit is terminal, so open questions can never be answered: expire them and resume
-        // their waiters.
-        questionsService.expireForProcess(processId)
-        // Messages still queued can never be delivered either. A failure here must not stop the release.
-        try {
-            runMessages.closeForProcess(processId)
-        } catch (e: Exception) {
-            // Screened and class-only, like commitFailed: the raw message and stack reach no sink. ADR-0047 rule 7.
-            logger.error(
-                "Closing the inbox of process {} failed: {} ({})",
-                processId,
-                process.failureReasonRedactor.screenFailure(e.message),
-                e::class.java.simpleName,
-            )
-        }
-        // Fired off the committed final status, re-read for the KILLED-wins value; caught so a hook
-        // failure never touches that status. ADR-0023.
-        try {
-            onTerminal(processId, processManager.getProcessStatus(processId))
-        } catch (e: Exception) {
-            logger.error(
-                "Continuation hook for process {} failed: {} ({})",
-                processId,
-                process.failureReasonRedactor.screenFailure(e.message),
-                e::class.java.simpleName,
-            )
-        }
+        terminalCleanup.release(processId, process)
         processSpan.end()
         processManager.removeJob(processId)
     }
