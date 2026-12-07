@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import homer.agentdebug.commands.HashPasswordCommand
 import homer.agentdebug.commands.ListCommand
 import homer.agentdebug.commands.RunCommand
+import homer.agentdebug.commands.RunOptions
 import homer.agentdebug.commands.ShowCommandsCommand
 import homer.agentdebug.commands.ValidateCommand
 
@@ -93,7 +94,7 @@ class RunSubcommand : CliktCommand(name = "run") {
     override fun run() {
         val root = currentContext.findRoot().command as AgentdebugCli
         val appConfig = root.loadConfig()
-        RunCommand(appConfig, agentName, root.envFile, inputFile, dryRun, keepWorkspace, cmdIndex).run()
+        RunCommand(appConfig, agentName, RunOptions(root.envFile, inputFile, dryRun, keepWorkspace, cmdIndex)).run()
     }
 }
 

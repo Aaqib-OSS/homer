@@ -11,6 +11,7 @@ import homer.app.services.persistence.DefaultProcessRetentionRecords
 import homer.app.services.persistence.HeldWorkspaceDelete
 import homer.app.services.persistence.ProcessRepository
 import homer.app.services.persistence.WorkspaceDeleteClaim
+import homer.app.services.persistence.WorkspaceDeleteClaims
 import homer.app.services.persistence.getWorkspacePurgeableProcesses
 import homer.app.services.persistence.pendingWorkspaceDeleteCount
 import homer.app.services.persistence.setArtifactsDir
@@ -70,15 +71,7 @@ class EvictedWorkspaceCleanupTest {
     private fun cleanup(
         root: Path,
         delete: FlakyDelete,
-    ) = EvictedWorkspaceCleanup(
-        root,
-        logger,
-        retention::claimWorkspaceDelete,
-        retention::settleWorkspaceDelete,
-        retention::heldWorkspaceDeletes,
-        retention::pendingWorkspaceDeleteCount,
-        delete::delete,
-    )
+    ) = EvictedWorkspaceCleanup(root, logger, retention, delete::delete)
 
     /** A live run row referencing [artifacts], the shape a shared fixed-path workspace takes. */
     private suspend fun runOwning(artifacts: Path): Int =
@@ -218,22 +211,23 @@ class EvictedWorkspaceCleanupTest {
         // The claim transaction commits and the write handle still throws afterwards (ADR-0020): the release
         // must already be armed, or the in-flight claim refuses every registering run until the next restart.
         var firstClaim = true
-        val cleanup =
-            EvictedWorkspaceCleanup(
-                root,
-                logger,
-                { dir, evicted, maxPending, token ->
-                    retention.claimWorkspaceDelete(dir, evicted, maxPending, token)
+        val claims =
+            object : WorkspaceDeleteClaims by retention {
+                override suspend fun claimWorkspaceDelete(
+                    artifactsDir: Path,
+                    evictedProcessId: Int,
+                    maxPending: Int,
+                    attemptToken: String,
+                ): WorkspaceDeleteClaim {
+                    val claim = retention.claimWorkspaceDelete(artifactsDir, evictedProcessId, maxPending, attemptToken)
                     if (firstClaim) {
                         firstClaim = false
                         throw IOException("lost after commit")
                     }
-                    WorkspaceDeleteClaim.CLAIMED
-                },
-                retention::settleWorkspaceDelete,
-                retention::heldWorkspaceDeletes,
-                retention::pendingWorkspaceDeleteCount,
-            )
+                    return claim
+                }
+            }
+        val cleanup = EvictedWorkspaceCleanup(root, logger, claims)
 
         assertFailsWith<IOException> { cleanup.delete(7, artifacts) }
 
