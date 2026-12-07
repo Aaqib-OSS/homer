@@ -10,6 +10,9 @@
 - **Changed: a verified operator, session or live run gets its own rate-limit bucket** — Each stops sharing the global bucket, and a credential is verified before any key is chosen, so a forged one falls back to it (CWE-770). See [ADR-0014](docs/adr/0014-per-caller-rate-limiting.md).
 - **Security: reads of run-written stderr summaries and result files are bounded** — A linked or over-cap file is refused by the descriptor-checked bounded read instead of loading unbounded bytes onto the heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
 - **Changed: the homer-runner image ships a minimal dependency graph** — Its jar drops from 108 MB to 14 MB and no longer bundles the Ktor server, SQLite, the Kubernetes client or SSH. See [ADR-0119](docs/adr/0119-runner-protocol-module.md).
+- **Fixed: a Kubernetes step's env-file upload survives a lost exec channel** — The write is idempotent, so it is re-sent over up to three attempts instead of failing the step. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+- **Added: `retryUnstartedExec` re-runs a Kubernetes command lost before it started** — Opt-in per runner; a loss proven to be before the command ran is re-exec'd, any other still kills pod-wide and fails. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+- **Added: `runner.termination.launched` says whether the command had started** — `false` for a re-runnable loss, `true` when the command was running, `null` when the opt-in is off or the answer is unknown. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
 
 ### Console
 

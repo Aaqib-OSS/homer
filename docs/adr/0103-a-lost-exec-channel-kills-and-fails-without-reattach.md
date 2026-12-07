@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-12
-amended: 2026-11-20
+amended: 2026-11-20, 2026-12-07
 deciders: Lukáš Vlk
 consulted: ADR-0041, ADR-0043, ADR-0047, ADR-0100
 ---
@@ -62,6 +62,9 @@ separately and opt-in via a runner setting (the issue's own compatibility notes 
 must then consciously undo this ADR's kill-first behaviour and the `ExecChannelLost` failure
 semantics for the steps it opts in.
 
+A loss that happened *before* the command started is a different case, and the 2026-12-07
+amendment answers it without undoing any of this: nothing that started is ever run again.
+
 ### Consequences
 
 - Good: no run leaves an unobservable command running in the pod; every step's end is Homer's own
@@ -87,6 +90,54 @@ the leftover command is killed pod-wide first, as decided above. A real exit cod
 - Bad: an exec that never started (its binary missing, say) also reports `ExecChannelLost` and runs
   the pod-wide kill. Its step fails either way; the kill reaches only the run's own earlier
   leftovers, since the pod is the run's own.
+
+## Amendment (2026-12-07): a loss before the command started is retried, opt-in
+
+Most of the observed losses are not the case this decision was written for. An env-file upload
+whose channel dies mid-transfer, and a command whose channel dies in the first second after the
+session opened, are both the same ending as any other loss — a negative exit value (2026-11-20
+amendment) — but neither leaves a command Homer has to chase: nothing of the step has run yet, or
+nothing can tell whether it has. They are answered differently from here.
+
+- **The env-file upload is re-sent.** The write is idempotent (the same bytes to the same path, and
+  the launcher removes the file before sourcing it), so a lost channel is retried on a fresh exec,
+  bounded to three attempts with 250 ms and 1 s between them, and never a kill. A real exit or a
+  channel that hangs is not retried.
+- **A command lost before it started is re-run, under `retryUnstartedExec: true`.** The launcher of
+  each command first takes a claim: a `mkdir` of a fresh 128-bit-random path in the pod's runtime
+  directory (the pgid file's, ADR-0108). After a loss the same `mkdir` answers Homer — exit 0 means
+  the pod still lacks the claim, so no launcher of that attempt ran the argv; exit 1 means the
+  claim exists, so one did. Only on the first answer is the command re-exec'd, once per step and at
+  most three times per session, within what is left of the step's timeout, on a fresh claim.
+- **The pod-wide kill is skipped only on that answer.** Every other loss — including a claim check
+  whose own channel was lost, ran out its bound, or exited otherwise, read as taken — still kills
+  the leftover command and fails the step `ExecChannelLost`, exactly as decided above.
+- **A late launcher cannot run a second copy.** The check's `mkdir` creates the claim, so a
+  launcher from the lost attempt that resumes after the check finds it taken and exits 125 without
+  exec'ing. "The claim exists" can therefore only mean a launcher got there first, never that the
+  argv ran twice.
+
+The claim gates whether a command runs, and it lives in a directory the agent can write, so
+ADR-0047 rule 2 applies at the point of use: the name carries 128 random bits an agent cannot guess
+or pre-empt, the launcher's own `mkdir` is the only thing that takes it, and a planted claim under
+another name does not count. The check creating the claim is what makes the losing race safe.
+
+This is not the reattach rejected above. Nothing is waited for, no per-command state is read back,
+and no command that started is run again: the lost attempt's channel is destroyed, and a re-exec
+happens only when the launcher proved the argv never ran.
+
+The run's `runner.termination` records which case it was, as `launched`: `false` when the claim
+proved nothing started, `true` when it was taken, `null` when the opt-in is off, the answer was
+unknown, or Kubernetes stopped the pod. The step error names the case in words — *before the command
+launched*, *while the command was running*, *while the pod was running*, or *whether the command
+launched is unknown*.
+
+- Bad: with the opt-in on, every step spends one more exec and leaves one more directory in the
+  pod's runtime directory until the session's next launch removes the claims of the attempts that
+  ended.
+- Bad: `launched` is Homer's reading of a `mkdir`, not the command's own record. A loss after the
+  launcher took the claim but before the argv ran reads as launched and is not re-run; the step
+  fails either way, so the cost is a retry the caller makes by hand.
 
 ## Pros and Cons of the Options
 

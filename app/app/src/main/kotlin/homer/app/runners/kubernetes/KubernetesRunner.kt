@@ -141,6 +141,7 @@ class KubernetesRunner(
             KubernetesExecSettings(
                 maxRunSeconds = config.maxRunSeconds,
                 maxOutputBytes = params.workspace.maxOutputBytes,
+                retryUnstartedExec = config.retryUnstartedExec,
             ),
         onTermination = { t -> states.terminated(t, podName, openStartMs / 1000) },
     )

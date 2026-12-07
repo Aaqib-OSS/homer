@@ -14,6 +14,20 @@ object RemoteShell {
     /** Sources the env file the shell variable [fileRef] names, then execs the argv in `$@` in a child subshell. */
     fun sourceThenRun(fileRef: String): String = ". \"$fileRef\" && (exec \"\$@\")"
 
+    /** The exit a launcher returns when the pod already holds its claim, so its argv must not run (ADR-0103 amendment). */
+    const val CLAIM_TAKEN = 125
+
+    /**
+     * The claim `mkdir` a launcher runs as `$0`, before the argv in `$@`: a claim the pod already holds refuses the
+     * launch with [CLAIM_TAKEN] instead of running the argv, so a re-exec cannot start a second copy. [cleanup] runs
+     * once the claim is taken, never before, so it cannot remove a claim still in use.
+     */
+    fun claimThenExec(cleanup: String = ""): String {
+        val after = if (cleanup.isEmpty()) "" else "$cleanup; "
+        return "d=\"\${0%/*}\"; [ \"\$d\" = \"\$0\" ] || mkdir -p \"\$d\" 2>/dev/null; " +
+            "mkdir \"\$0\" || exit $CLAIM_TAKEN; ${after}exec \"\$@\""
+    }
+
     /**
      * The ssh and Kubernetes reaping wrapper's `sh -c` script, run as `sh -c <it> <pgidFile> [envFile] <argv>`: [record]
      * first (it must end with `; `), then the argv in a child (after sourcing `$1` when [sourcesEnvFile]), so a signal

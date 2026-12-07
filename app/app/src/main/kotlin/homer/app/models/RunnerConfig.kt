@@ -64,6 +64,12 @@ sealed class RunnerConfig {
          * Kubernetes read. See ADR-0108.
          */
         val gracefulStopSeconds: Long? = null,
+        /**
+         * Opt-in: re-run a command whose exec channel was lost before the command started, proven by the
+         * launcher's claim under the pod's runtime dir. A lost channel with the claim taken still kills and
+         * fails (ADR-0103 amendment), and the image needs `sh` and `mkdir`.
+         */
+        val retryUnstartedExec: Boolean = false,
         val jobTtlSecondsAfterFinished: Long? = null,
         val homerApiUrl: String? = null,
         /** Per-runner env, layered between `globalEnv` and agent `env`. See SERVER.md, "Remote runners". */

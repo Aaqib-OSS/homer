@@ -15,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
@@ -253,6 +254,105 @@ class PodProcessControlTest {
         }
     }
 
+    @Test
+    fun `a claim name carries 128 random bits, is unique per exec and sits beside the pgid files`() {
+        val control = podControl(hasSetsidWait = false)
+        val workDir = mapOf("HMR_WORK_DIR" to "/w")
+
+        val claims = (1..50).map { control.claimFor(workDir) }
+
+        assertEquals(50, claims.toSet().size, "a claim is never reused: $claims")
+        assertTrue(claims.all { it.startsWith("/w/homer-claim-") }, "$claims")
+        assertTrue(claims.all { it.removePrefix("/w/homer-claim-").length == 32 }, "128 bits of hex: $claims")
+        assertEquals("/w", control.pgidFileFor(workDir, 5.seconds)!!.substringBeforeLast('/'))
+        // Without HMR_WORK_DIR both live in the same relative fallback directory.
+        assertTrue(control.claimFor(emptyMap()).startsWith(".homer/homer-claim-"))
+    }
+
+    @Test
+    fun `claimLaunch takes the claim before the launcher sources the env file or runs the argv`(
+        @TempDir dir: Path,
+    ) {
+        val envFile = dir.resolve("step.env")
+        envFile.writeText(RemoteShell.envFileContent(envFile.toString(), mapOf("STEP_VALUE" to "a b'c")))
+        val claim = dir.resolve("runtime/homer-claim-0123456789abcdef0123456789abcdef").toString()
+        val seen = "printf '%s|%s' \"\$STEP_VALUE\" \"\$([ -d $claim ] && echo claim || echo none)\" > seen"
+        val inner = podControl(hasSetsidWait = false).groupLaunch(pgidFile(dir), envFile.toString(), listOf("sh", "-c", seen))
+
+        val argv = podControl(hasSetsidWait = false).claimLaunch(claim, emptyList(), inner)
+
+        assertEquals(
+            Triple(0, "a b'c|claim", ""),
+            Triple(exitOf(start(argv, dir)), dir.resolve("seen").readText(), dir.resolve("err").readText()),
+        )
+        assertTrue(Path.of(claim).isDirectory(), "the launcher created its claim")
+    }
+
+    @Test
+    fun `a claim the pod already holds refuses the launch with 125 and runs nothing`(
+        @TempDir dir: Path,
+    ) {
+        val claim = dir.resolve("homer-claim-0123456789abcdef0123456789abcdef")
+        Files.createDirectory(claim)
+        val argv = podControl(hasSetsidWait = false).claimLaunch(claim.toString(), emptyList(), listOf("sh", "-c", "echo ran"))
+
+        assertEquals(RemoteShell.CLAIM_TAKEN, exitOf(start(argv, dir)))
+        assertEquals("", dir.resolve("out").readText(), "the argv must not run")
+        assertTrue(claim.isDirectory(), "the claim is left for the check to find")
+    }
+
+    @Test
+    fun `a launch removes the claims of the commands that already finished`(
+        @TempDir dir: Path,
+    ) {
+        val finished = listOf(dir.resolve("homer-claim-aa"), dir.resolve("done dir/homer-claim-b b"))
+        finished.forEach { Files.createDirectories(it) }
+        val claim = dir.resolve("homer-claim-cc")
+        val control = podControl(hasSetsidWait = false)
+
+        val argv = control.claimLaunch(claim.toString(), finished.map { it.toString() }, listOf("sh", "-c", "true"))
+
+        assertEquals(0, exitOf(start(argv, dir)))
+        assertTrue(finished.none { it.exists() }, "the earlier commands' claims are gone: $finished")
+        assertTrue(claim.isDirectory(), "the new claim is held")
+    }
+
+    @Test
+    fun `a claim planted under another name does not count as this exec's claim`(
+        @TempDir dir: Path,
+    ) {
+        val runtime = Files.createDirectory(dir.resolve("runtime"))
+        val planted = Files.createDirectory(runtime.resolve("homer-claim-00000000000000000000000000000000"))
+        val control = localPodControl(dir)
+        val claim = runtime.resolve("homer-claim-11111111111111111111111111111111").toString()
+
+        assertEquals(PodProcessControl.CLAIM_UNTAKEN, control.claimCheck(claim), "only this exec's own claim counts")
+        assertEquals(PodProcessControl.CLAIM_EXISTS, control.claimCheck(claim))
+        assertTrue(planted.isDirectory(), "the planted claim is untouched")
+    }
+
+    @Test
+    fun `a claim wraps outside an unchanged group launch, quoting the claims it removes`() {
+        val control = podControl(hasSetsidWait = true)
+        val inner = control.groupLaunch(PGID, ENV, listOf("echo", "hi"))
+
+        assertEquals(listOf("setsid", "-w", "sh", "-c", "$TRAP$RECORD$SOURCE_THEN_RUN; exit \$?", PGID, ENV, "echo", "hi"), inner)
+        assertEquals(listOf("sh", "-c", RemoteShell.claimThenExec(), CLAIM) + inner, control.claimLaunch(CLAIM, emptyList(), inner))
+        assertEquals(
+            listOf("sh", "-c", RemoteShell.claimThenExec("rmdir '/w/homer claim-aa' 2>/dev/null"), CLAIM) + inner,
+            control.claimLaunch(CLAIM, listOf("/w/homer claim-aa"), inner),
+        )
+    }
+
+    /** A [PodProcessControl] whose "pod" runs each exec locally in [dir], for the claim check's real `mkdir`. */
+    private fun localPodControl(dir: Path): PodProcessControl =
+        PodProcessControl(
+            { _, _, argv, _ -> ProcessBuilder(argv).directory(dir.toFile()).start() },
+            "homer",
+            "pod-1",
+            signalExecSlackMs = 0,
+        )
+
     /** The launch for [argv] in [dir] on a pod that has `setsid -w`. */
     private fun underSetsidWait(
         dir: Path,
@@ -323,6 +423,7 @@ class PodProcessControlTest {
     private companion object {
         const val PGID = "/w/homer-exec-1.pgid"
         const val ENV = "/homer/workspace/.homer/env/a1.env"
+        const val CLAIM = "/w/homer-claim-0123456789abcdef0123456789abcdef"
         const val TRAP = "trap : INT TERM HUP; "
         const val RECORD =
             "p=\"\$0\"; d=\"\${p%/*}\"; mkdir -p \"\$d\" 2>/dev/null; rm -f \"\$p\" 2>/dev/null; " +

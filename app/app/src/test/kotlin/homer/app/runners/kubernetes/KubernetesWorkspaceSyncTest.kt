@@ -706,7 +706,7 @@ class KubernetesWorkspaceSyncTest {
     }
 
     @Test
-    fun `a private file upload whose exec dies mid-stream is destroyed and names the directory, not the content`() {
+    fun `a private file upload whose exec dies mid-stream is a lost channel, and names the directory, not the content`() {
         val dying =
             mockk<Process>(relaxed = true) {
                 every { inputStream } returns ByteArrayInputStream(ByteArray(0))
@@ -722,10 +722,33 @@ class KubernetesWorkspaceSyncTest {
             }
         val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> dying }, "ns", "pod-1")
 
+        val e = assertFailsWith<LostTransferChannelException> { sync.writePrivateFile("/w/.homer/env/a1.env", "s3cr3t-Ab9".toByteArray()) }
+
+        assertEquals("private file upload to '/w/.homer/env' failed while streaming (still running): IOException", e.message)
+        verify { dying.destroyForcibly() }
+    }
+
+    @Test
+    fun `a private file upload the pod refused mid-stream with an exit code is not a lost channel`() {
+        val refused =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns
+                    object : java.io.OutputStream() {
+                        override fun write(b: Int) = throw java.io.IOException("Broken pipe")
+                    }
+                every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+                every { exitValue() } returns 1
+                every { destroyForcibly() } returns this
+            }
+        val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> refused }, "ns", "pod-1")
+
         val e = assertFailsWith<IllegalStateException> { sync.writePrivateFile("/w/.homer/env/a1.env", "s3cr3t-Ab9".toByteArray()) }
 
-        assertEquals("private file upload to '/w/.homer/env' failed while streaming: IOException", e.message)
-        verify { dying.destroyForcibly() }
+        assertFalse(e is LostTransferChannelException, "a real exit is the pod's answer, not a lost channel: $e")
+        assertEquals("private file upload to '/w/.homer/env' failed while streaming (exit 1): IOException", e.message)
+        verify { refused.destroyForcibly() }
     }
 
     @Test
@@ -827,6 +850,57 @@ class KubernetesWorkspaceSyncTest {
         assertTrue(ex.message!!.contains("no exit status"), ex.message)
         assertFalse(ex.message!!.contains("exit -1"), ex.message)
     }
+
+    @Test
+    fun `a transfer channel that ended without an exit status is told apart from a command that refused`() {
+        for (sentinel in listOf(EXEC_NO_EXIT_STATUS_SENTINEL, EXEC_ENDED_WITHOUT_EXIT_CODE)) {
+            val e = failedUpload(exitedProcess(sentinel))
+
+            assertTrue(e is LostTransferChannelException, "exit $sentinel is a lost channel: $e")
+            assertTrue(e.message!!.contains("no exit status"), e.message)
+        }
+
+        for (exit in 1..255) {
+            val e = failedUpload(exitedProcess(exit))
+
+            assertFalse(e is LostTransferChannelException, "exit $exit is the pod's own answer: $e")
+            assertTrue(e.message!!.contains("exit $exit"), e.message)
+        }
+    }
+
+    @Test
+    fun `a transfer whose channel never reports is a timeout, never a lost channel that may be re-sent`() {
+        val hung =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns ByteArrayOutputStream()
+                every { waitFor(any<Long>(), any<TimeUnit>()) } answers {
+                    waitUnfinished(firstArg(), secondArg())
+                    false
+                }
+            }
+
+        val e = failedUpload(hung)
+
+        assertFalse(e is LostTransferChannelException, "a live channel is never re-sent: $e")
+        assertTrue(e.message!!.contains("within 60s"), e.message)
+    }
+
+    /** Runs a private-file upload against a pod whose only exec is [proc], returning the failure it raises. */
+    private fun failedUpload(proc: Process): Throwable {
+        val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> proc }, "ns", "pod-1")
+        return assertFailsWith<IllegalStateException> { sync.writePrivateFile("/w/.homer/env/a1.env", "x".toByteArray()) }
+    }
+
+    private fun exitedProcess(code: Int): Process =
+        mockk(relaxed = true) {
+            every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+            every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+            every { outputStream } returns ByteArrayOutputStream()
+            every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+            every { exitValue() } returns code
+        }
 
     @Test
     fun `a download whose tar floods stderr keeps only the capped head and still drains the stream to EOF (CWE-770)`(

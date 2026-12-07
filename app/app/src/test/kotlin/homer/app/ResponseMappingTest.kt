@@ -8,6 +8,7 @@ import homer.app.models.PodTerminationResponse
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
 import homer.app.models.RunnerState
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -157,6 +158,18 @@ class ResponseMappingTest {
 
         assertEquals(PodTerminationResponse("DeadlineExceeded", "late"), mapped.termination)
         assertNull(RunnerState(alias = "k").toResponse(type = "kubernetes", aliasVisible = false).termination)
+    }
+
+    @Test
+    fun `a termination records whether the command had launched, and a stored one without the field reads as unknown`() {
+        val mapped =
+            RunnerState(alias = "k", termination = PodTermination("ExecChannelLost", "lost", launched = false))
+                .toResponse(type = "kubernetes", aliasVisible = false)
+
+        assertEquals(PodTerminationResponse("ExecChannelLost", "lost", launched = false), mapped.termination)
+        val stored = Json.decodeFromString(PodTermination.serializer(), """{"reason":"ExecChannelLost","message":"lost"}""")
+        assertNull(stored.launched, "a state stored before the field existed is unknown, not false")
+        assertEquals(true, Json.decodeFromString(PodTermination.serializer(), """{"reason":"r","message":"m","launched":true}""").launched)
     }
 
     @Test

@@ -1,41 +1,29 @@
 package homer.app.runners.kubernetes
 
 import homer.app.exceptions.CommandExecutionException
-import homer.app.exceptions.OutputCapExceededException
 import homer.app.exceptions.PodFailedDuringExecutionException
 import homer.app.exceptions.PodStop
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.KillCause
-import homer.app.infra.LineFilteringOutputStream
-import homer.app.infra.OutputLineFilter
 import homer.app.infra.ShellExecutor
 import homer.app.models.CommandResult
 import homer.app.models.PodTermination
 import homer.app.runners.RemoteEnvFile
 import homer.app.runners.RemoteShell
-import homer.app.runners.exceedsOutputCap
 import io.kubernetes.client.openapi.apis.CoreV1Api
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
-import java.io.InputStream
-import java.io.OutputStream
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import kotlin.io.path.outputStream
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The executor's tuning: the run bound, the pump and stop-reason budgets, and the in-pod env-file directory.
@@ -50,6 +38,8 @@ data class KubernetesExecSettings(
     /** Slack added to the grace for the signalling exec's own bound. */
     val signalExecSlackMs: Long = 5_000L,
     val envDir: String = KubernetesRunnerSession.REMOTE_ENV_DIR,
+    /** Opt-in: re-run a command whose exec channel was lost before it started (ADR-0103 amendment). */
+    val retryUnstartedExec: Boolean = false,
 )
 
 /**
@@ -67,6 +57,14 @@ class KubernetesShellExecutor(
 ) : ShellExecutor {
     private val podControl = PodProcessControl(execClient, namespace, podName, settings.signalExecSlackMs)
     private val sync = KubernetesWorkspaceSync(execClient, namespace, podName)
+    private val exitWait = PodExitWait(settings.maxOutputBytes)
+    private val stdInFeeder = PodStdinFeeder(settings.pumpJoinMs)
+
+    /** Claims of attempts that ended, removed by the next launch's wrapper; one executor lives per session. */
+    private val finishedClaims = mutableListOf<String>()
+
+    /** Re-execs this session has spent, against [MAX_UNSTARTED_REEXECS_PER_SESSION]. */
+    private var reexecsUsed = 0
 
     override suspend fun cmd(
         request: ExecRequest,
@@ -79,39 +77,129 @@ class KubernetesShellExecutor(
             // Null without a grace: the launch is then exactly today's. With one, the probe runs here, before the upload.
             val pgidFile = podControl.pgidFileFor(env, request.interruptGrace)
             RemoteEnvFile.removingUnlessSucceeded(envFile?.path, { sync.removeIfExists(it, RemoteEnvFile.REMOVE_TIMEOUT) }) {
-                envFile?.let { sync.writePrivateFile(it.path, it.content) }
-                execInPod(launch(request.command, envFile?.path, pgidFile), request, output)
+                runStep(envFile, pgidFile, request, output)
             }
         }
+
+    /**
+     * The env upload and the execs one step takes, bounded to one re-exec per step and
+     * [MAX_UNSTARTED_REEXECS_PER_SESSION] per session: with the opt-in a channel lost before the launcher took its
+     * claim is re-exec'd on a fresh claim, since the lost attempt never ran the argv (ADR-0103).
+     */
+    private suspend fun runStep(
+        envFile: RemoteEnvFile?,
+        pgidFile: String?,
+        request: ExecRequest,
+        output: ExecOutput,
+    ): CommandResult {
+        val deadline = System.currentTimeMillis() + request.timeout.inWholeMilliseconds
+        var timeout = request.timeout
+        var reexecs = 0
+        while (true) {
+            uploadEnvFile(envFile)
+            val claim = if (settings.retryUnstartedExec) podControl.claimFor(request.env) else null
+            try {
+                return execInPod(launch(request.command, envFile?.path, pgidFile, claim), request, output, timeout)
+            } catch (lost: UnstartedExecLost) {
+                if (reexecs >= MAX_REEXECS_PER_STEP || reexecsUsed >= MAX_UNSTARTED_REEXECS_PER_SESSION) {
+                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
+                }
+                val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+                // A re-exec without the time for one exit poll can only die as a timeout, with the
+                // pod-wide kill the claim just disproved; fail it as the loss it is (ADR-0103 amendment).
+                if (remaining < PodExitWait.POLL_INTERVAL_MS) {
+                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
+                }
+                reexecs++
+                reexecsUsed++
+                finishedClaims += lost.claim
+                logger.warn(
+                    "Exec channel to pod {} was lost before the command launched; re-running it ({}/{} this session)",
+                    podName,
+                    reexecsUsed,
+                    MAX_UNSTARTED_REEXECS_PER_SESSION,
+                )
+                timeout = remaining.milliseconds
+            }
+        }
+    }
+
+    /**
+     * Uploads [envFile], re-sending it when the channel died mid-transfer: the write is idempotent, so the next
+     * attempt writes the same bytes, bounded to [ENV_UPLOAD_ATTEMPTS] attempts (ADR-0103 amendment); the warnings name
+     * the directory, never the file's content (ADR-0047 rule 7).
+     */
+    private suspend fun uploadEnvFile(envFile: RemoteEnvFile?) {
+        if (envFile == null) return
+        var attempt = 0
+        while (true) {
+            try {
+                sync.writePrivateFile(envFile.path, envFile.content)
+                return
+            } catch (e: LostTransferChannelException) {
+                attempt++
+                if (attempt >= ENV_UPLOAD_ATTEMPTS) {
+                    throw LostTransferChannelException(
+                        "${e.message}; the command was not launched after $ENV_UPLOAD_ATTEMPTS attempts",
+                        e,
+                    )
+                }
+                val backoffMs = ENV_UPLOAD_BACKOFF_MS[attempt - 1]
+                logger.warn(
+                    "Env file upload to {} lost its exec channel (attempt {}/{}); retrying in {} ms",
+                    envFile.path.substringBeforeLast('/'),
+                    attempt,
+                    ENV_UPLOAD_ATTEMPTS,
+                    backoffMs,
+                )
+                delay(backoffMs)
+            }
+        }
+    }
 
     /** The exec for [command]: in its own process group with a [pgidFile], else via the env launcher for an [envFile]. */
     private fun launch(
         command: List<String>,
         envFile: String?,
         pgidFile: String?,
+        claim: String?,
     ): Launch {
-        val argv =
+        val inner =
             when {
                 pgidFile != null -> podControl.groupLaunch(pgidFile, envFile, command)
                 envFile != null -> listOf("sh", "-c", RemoteShell.sourceThenExec("\$0"), envFile) + command
                 else -> command
             }
-        return Launch(argv, command.first(), pgidFile)
+        // The claim wrapper runs outside the env launcher and the argv alike, so it takes the claim first.
+        val argv = if (claim == null) inner else podControl.claimLaunch(claim, finishedClaims, inner)
+        return Launch(argv, command.first(), pgidFile, claim)
     }
 
-    /** One exec's [argv] and the step's own [executable], which a step error names instead of the launcher. */
+    /**
+     * One exec's [argv] and the step's own [executable], which a step error names instead of the launcher; [claim] is
+     * the claim its launcher takes, absent without the opt-in or when the argv needs no wrapper.
+     */
     private class Launch(
         val argv: List<String>,
         val executable: String,
         val pgidFile: String?,
+        val claim: String? = null,
     )
 
-    /** Runs [launch] on a new exec channel under the timeout, cancellation and output-cap contract. */
+    /** A lost channel whose claim check proved the launcher never ran the argv, so the opt-in may re-exec it (ADR-0103). */
+    private class UnstartedExecLost(
+        val claim: String,
+        val lostCause: Throwable?,
+        val snap: PodDiagnostics.Snapshot,
+    ) : Exception()
+
+    /** Runs [launch] on a new exec channel under [timeout], the cancellation and output-cap contract. */
     @Suppress("SuspendFunSwallowedCancellation") // aborts under NonCancellable and rethrows
     private suspend fun execInPod(
         launch: Launch,
         request: ExecRequest,
         output: ExecOutput,
+        timeout: Duration,
     ): CommandResult =
         coroutineScope {
             val exec = startExec(launch, request, output)
@@ -121,17 +209,17 @@ class KubernetesShellExecutor(
             // must propagate to the caller.
             val kill = KillCause()
             try {
-                awaitExit(remote, output.stdOut, output.stdErr, request.timeout, kill)
+                exitWait.await(remote, output.stdOut, output.stdErr, timeout, kill)
             } catch (e: Throwable) {
                 withContext(NonCancellable) { abort(exec, kill, launch, request, output.stdErr) }
                 throw e
             }
-            exec.stdInJob?.let { joinStdin(remote, it) }
+            exec.stdInJob?.let { stdInFeeder.join(remote, it) }
             // Bounded: a background child in the pod can hold the exec stream open past the
             // command's exit. Past the bound the pumps close their files, so the cap check is final.
             exec.pumps.forEach { it.join(settings.pumpJoinMs) }
 
-            failIfOverCap(output.stdOut, output.stdErr)
+            exitWait.failIfOverCap(output.stdOut, output.stdErr)
 
             // A pump that lost its artifact fails the step whatever the command's exit code: an
             // output that fit the exec buffer leaves a clean exit behind a lost stream (ADR-0063).
@@ -140,13 +228,17 @@ class KubernetesShellExecutor(
                 throw CommandExecutionException("${lost.stream} could not be written", -1, launch.executable)
             }
 
-            CommandResult(exitCode = exitCodeOf(remote, request.env), stdOut = output.stdOut, stdErr = output.stdErr)
+            CommandResult(
+                exitCode = exitCodeOf(remote, launch, request.env),
+                stdOut = output.stdOut,
+                stdErr = output.stdErr,
+            )
         }
 
     /** An exec in flight: the [remote] process, the pumps copying its stdout then stderr, and the job feeding its stdin. */
     private data class RunningExec(
         val remote: Process,
-        val pumps: List<OutputPump>,
+        val pumps: List<PodOutputPump>,
         val stdInJob: Job?,
     )
 
@@ -157,37 +249,9 @@ class KubernetesShellExecutor(
         output: ExecOutput,
     ): RunningExec {
         val remote = execClient.start(namespace, podName, launch.argv, stdin = request.stdIn != null)
-        val outPump = OutputPump(remote.inputStream, output.stdOut, output.stdOutFilter, "stdout")
-        val errPump = OutputPump(remote.errorStream, output.stdErr, filter = null, stream = "stderr")
-        return RunningExec(remote, listOf(outPump, errPump), request.stdIn?.let { feedStdin(remote, it) })
-    }
-
-    /**
-     * Feeds [stdIn] on its own job, so a container that never drains stdin cannot block the caller; a kill unblocks the
-     * write. Failures are swallowed: a broken pipe on teardown or an early exit is not the command's fault.
-     */
-    private fun CoroutineScope.feedStdin(
-        remote: Process,
-        stdIn: String,
-    ): Job =
-        launch {
-            runCatching {
-                remote.outputStream.use { it.writeAndClose(stdIn) }
-            }
-        }
-
-    /**
-     * Waits for the stdin writer after the command exited, at most [KubernetesExecSettings.pumpJoinMs]: a pod that never
-     * drained its stdin, with a child still holding the exec open, would block the write, and this
-     * wait, forever. Past the bound the stream is closed, failing the blocked write as a kill would.
-     */
-    private suspend fun joinStdin(
-        remote: Process,
-        stdInJob: Job,
-    ) {
-        if (withTimeoutOrNull(settings.pumpJoinMs) { stdInJob.join() } != null) return
-        runCatching { remote.outputStream.close() }
-        stdInJob.join()
+        val outPump = PodOutputPump(remote.inputStream, output.stdOut, output.stdOutFilter, "stdout")
+        val errPump = PodOutputPump(remote.errorStream, output.stdErr, filter = null, stream = "stderr")
+        return RunningExec(remote, listOf(outPump, errPump), request.stdIn?.let { stdInFeeder.feed(this, remote, it) })
     }
 
     /** Kills [exec] after a cancellation, timeout or cap trip, noting [kill]'s cause in [stdErr]. */
@@ -214,71 +278,13 @@ class KubernetesShellExecutor(
     }
 
     /**
-     * Fails an exited command whose flushed output passed the cap, which a fast exit can do between the last poll and the
-     * channel close. Inline, not via the pod-wide kill, as the command already exited.
-     */
-    private suspend fun failIfOverCap(
-        stdOut: Path,
-        stdErr: Path,
-    ) {
-        if (exceedsOutputCap(stdOut, stdErr, settings.maxOutputBytes)) {
-            withContext(NonCancellable) {
-                stdErr.toFile().appendText("\n[HOMER] Output cap exceeded (${settings.maxOutputBytes} bytes)\n")
-            }
-            throw OutputCapExceededException("Output cap exceeded: ${settings.maxOutputBytes} bytes.")
-        }
-    }
-
-    /**
-     * Waits until [remote] exits; throws on cancellation, on [timeout], or when the output passes the
-     * cap, setting [kill]'s matching flag first.
-     */
-    private suspend fun awaitExit(
-        remote: Process,
-        stdOut: Path,
-        stdErr: Path,
-        timeout: Duration,
-        kill: KillCause,
-    ) {
-        val start = System.currentTimeMillis()
-        var finished = false
-        while (!finished && System.currentTimeMillis() - start < timeout.inWholeMilliseconds) {
-            finished = pollFinished(remote, stdOut, stdErr, timeout, kill)
-        }
-        if (!finished) {
-            kill.byTimeout = true
-            throw CancellationException("Timeout reached. $timeout.")
-        }
-    }
-
-    /** One poll of [awaitExit]: whether [remote] exited, throwing on cancellation or a passed output cap. */
-    private suspend fun pollFinished(
-        remote: Process,
-        stdOut: Path,
-        stdErr: Path,
-        timeout: Duration,
-        kill: KillCause,
-    ): Boolean {
-        val finished = remote.waitFor(POLL_INTERVAL_MS, TimeUnit.MILLISECONDS)
-        if (!currentCoroutineContext().isActive) {
-            throw CancellationException("Command cancelled after $timeout")
-        }
-        if (!finished && exceedsOutputCap(stdOut, stdErr, settings.maxOutputBytes)) {
-            kill.byCap = true
-            throw OutputCapExceededException(
-                "Output cap exceeded: ${settings.maxOutputBytes} bytes.",
-            )
-        }
-        return finished
-    }
-
-    /**
-     * The exited command's code. After a non-zero exit or a lost channel, a pod Kubernetes stopped fails with its reason
-     * (re-read up to [KubernetesExecSettings.stopReasonBudgetMs] after a signal exit); a channel lost on a running pod
-     * kills the leftover command and fails as [EXEC_CHANNEL_LOST] (ADR-0103).
+     * The exited command's code: a lost channel on a running pod kills the leftover command and fails as
+     * [EXEC_CHANNEL_LOST] (ADR-0103), except with the opt-in, where a [Launch.claim] the pod still lacks is thrown to
+     * [runStep] to re-exec — any other answer, a taken claim included, is read as launched, so the step kills.
      */
     private suspend fun exitCodeOf(
         remote: Process,
+        launch: Launch,
         env: Map<String, String>,
     ): Int {
         val exit = runCatching { remote.exitValue() }
@@ -288,10 +294,36 @@ class KubernetesShellExecutor(
         failIfPodStopped(patient = code in SIGNAL_EXITS)
         if (code != null) return code
         val snap = PodDiagnostics.tryCollect(api, namespace, podName, EXEC_CHANNEL_LOST)
+        val claim = launch.claim
+        val check = claim?.let { podControl.claimCheck(it) }
+        if (claim != null && check == PodProcessControl.CLAIM_UNTAKEN) {
+            // The claim check created the claim, so a launcher still in flight exits 125 instead of running the argv.
+            runCatching { remote.destroyForcibly() }
+            throw UnstartedExecLost(claim, exit.exceptionOrNull(), snap)
+        }
         killLeftoverAfterLostChannel(remote)
-        val msg = channelLostMessage(exit.exceptionOrNull(), env, snap)
-        onTermination(PodTermination(EXEC_CHANNEL_LOST, msg))
-        // No cause: it quotes the exec URL and its argv; msg keeps its class and masked text.
+        val lead =
+            when {
+                claim == null -> LOST_POD_RUNNING
+                check == PodProcessControl.CLAIM_EXISTS -> LOST_COMMAND_RUNNING
+                else -> LOST_UNKNOWN
+            }
+        lostChannelFailure(exit.exceptionOrNull(), env, snap, if (check == PodProcessControl.CLAIM_EXISTS) true else null, lead)
+    }
+
+    /**
+     * Fails the step for a channel lost on a live pod: [lead] is the case the message names, [launched] what the run's
+     * `runner.termination` records about the command, and the cause is left out — it quotes the exec URL and its argv.
+     */
+    private suspend fun lostChannelFailure(
+        cause: Throwable?,
+        env: Map<String, String>,
+        snap: PodDiagnostics.Snapshot,
+        launched: Boolean?,
+        lead: String,
+    ): Nothing {
+        val msg = channelLostMessage(cause, env, snap, lead)
+        onTermination(PodTermination(EXEC_CHANNEL_LOST, msg, launched))
         throw PodFailedDuringExecutionException(EXEC_CHANNEL_LOST, msg, snap.events, null, channelLost = true)
     }
 
@@ -308,17 +340,18 @@ class KubernetesShellExecutor(
         }
 
     /**
-     * The one-line step error for a channel lost on a live pod: cause without its exec URL, plus the pod's last event,
-     * with credential-length env values masked (ADR-0047 rule 7).
+     * The one-line step error for a channel lost on a live pod: [lead] names the case, then the cause without its exec
+     * URL and the pod's last event, with credential-length env values masked (ADR-0047 rule 7).
      */
     private fun channelLostMessage(
         cause: Throwable?,
         env: Map<String, String>,
         snap: PodDiagnostics.Snapshot,
+        lead: String,
     ): String {
         val closed = cause?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "ended without an exit status"
         val text =
-            "exec channel to pod $podName was lost while the pod was running: $closed. " +
+            "exec channel to pod $podName $lead: $closed. " +
                 (snap.events.lastOrNull() ?: snap.message)
         return execUrlRedactor(env).redact(withoutExecUrl(text)).toOneLine()
     }
@@ -345,69 +378,24 @@ class KubernetesShellExecutor(
         return t
     }
 
-    /**
-     * Copies one exec stream into [target] on a daemon thread. Past [join]'s bound its file and source are closed and an
-     * unopened file is never opened, so a late read cannot reach the artifact or overwrite a marker written after the join.
-     */
-    private class OutputPump(
-        private val source: InputStream,
-        private val target: Path,
-        filter: OutputLineFilter?,
-        /** The stream [target] holds, as the failure reason names it. */
-        val stream: String,
-    ) {
-        private val lock = Any()
-        private var file: OutputStream? = null
-        private var abandoned = false
-
-        /** Set when the pump lost [target] while not abandoned: the step fails on it (ADR-0063). */
-        @Volatile
-        var failed = false
-            private set
-
-        private val thread =
-            Thread {
-                try {
-                    val raw =
-                        synchronized(lock) {
-                            if (abandoned) return@Thread
-                            target.outputStream().also { file = it }
-                        }
-                    val out = if (filter != null) LineFilteringOutputStream(raw, filter) else raw
-                    out.use { source.copyTo(it) }
-                } catch (e: Exception) {
-                    logger.warn("Failed to pump pod output to {}", target, e)
-                    synchronized(lock) { if (!abandoned) failed = true }
-                    // Nobody drains the stream any more: close it so the pod command is not left
-                    // blocked on a full buffer until its timeout.
-                    runCatching { source.close() }
-                }
-            }.apply {
-                isDaemon = true
-                name = "homer-pod-output-pump"
-                start()
-            }
-
-        fun join(ms: Long) {
-            thread.join(ms)
-            if (!thread.isAlive) return
-            logger.warn("pod output pump for {} still running {} ms after the exec ended", target, ms)
-            synchronized(lock) {
-                abandoned = true
-                runCatching { file?.close() }
-            }
-            runCatching { source.close() }
-        }
-    }
-
-    private fun OutputStream.writeAndClose(s: String) {
-        write(s.toByteArray(Charsets.UTF_8))
-        flush()
-    }
-
     companion object {
-        private const val POLL_INTERVAL_MS = 250L
         internal const val SIGNAL_REJECTED = 3
+
+        /** Attempts one env-file upload spends, and the waits between them (ADR-0103 amendment). */
+        internal const val ENV_UPLOAD_ATTEMPTS = 3
+        private val ENV_UPLOAD_BACKOFF_MS = longArrayOf(250L, 1_000L)
+
+        /** Bound on the re-execs one session spends on commands whose channel was lost before they started. */
+        internal const val MAX_UNSTARTED_REEXECS_PER_SESSION = 3
+
+        /** Bound on the re-execs one step spends: a second loss on the same step is the pod's answer, not bad luck. */
+        private const val MAX_REEXECS_PER_STEP = 1
+
+        /** The lead phrases a lost-channel termination message uses, one per case (ADR-0103). */
+        private const val LOST_POD_RUNNING = "was lost while the pod was running"
+        private const val LOST_COMMAND_RUNNING = "was lost while the command was running"
+        private const val LOST_BEFORE_LAUNCH = "was lost before the command launched"
+        private const val LOST_UNKNOWN = "was lost; whether the command launched is unknown"
 
         /**
          * Refuses `$p` unless it is a plain integer above 1: it comes from an agent-writable file, so `kill -INT -1`/`-0`

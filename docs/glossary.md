@@ -38,6 +38,11 @@ not behaviour. This paragraph is the recorded rationale for that rejection.
   request it matches. The claim expires after `server.runnerClaimTimeoutSec` — or the agent's
   `runnerClaimTimeoutSec` override — and the run fails with
   the reason observed then (ADR-0066, ADR-0096).
+- **launch claim** — a random `mkdir` path under the pod's runtime directory that a Kubernetes
+  command's launcher creates before it `exec`s the argv, so a lost exec channel can be proved to
+  have never started the command: a claim the pod still lacks means nothing of the command ran and
+  the opt-in `retryUnstartedExec` re-runs it; it is not the claim queue's request above
+  (ADR-0103 § Amendment, 2026-12).
 - **session / op** — a session (`Runner.openSession`) is the channel a run holds on its runner for
   the length of the run; each primitive on it is one `RunnerOp`, which an external instance drains
   from its `OpMailbox` and answers with an `OpResult`.

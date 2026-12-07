@@ -4,6 +4,8 @@ import homer.app.EnvConstants
 import homer.app.infra.KillCause
 import homer.app.runners.RemoteShell
 import org.slf4j.LoggerFactory
+import java.security.SecureRandom
+import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -32,9 +34,59 @@ internal class PodProcessControl(
     ): String? {
         if (interruptGrace == null) return null
         setsidPrefix.value
-        val dir = env[EnvConstants.WORK_DIR]?.takeIf { it.isNotBlank() } ?: FALLBACK_PGID_DIR
-        return "$dir/homer-exec-${pgidCounter.incrementAndGet()}.pgid"
+        return "${runtimeDir(env)}/homer-exec-${pgidCounter.incrementAndGet()}.pgid"
     }
+
+    /**
+     * A fresh claim path for one exec, in the same directory the pgid files live in. The name carries 128 random bits
+     * from [random], so an agent that can write that directory cannot guess, plant or pre-empt it (ADR-0047 rule 2).
+     */
+    fun claimFor(env: Map<String, String>): String {
+        val bytes = ByteArray(CLAIM_BYTES)
+        random.nextBytes(bytes)
+        return "${runtimeDir(env)}/homer-claim-${HexFormat.of().formatHex(bytes)}"
+    }
+
+    /**
+     * [argv] behind a launcher that takes [claim] before it runs anything: a claim the pod already holds makes the
+     * launcher exit [RemoteShell.CLAIM_TAKEN] without exec'ing, so a re-exec of a command that did start cannot run a
+     * second copy. [finished] claims of earlier commands are removed once [claim] is taken (ADR-0103 amendment).
+     */
+    fun claimLaunch(
+        claim: String,
+        finished: List<String>,
+        argv: List<String>,
+    ): List<String> {
+        val cleanup = finished.joinToString(" ") { RemoteShell.quote(it) }
+        val script = RemoteShell.claimThenExec(if (cleanup.isEmpty()) "" else "rmdir $cleanup 2>/dev/null")
+        return listOf("sh", "-c", script, claim) + argv
+    }
+
+    /**
+     * Whether [claim] was taken, as the exit of a bounded `mkdir` on it: [CLAIM_UNTAKEN] means the launcher never ran
+     * and nothing of the command started, [CLAIM_EXISTS] that it did. Null when the check cannot answer — a channel
+     * lost or a wait that ran out — which the caller reads as taken, so it kills rather than re-runs (ADR-0047 rule 2).
+     */
+    fun claimCheck(claim: String): Int? {
+        val proc =
+            runCatching { execClient.start(namespace, podName, listOf("sh", "-c", CLAIM_CHECK, claim), stdin = false) }
+                .getOrNull() ?: return null
+        return try {
+            if (!proc.waitFor(CLAIM_CHECK_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                null
+            } else {
+                proc.exitValue().takeUnless(::isNoExitStatus)
+            }
+        } catch (e: Exception) {
+            logger.warn("Failed to check the exec claim in pod {}", podName, e)
+            null
+        } finally {
+            runCatching { proc.destroyForcibly() }
+        }
+    }
+
+    /** The directory the pod's runtime files live in: `HMR_WORK_DIR` when the run sets one, else a relative `.homer`. */
+    private fun runtimeDir(env: Map<String, String>): String = env[EnvConstants.WORK_DIR]?.takeIf { it.isNotBlank() } ?: FALLBACK_PGID_DIR
 
     /**
      * [command] run in its own process group: a wrapper `sh`, under `setsid -w` where the pod has it, records its pid
@@ -138,7 +190,21 @@ internal class PodProcessControl(
         private const val SIGNAL_SCRIPT_NAME = "homer-signal"
         private const val FALLBACK_PGID_DIR = ".homer"
 
+        /** Bound on one claim check, one `mkdir` round trip; a channel that wedges is read as a taken claim. */
+        private const val CLAIM_CHECK_WAIT_MS = 5_000L
+        private const val CLAIM_BYTES = 16
+
+        /** The claim check's `mkdir` created the claim, so the launcher never ran. */
+        internal const val CLAIM_UNTAKEN = 0
+
+        /** The claim check's `mkdir` refused because the claim exists, so the launcher ran the argv. */
+        internal const val CLAIM_EXISTS = 1
+
+        /** `$0` is the claim: make its directory, then create it — an existing one exits non-zero. Shared with the tests. */
+        internal const val CLAIM_CHECK = "d=\"\${0%/*}\"; [ \"\$d\" = \"\$0\" ] || mkdir -p \"\$d\" 2>/dev/null; mkdir \"\$0\""
+
         private val SETSID_WAIT = listOf("setsid", "-w")
+        private val random = SecureRandom()
 
         /**
          * $0 is the pgid file: the wrapper removes any earlier one, then records its pid there only when `/proc` shows it
