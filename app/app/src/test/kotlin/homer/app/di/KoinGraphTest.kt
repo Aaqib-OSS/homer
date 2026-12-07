@@ -142,6 +142,7 @@ class KoinGraphTest {
                 // executionModule
                 listOf(
                     "WorkspaceConfigFactory",
+                    "WorkspaceEnvConfig",
                     "LockManager",
                     "ParallelRunsManager",
                     "SweepStatus",
@@ -150,12 +151,18 @@ class KoinGraphTest {
                     "ProcessDeps",
                     "ProcessFactory",
                     "AgentRunStarter",
+                    "RunPreflight",
+                    "StartAdmission",
                     "CoroutineScope",
                     "ProcessExecutor",
+                    "RunInputCap",
+                    "ProcessTerminalCleanup",
                     "RunAgentExecutor",
                     "LangGraphExecutor",
                     "RunnerCmdExecutor",
                     "CommandExecutorFactory",
+                    "LlmCommandExecutors",
+                    "LlmHarnessConfig",
                 ),
                 // servicesModule
                 listOf(

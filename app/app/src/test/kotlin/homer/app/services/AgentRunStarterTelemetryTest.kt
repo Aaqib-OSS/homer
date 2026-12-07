@@ -87,11 +87,8 @@ class AgentRunStarterTelemetryTest {
             processExecutor = processExecutor,
             processFactory = processFactory,
             telemetryService = telemetry,
-            costMeter = mockk(relaxed = true),
-            maxInvocationDepth = 5,
-            cooldownGate = mockk(relaxed = true),
-            maintenanceGate = mockk(relaxed = true),
-            processReads = mockk(relaxed = true),
+            preflight = RunPreflight(maxInvocationDepth = 5, costMeter = mockk(relaxed = true), cooldownGate = mockk(relaxed = true)),
+            admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
         )
 
     /**
@@ -236,11 +233,13 @@ class AgentRunStarterTelemetryTest {
                     processExecutor = processExecutor,
                     processFactory = mockk(relaxed = true),
                     telemetryService = TestFixtures.mockTelemetryService(span),
-                    costMeter = mockk(relaxed = true),
-                    maxInvocationDepth = 5,
-                    cooldownGate = mockk(relaxed = true),
-                    maintenanceGate = mockk(relaxed = true),
-                    processReads = mockk(relaxed = true),
+                    preflight =
+                        RunPreflight(
+                            maxInvocationDepth = 5,
+                            costMeter = mockk(relaxed = true),
+                            cooldownGate = mockk(relaxed = true),
+                        ),
+                    admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
                 )
 
             starter.start(

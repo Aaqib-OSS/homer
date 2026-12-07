@@ -5,6 +5,8 @@ import homer.app.configureStatusPages
 import homer.app.executors.Process
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
+import homer.app.executors.ProcessTerminalCleanup
+import homer.app.executors.RunInputCap
 import homer.app.executors.RunMessageExpiry
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
@@ -1018,10 +1020,14 @@ class RetryTraceAttributesTest {
                 ProcessExecutor(
                     telemetryService = TestFixtures.mockTelemetryService(),
                     processManager = processManager,
-                    runInputBytes = processManager,
-                    maxInputBytes = 128,
-                    questionsService = mockk<QuestionsService>(relaxed = true),
-                    runMessages = mockk<RunMessageExpiry>(relaxed = true),
+                    inputCap = RunInputCap(runInputBytes = processManager, maxInputBytes = 128),
+                    terminalCleanup =
+                        ProcessTerminalCleanup(
+                            questions = mockk<QuestionsService>(relaxed = true),
+                            runMessages = mockk<RunMessageExpiry>(relaxed = true),
+                            statusReads = processManager,
+                            logger = TestFixtures.mockLogger(),
+                        ),
                     coroutineScope = CoroutineScope(Dispatchers.Default + Job()),
                     logger = TestFixtures.mockLogger(),
                 )
@@ -1092,10 +1098,14 @@ class RetryTraceAttributesTest {
                 ProcessExecutor(
                     telemetryService = TestFixtures.mockTelemetryService(),
                     processManager = processManager,
-                    runInputBytes = processManager,
-                    maxInputBytes = 128,
-                    questionsService = mockk<QuestionsService>(relaxed = true),
-                    runMessages = mockk<RunMessageExpiry>(relaxed = true),
+                    inputCap = RunInputCap(runInputBytes = processManager, maxInputBytes = 128),
+                    terminalCleanup =
+                        ProcessTerminalCleanup(
+                            questions = mockk<QuestionsService>(relaxed = true),
+                            runMessages = mockk<RunMessageExpiry>(relaxed = true),
+                            statusReads = processManager,
+                            logger = TestFixtures.mockLogger(),
+                        ),
                     coroutineScope = CoroutineScope(Dispatchers.Default + Job()),
                     logger = TestFixtures.mockLogger(),
                 )

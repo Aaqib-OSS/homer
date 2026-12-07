@@ -123,18 +123,31 @@ class ProcessExecutorTest {
         coEvery { mockProcessManager.assignJob(any(), any()) } just Runs
         coEvery { mockProcessManager.removeJob(any()) } just Runs
 
-        processExecutor =
-            ProcessExecutor(
-                telemetryService = mockTelemetryService,
-                processManager = mockProcessManager,
-                runInputBytes = mockProcessManager,
-                maxInputBytes = defaultMaxInputBytes,
-                questionsService = mockQuestionsService,
-                runMessages = mockRunMessages,
-                coroutineScope = testScope,
-                logger = mockLogger,
-            )
+        processExecutor = newProcessExecutor()
     }
+
+    /** The executor under test over this class's mocks; a test passes only what it varies. */
+    private fun newProcessExecutor(
+        logger: org.slf4j.Logger = mockLogger,
+        maxInputBytes: Long = defaultMaxInputBytes,
+        onTerminal: suspend (Int, ProcessStatus) -> Unit = { _, _ -> },
+    ): ProcessExecutor =
+        ProcessExecutor(
+            telemetryService = mockTelemetryService,
+            processManager = mockProcessManager,
+            // The stored form's size comes from the manager that writes the row, as in DI.
+            inputCap = RunInputCap(runInputBytes = mockProcessManager, maxInputBytes = maxInputBytes),
+            terminalCleanup =
+                ProcessTerminalCleanup(
+                    questions = mockQuestionsService,
+                    runMessages = mockRunMessages,
+                    statusReads = mockProcessManager,
+                    onTerminal = onTerminal,
+                    logger = logger,
+                ),
+            coroutineScope = testScope,
+            logger = logger,
+        )
 
     @AfterEach
     fun teardown() {
@@ -1212,17 +1225,7 @@ class ProcessExecutorTest {
     }
 
     /** The executor under test logging to [logger], for a test that reads back the lines it wrote. */
-    private fun executorLoggingTo(logger: org.slf4j.Logger): ProcessExecutor =
-        ProcessExecutor(
-            telemetryService = mockTelemetryService,
-            processManager = mockProcessManager,
-            runInputBytes = mockProcessManager,
-            maxInputBytes = defaultMaxInputBytes,
-            questionsService = mockQuestionsService,
-            runMessages = mockRunMessages,
-            coroutineScope = testScope,
-            logger = logger,
-        )
+    private fun executorLoggingTo(logger: org.slf4j.Logger): ProcessExecutor = newProcessExecutor(logger = logger)
 
     /**
      * Runs [block] with [captureLogger] capturing, returning what it wrote: a mock logger answers a
@@ -1609,31 +1612,10 @@ class ProcessExecutorTest {
     private fun executorWithOnTerminal(
         logger: org.slf4j.Logger = mockLogger,
         onTerminal: suspend (Int, ProcessStatus) -> Unit = { _, _ -> },
-    ): ProcessExecutor =
-        ProcessExecutor(
-            telemetryService = mockTelemetryService,
-            processManager = mockProcessManager,
-            runInputBytes = mockProcessManager,
-            maxInputBytes = defaultMaxInputBytes,
-            questionsService = mockQuestionsService,
-            runMessages = mockRunMessages,
-            coroutineScope = testScope,
-            logger = logger,
-            onTerminal = onTerminal,
-        )
+    ): ProcessExecutor = newProcessExecutor(logger = logger, onTerminal = onTerminal)
 
     /** The executor under a given per-run input cap, for the CWE-770 denial cases. */
-    private fun executorWithMaxInputBytes(maxInputBytes: Long) =
-        ProcessExecutor(
-            telemetryService = mockTelemetryService,
-            processManager = mockProcessManager,
-            runInputBytes = mockProcessManager,
-            maxInputBytes = maxInputBytes,
-            questionsService = mockQuestionsService,
-            runMessages = mockRunMessages,
-            coroutineScope = testScope,
-            logger = mockLogger,
-        )
+    private fun executorWithMaxInputBytes(maxInputBytes: Long): ProcessExecutor = newProcessExecutor(maxInputBytes = maxInputBytes)
 
     @Test
     fun `execute should invoke onTerminal with the committed final status after a successful run`() =

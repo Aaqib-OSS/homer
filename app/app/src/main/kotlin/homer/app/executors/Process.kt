@@ -137,19 +137,11 @@ class Process(
             }
         val agentExecutor =
             AgentExecutor(
-                agent = agent,
-                workspace = workspace,
-                executorFactory = deps.executorFactory,
-                telemetryService = deps.telemetryService,
-                config = deps.config,
-                parentContext = run.parentContext,
-                stepRecords = deps.processManager,
+                deps = deps,
+                run = run,
                 processId = processId,
+                workspace = workspace,
                 runner = runner,
-                activeSessions = deps.activeSessions,
-                commandIndices = run.commandIndices,
-                owner = owner,
-                rootProcessId = rootProcessId,
             )
         val admission = Admission()
         try {

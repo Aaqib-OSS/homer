@@ -1,8 +1,6 @@
 package homer.app.services
 
 import homer.app.SpanAttributes
-import homer.app.exceptions.InvocationCycleDetectedException
-import homer.app.exceptions.InvocationDepthExceededException
 import homer.app.executors.ProcessExecutor
 import homer.app.executors.ProcessFactory
 import homer.app.executors.RunSpec
@@ -11,12 +9,9 @@ import homer.app.infra.langfuseTraceTags
 import homer.app.infra.stampLangfuseTrace
 import homer.app.infra.startAgentRootSpan
 import homer.app.models.Agent
-import homer.app.models.Command
 import homer.app.models.DebugStartRequest
-import homer.app.models.ProcessStatus
 import homer.app.models.ReplayStartRequest
 import homer.app.models.RunStartRequest
-import homer.app.services.persistence.ProcessRecordReads
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.common.AttributesBuilder
 import io.opentelemetry.api.trace.Span
@@ -29,14 +24,8 @@ internal class AgentRunStarter(
     private val processExecutor: ProcessExecutor,
     private val processFactory: ProcessFactory,
     private val telemetryService: TelemetryService,
-    private val costMeter: CostMeter,
-    private val maxInvocationDepth: Int,
-    private val cooldownGate: CooldownGate,
-    // Admission gate above the claim queue: every start source queues here. See ADR-0092.
-    private val maintenanceGate: MaintenanceModeService,
-    // Read for the parent row's status: a start whose server-derived parent is still `WORKING`
-    // is part of admitted work and does not park at the gate. See ADR-0092.
-    private val processReads: ProcessRecordReads,
+    private val preflight: RunPreflight,
+    private val admission: StartAdmission,
 ) {
     /** Starts a run; returns the new process id. Ordering: cycle → depth → cost cap → input resolution. */
     suspend fun start(
@@ -48,7 +37,7 @@ internal class AgentRunStarter(
         // caller-supplied parent link leaves it false. See ADR-0092.
         serverDerivedParent: Boolean = false,
     ): Int {
-        val admitted = admittedByLiveParent(serverDerivedParent, request.parentProcessId)
+        val admitted = admission.admittedByLiveParent(serverDerivedParent, request.parentProcessId)
         return startUnderRootSpan(request.agent, "agent_request", request.owner, admitted) { span, context ->
             startGated(request, span, context, admitted, extraSecretInputKeys, extraAttributes)
         }
@@ -62,7 +51,7 @@ internal class AgentRunStarter(
         val agent = request.agent
         val mode = request.mode
         return startUnderRootSpan(agent, mode.spanName, request.owner) { span, context ->
-            checkPreflight(agent, emptyList(), withCooldown = false)
+            preflight.check(agent, emptyList(), withCooldown = false)
             // Resolvers run inside the gate: both values are decided at dequeue, not enqueue (ADR-0092).
             val rootProcessId = request.resolveRootProcessId()
             val params = request.resolveInputs() + mode.extraEnv
@@ -74,7 +63,7 @@ internal class AgentRunStarter(
             // value goes to both the gate and the row. See ADR-0106.
             val cooldownKey = agent.renderCooldownKey(params, secretEnvNames)
             // `withoutFailureBackoff` is what exempts the replay: only a `minInterval` can refuse it. ADR-0051.
-            cooldownGate.check(agent.withoutFailureBackoff(), cooldownKey)
+            preflight.checkKeyedCooldown(agent.withoutFailureBackoff(), cooldownKey)
 
             val result =
                 processExecutor.execute(
@@ -114,13 +103,13 @@ internal class AgentRunStarter(
     suspend fun startDebug(request: DebugStartRequest): Int {
         val agent = request.agent
         return startUnderRootSpan(agent, "agent_debug_request", request.owner) { span, context ->
-            checkPreflight(agent, emptyList(), withCooldown = false)
+            preflight.check(agent, emptyList(), withCooldown = false)
             val params = request.resolveInputs()
             span.stampLangfuseTrace(agent, listOf("debug") + langfuseTraceTags(agent, params, agent.secretEnvNames))
             // Rendered from the merged-env agent with its cooldown intact: `withoutFailureBackoff` would drop
             // an afterFailure-only cooldown and render a null key. See ADR-0106.
             val cooldownKey = agent.renderCooldownKey(params)
-            cooldownGate.check(agent.withoutFailureBackoff(), cooldownKey)
+            preflight.checkKeyedCooldown(agent.withoutFailureBackoff(), cooldownKey)
 
             val result =
                 processExecutor.execute(
@@ -164,7 +153,7 @@ internal class AgentRunStarter(
 
         try {
             val context = Context.current().with(span)
-            val processId = maintenanceGate.gated(owner, admitted) { body(span, context) }
+            val processId = admission.gated(owner, admitted) { body(span, context) }
             span.setStatus(StatusCode.OK)
 
             return processId
@@ -191,13 +180,13 @@ internal class AgentRunStarter(
         // A keyed cooldown is checked after inputs resolve (its key is a template over them);
         // a keyless one is refused by `checkPreflight`. See ADR-0106.
         val keyedCooldown = agent.cooldown?.key != null
-        checkPreflight(agent, request.invocationChain, withCooldown = !keyedCooldown)
+        preflight.check(agent, request.invocationChain, withCooldown = !keyedCooldown)
         val newChain = request.invocationChain + agent.name
         val queryParamsEnv = request.resolveInputs()
         // Rendered before `create`: an unusable key fails with no row to clean up, and one
         // value goes to both the gate and the row. See ADR-0106.
         val cooldownKey = if (keyedCooldown) agent.renderCooldownKey(queryParamsEnv, extraSecretInputKeys) else null
-        if (keyedCooldown) cooldownGate.check(agent, cooldownKey)
+        if (keyedCooldown) preflight.checkKeyedCooldown(agent, cooldownKey)
         // Current flags for a fresh run, unioned with a replay's snapshot.
         val secretEnvNames = agent.secretEnvNames + extraSecretInputKeys
         val traceTags = listOf(source) + langfuseTraceTags(agent, queryParamsEnv, secretEnvNames)
@@ -234,38 +223,6 @@ internal class AgentRunStarter(
             ),
         )
         return result.processId
-    }
-
-    // Reads the parent's own row, never the caller's link; a false flag short-circuits before
-    // the read, so naming a parent admits and probes nothing. See ADR-0092, ADR-0102.
-    private suspend fun admittedByLiveParent(
-        serverDerivedParent: Boolean,
-        parentProcessId: Int?,
-    ): Boolean =
-        serverDerivedParent &&
-            parentProcessId != null &&
-            (maintenanceGate.isEnabled() || maintenanceGate.isDraining()) &&
-            processReads.getProcessStatus(parentProcessId) == ProcessStatus.WORKING
-
-    // Request-boundary refusals in order: cycle, depth, cost cap, cooldown. [withCooldown]
-    // false leaves the cooldown check to the caller, once the key is rendered. See ADR-0106.
-    private suspend fun checkPreflight(
-        agent: Agent,
-        invocationChain: List<String>,
-        withCooldown: Boolean = true,
-    ) {
-        if (agent.name in invocationChain) {
-            throw InvocationCycleDetectedException(agent.name, invocationChain)
-        }
-        if (invocationChain.size + 1 > maxInvocationDepth) {
-            throw InvocationDepthExceededException(agent.name, maxInvocationDepth, invocationChain)
-        }
-        // Cost cap is checked at the request boundary so a refusal reaches the caller; agents
-        // with no LLM command cannot accrue spend and are skipped. See ADR-0007.
-        if (agent.commands.any { it is Command.LlmCommand }) {
-            costMeter.checkCaps(agent.name)
-        }
-        if (withCooldown) cooldownGate.check(agent)
     }
 
     /** The `agent_request` span's attributes for the started run [processId]. */

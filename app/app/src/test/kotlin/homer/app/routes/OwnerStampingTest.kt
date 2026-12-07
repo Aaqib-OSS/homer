@@ -19,6 +19,8 @@ import homer.app.models.TokenConfig
 import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.ProcessManager
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -70,11 +72,13 @@ class OwnerStampingTest {
                     processExecutor = mockProcessExecutor,
                     processFactory = mockProcessFactory,
                     telemetryService = TestFixtures.mockTelemetryService(),
-                    costMeter = mockk(relaxed = true),
-                    maxInvocationDepth = 5,
-                    cooldownGate = mockk(relaxed = true),
-                    maintenanceGate = mockk(relaxed = true),
-                    processReads = mockk(relaxed = true),
+                    preflight =
+                        RunPreflight(
+                            maxInvocationDepth = 5,
+                            costMeter = mockk(relaxed = true),
+                            cooldownGate = mockk(relaxed = true),
+                        ),
+                    admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
                 )
 
             application {

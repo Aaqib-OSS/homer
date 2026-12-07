@@ -24,6 +24,8 @@ import homer.app.services.DispatchRecordService
 import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
@@ -196,9 +198,6 @@ internal fun routeAgentRunStarter(
         processExecutor = processExecutor,
         processFactory = processFactory,
         telemetryService = telemetryService,
-        costMeter = costMeter,
-        maxInvocationDepth = maxInvocationDepth,
-        cooldownGate = cooldownGate,
-        maintenanceGate = maintenanceGate,
-        processReads = mockk(relaxed = true),
+        preflight = RunPreflight(maxInvocationDepth = maxInvocationDepth, costMeter = costMeter, cooldownGate = cooldownGate),
+        admission = StartAdmission(maintenanceGate = maintenanceGate, processReads = mockk(relaxed = true)),
     )
