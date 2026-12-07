@@ -10,7 +10,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
 /** One entry an [UploadWalk] hands its sink; [relative] is its `/`-joined name below the upload root. */
-internal sealed interface UploadEntry {
+sealed interface UploadEntry {
     val relative: String
 
     /** A directory resolving inside the root; [descends] is false where the depth cap or the visited set stops the walk. */
@@ -28,7 +28,7 @@ internal sealed interface UploadEntry {
 
 // The one upload walk the tar pack and the ssh SFTP upload share; the tree is agent-written, so it owns
 // containment (CWE-59), the depth cap (CWE-674) and the visited set (CWE-835). See ADR-0042, ADR-0047.
-internal object UploadWalk {
+object UploadWalk {
     private val logger = LoggerFactory.getLogger(UploadWalk::class.java)
 
     /** Directory nesting the walk descends (ADR-0047 rule 4, CWE-674); the ssh download stops at it too. */

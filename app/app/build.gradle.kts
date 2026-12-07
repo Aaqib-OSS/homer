@@ -44,11 +44,16 @@ dependencies {
     implementation(libs.bundles.persistence)
     implementation(libs.bundles.sshd)
     implementation(libs.commonsCompress)
+    // The runner's protocol DTOs, tar code and shared helpers live in :runner-protocol (ADR-0119);
+    // commons-compress above stays, because the ssh and kubernetes syncs use it directly.
+    implementation(project(":runner-protocol"))
 
     // Testing
     testImplementation(libs.bundles.testing)
     testImplementation(libs.kotestProperty)
     testImplementation(libs.mockwebserver3)
+    // The transfer tests' host-capability probes live in :runner-protocol's testFixtures.
+    testImplementation(testFixtures(project(":runner-protocol")))
 
     // Lifts every Netty module above the advisory-flagged releases Ktor and the AWS SDK resolve (W-006, W-011).
     implementation(platform(libs.nettyBom))
@@ -206,7 +211,12 @@ tasks.test {
             },
             // The other modules' test sources, which ConstraintsNameTheirTestsTest resolves names against.
             fileTree(repoRoot.resolve("app")) {
-                include("architecture/src/test/kotlin/**", "homer-runner/src/test/kotlin/**", "agentdebug/src/test/kotlin/**")
+                include(
+                    "architecture/src/test/kotlin/**",
+                    "homer-runner/src/test/kotlin/**",
+                    "runner-protocol/src/test/kotlin/**",
+                    "agentdebug/src/test/kotlin/**",
+                )
             },
             // LangGraphRunStatusServiceTest pins the state cache TTL against the console's poll interval.
             repoRoot.resolve("console/lib/hooks/use-process-lang-graph-view.ts"),

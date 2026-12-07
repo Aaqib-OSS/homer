@@ -14,6 +14,7 @@ import homer.app.models.ExtraUploadSpec
 import homer.app.models.RunnerConfig
 import homer.app.runners.DownloadMode
 import homer.app.runners.RunnerSessionParams
+import homer.app.runners.TransferTooLargeException
 import homer.app.runners.queue.RunnerClaimQueue
 import io.mockk.every
 import io.mockk.mockk
@@ -926,6 +927,10 @@ class ExternalRunnerSessionTest {
             }
             assertThrows<RunnerTransferTooLargeException> {
                 pastDeadline(slowDomain()) { throw RunnerTransferTooLargeException(16) }
+            }
+            // The tar bounds moved to :runner-protocol and throw a module-local type: it keeps its 413 too.
+            assertThrows<TransferTooLargeException> {
+                pastDeadline(slowDomain()) { throw TransferTooLargeException(16) }
             }
             assertThrows<RunnerTransferTimeoutException> {
                 pastDeadline(slowDomain()) { throw java.io.IOException("channel cancelled") }

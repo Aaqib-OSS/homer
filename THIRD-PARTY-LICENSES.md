@@ -256,9 +256,13 @@ bundled into the shadow JARs and the backend and runner Docker images.
 - **org.jetbrains.kotlinx:kotlinx-coroutines-core** 1.11.0 — https://github.com/Kotlin/kotlinx.coroutines
 - **org.jetbrains.kotlinx:kotlinx-coroutines-slf4j** 1.11.0 — https://github.com/Kotlin/kotlinx.coroutines
 - **org.jetbrains.kotlinx:kotlinx-datetime-jvm** 0.7.1-0.6.x-compat — https://github.com/Kotlin/kotlinx-datetime
+- **org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm** 0.9.1 — https://github.com/Kotlin/kotlinx-io
+- **org.jetbrains.kotlinx:kotlinx-io-bytestring** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-bytestring** 0.9.1 — https://github.com/Kotlin/kotlinx-io
+- **org.jetbrains.kotlinx:kotlinx-io-core-jvm** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-core-jvm** 0.9.1 — https://github.com/Kotlin/kotlinx-io
+- **org.jetbrains.kotlinx:kotlinx-io-core** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-core** 0.9.1 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-serialization-bom** 1.11.0 — https://github.com/Kotlin/kotlinx.serialization
 - **org.jetbrains.kotlinx:kotlinx-serialization-core-jvm** 1.11.0 — https://github.com/Kotlin/kotlinx.serialization
@@ -415,8 +419,6 @@ bundled into the shadow JARs and the backend and runner Docker images.
   - Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
 - **org.bouncycastle:bcutil-jdk18on** 1.86 — https://www.bouncycastle.org/download/bouncy-castle-java/
   - Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
-- **org.slf4j:slf4j-api** 2.0.19 — http://www.slf4j.org
-  - Copyright (c) 2004-2023 QOS.ch
 - **org.slf4j:slf4j-api** 2.0.20 — http://www.slf4j.org
   - Copyright (c) 2004-2023 QOS.ch
 - **org.slf4j:slf4j-simple** 2.0.20 — http://www.slf4j.org

@@ -9,6 +9,7 @@
 - **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.
 - **Changed: a verified operator, session or live run gets its own rate-limit bucket** — Each stops sharing the global bucket, and a credential is verified before any key is chosen, so a forged one falls back to it (CWE-770). See [ADR-0014](docs/adr/0014-per-caller-rate-limiting.md).
 - **Security: reads of run-written stderr summaries and result files are bounded** — A linked or over-cap file is refused by the descriptor-checked bounded read instead of loading unbounded bytes onto the heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Changed: the homer-runner image ships a minimal dependency graph** — Its jar drops from 108 MB to 14 MB and no longer bundles the Ktor server, SQLite, the Kubernetes client or SSH. See [ADR-0119](docs/adr/0119-runner-protocol-module.md).
 
 ### Console
 

@@ -1,10 +1,13 @@
 package homer.app.models
 
 import homer.app.fixtures.repoRoot
+import homer.app.runners.external.RunnerProtocol
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.net.JarURLConnection
+import java.util.jar.JarFile
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -547,25 +550,53 @@ private fun routeSources(): Map<String, String> =
         .associate { it.name to it.readText() }
 
 /**
- * Every `@Serializable` type the main sources declare, from their compiled classes: the whole tree, not only
- * `homer.app.models`, and nested classes too (`Outer$Nested.class`), which a `$` filter would drop.
+ * Every `@Serializable` type the main sources declare, from their compiled classes: `:app`'s whole tree and the
+ * `:runner-protocol` one the protocol DTOs moved to (ADR-0119), not only `homer.app.models`, and nested classes
+ * too (`Outer$Nested.class`), which a `$` filter would drop.
  */
-private fun serializableTypes(): Set<String> {
-    val models = File(ErrorResponse::class.java.getResource("ErrorResponse.class")!!.toURI()).parentFile
-    val root = generateSequence(models) { it.parentFile }.first { it.name == "homer" }.parentFile
-    return root
-        .walkTopDown()
-        .filter { it.extension == "class" }
-        .mapNotNull { file ->
-            val path = file.relativeTo(root).path
-            val binaryName = path.removeSuffix(".class").replace(File.separatorChar, '.')
-            // The simple name is the last `$` segment; an anonymous or compiler-generated one
-            // (`Foo$1`, `Foo$$serializer`) starts with a digit or names no annotated class anyway.
-            val lastSegment = binaryName.substringAfterLast('$')
-            if (lastSegment.isEmpty() || lastSegment[0].isDigit()) return@mapNotNull null
-            val type = runCatching { Class.forName(binaryName, false, DtoContract::class.java.classLoader) }.getOrNull()
-            type?.takeIf { it.isAnnotationPresent(Serializable::class.java) }?.simpleName
-        }.toSet()
+private fun serializableTypes(): Set<String> =
+    listOf(ErrorResponse::class.java, RunnerProtocol::class.java)
+        .flatMap(::serializableTypes)
+        .toSet()
+
+/**
+ * The `@Serializable` types compiled beside [type]: the whole class directory it sits in, or its jar when the
+ * module's output is one (a project dependency reaches the test runtime either way).
+ */
+private fun serializableTypes(type: Class<*>): List<String> {
+    val resource = type.getResource("${type.simpleName}.class") ?: return emptyList()
+    val binaryNames =
+        if (resource.protocol == "jar") {
+            val jar = File((resource.openConnection() as JarURLConnection).jarFileURL.toURI())
+            JarFile(jar).use { file ->
+                file
+                    .entries()
+                    .asSequence()
+                    .map { it.name }
+                    .toList()
+            }
+        } else {
+            val classes = File(resource.toURI()).parentFile
+            val root = generateSequence(classes) { it.parentFile }.first { it.name == "homer" }.parentFile
+            root
+                .walkTopDown()
+                .filter { it.extension == "class" }
+                .map { it.relativeTo(root).path }
+                .toList()
+        }
+    return binaryNames.mapNotNull { path -> serializableSimpleName(path) }
+}
+
+/** The simple name of the class at [path] when it is `@Serializable`, else null. */
+private fun serializableSimpleName(path: String): String? {
+    if (!path.endsWith(".class")) return null
+    val binaryName = path.removeSuffix(".class").replace('/', '.').replace(File.separatorChar, '.')
+    // The simple name is the last `$` segment; an anonymous or compiler-generated one
+    // (`Foo$1`, `Foo$$serializer`) starts with a digit or names no annotated class anyway.
+    val lastSegment = binaryName.substringAfterLast('$')
+    if (lastSegment.isEmpty() || lastSegment[0].isDigit()) return null
+    val type = runCatching { Class.forName(binaryName, false, DtoContract::class.java.classLoader) }.getOrNull()
+    return type?.takeIf { it.isAnnotationPresent(Serializable::class.java) }?.simpleName
 }
 
 /** The classes [DtoContract] exports: the roots and everything reachable from them. */

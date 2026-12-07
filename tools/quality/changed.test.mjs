@@ -174,6 +174,23 @@ test('relatedTests reads a file name with regex characters literally', () => {
   assert.deepEqual([...tests.get('app')], ['homer.app.OddTest']);
 });
 
+test('a runner-protocol change runs its own module tests and the backend checks', () => {
+  const main = 'app/runner-protocol/src/main/kotlin/homer/app/runners/TarStreams.kt';
+  const testFile = 'app/runner-protocol/src/test/kotlin/homer/app/runners/TarStreamsTest.kt';
+  const files = { [main]: 'package homer.app.runners\nobject TarStreams', [testFile]: 'package homer.app.runners\nclass TarStreamsTest' };
+  const { tests, unmeasured } = relatedTests([main], [testFile], (f) => files[f]);
+  assert.deepEqual([...tests.get('runner-protocol')], ['homer.app.runners.TarStreamsTest']);
+  assert.deepEqual(unmeasured, []);
+  assert.ok(selectChecks([main], ALL).has('crap'));
+  assert.deepEqual(gradleTasks({ modules: new Set(['runner-protocol']), tests, covered: new Set(['runner-protocol']), crap: true }), [
+    ':runner-protocol:testClasses',
+    ':runner-protocol:test',
+    '--tests',
+    'homer.app.runners.TarStreamsTest*',
+    ':runner-protocol:crapReport',
+  ]);
+});
+
 test('gradleTasks lints the changed modules when asked', () => {
   assert.deepEqual(gradleTasks({ modules: new Set(['app']), tests: new Map(), covered: new Set(), lint: true }), [':app:testClasses', ':app:ktlintCheck']);
 });
