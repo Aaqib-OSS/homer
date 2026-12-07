@@ -70,7 +70,13 @@ class KubernetesShellExecutorEnvFileTest {
     }
 
     private fun executor(api: CoreV1Api = mockk(relaxed = true)) =
-        KubernetesShellExecutor(localPod, api, "homer", "pod-1", maxRunSeconds = 86_400, envDir = envDir.toString())
+        KubernetesShellExecutor(
+            localPod,
+            api,
+            "homer",
+            "pod-1",
+            KubernetesExecSettings(maxRunSeconds = 86_400, envDir = envDir.toString()),
+        )
 
     @Test
     fun `no exec request carries an env value, raw or query-encoded, and the value still reaches the command`() =

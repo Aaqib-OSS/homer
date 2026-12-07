@@ -7,6 +7,7 @@ import homer.app.runners.DownloadMode
 import homer.app.runners.RemotePathTranslator
 import homer.app.runners.RunDeadline
 import homer.app.runners.RunnerSession
+import homer.app.runners.sessionSpecText
 import io.kubernetes.client.openapi.apis.BatchV1Api
 import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.opentelemetry.api.trace.Span
@@ -37,23 +38,46 @@ data class PodLifecycle(
     val parentContext: Context = Context.root(),
 )
 
-class KubernetesRunnerSession(
-    val podName: String,
+/** The pod a session runs in: its namespace and its name. */
+data class PodRef(
     val namespace: String,
+    val name: String,
+)
+
+/**
+ * One run's payload: who it belongs to ([runnerAlias]), how remote paths map ([translator]), and the env, excludes
+ * and uploads it carries. A parameter object, so it is exempt from the constructor-width cap (ADR-0082).
+ */
+data class KubernetesSessionSpec(
+    val runnerAlias: String,
+    val translator: RemotePathTranslator,
+    val initialEnv: Map<String, String>,
+    val syncExcludes: List<String> = emptyList(),
+    val extraUploads: List<ExtraUploadSpec> = emptyList(),
+    val env: Map<String, String> = emptyMap(),
+) {
+    /** Env names only: the values may be secrets, and a generated `toString` would carry them (ADR-0047 rule 7). */
+    override fun toString(): String =
+        sessionSpecText("KubernetesSessionSpec", runnerAlias, translator, initialEnv, syncExcludes, extraUploads, env)
+}
+
+class KubernetesRunnerSession(
+    private val pod: PodRef,
     private val api: CoreV1Api,
     override val shell: ShellExecutor,
     private val lifecycle: PodLifecycle,
-    override val runnerAlias: String,
     private val sync: KubernetesWorkspaceSync,
-    private val translator: RemotePathTranslator,
-    private val initialEnv: Map<String, String>,
-    private val syncExcludes: List<String> = emptyList(),
-    override val extraUploads: List<ExtraUploadSpec> = emptyList(),
-    override val env: Map<String, String> = emptyMap(),
+    private val spec: KubernetesSessionSpec,
 ) : RunnerSession {
+    val podName: String get() = pod.name
+    val namespace: String get() = pod.namespace
+    override val runnerAlias: String get() = spec.runnerAlias
+    override val extraUploads: List<ExtraUploadSpec> get() = spec.extraUploads
+    override val env: Map<String, String> get() = spec.env
+
     private val closed = AtomicBoolean(false)
     private var failed: Boolean = false
-    private val teardown = WorkloadTeardown(api, namespace, lifecycle.jobName, lifecycle.batchApi)
+    private val teardown = WorkloadTeardown(api, pod.namespace, lifecycle.jobName, lifecycle.batchApi)
 
     /**
      * The run's soft and hard deadlines, read once here — the session is built when the pod is
@@ -118,7 +142,7 @@ class KubernetesRunnerSession(
             // mkdir -p creates the projectRoot too; workdir must exist before
             // any command (a runnerCmd check may run before uploads).
             sync.mkdirs(REMOTE_WORKDIR)
-            translator.overrides(initialEnv) +
+            spec.translator.overrides(spec.initialEnv) +
                 extraUploads.mapNotNull { spec -> spec.env?.let { it to "$REMOTE_PROJECT_ROOT/${spec.remote}" } }
         }
 
@@ -131,7 +155,7 @@ class KubernetesRunnerSession(
         // Only the top-level workdir's own tar entry is omitted: GNU tar cannot restore the mtime of that kubelet-made
         // subPath dir under runAsNonRoot, and a kept workspace still needs its content (ADR-0054).
         val omitDirEntries = if (remote == REMOTE_PROJECT_ROOT) setOf("workdir") else emptySet()
-        sync.upload(local, remote, syncExcludes + excludes, omitDirEntries)
+        sync.upload(local, remote, spec.syncExcludes + excludes, omitDirEntries)
     }
 
     override suspend fun download(

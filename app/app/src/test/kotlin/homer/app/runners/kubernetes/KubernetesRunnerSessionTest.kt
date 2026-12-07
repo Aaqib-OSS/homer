@@ -55,8 +55,7 @@ class KubernetesRunnerSessionTest {
         jobName: String? = null,
         batchApi: BatchV1Api? = null,
     ) = KubernetesRunnerSession(
-        podName = "pod-1",
-        namespace = "homer",
+        pod = PodRef(namespace = "homer", name = "pod-1"),
         api = api,
         shell = mockk(relaxed = true),
         lifecycle =
@@ -71,19 +70,43 @@ class KubernetesRunnerSessionTest {
                 tracer = tracer,
                 parentContext = parentContext,
             ),
-        runnerAlias = "k8s-box",
         sync = sync,
-        translator =
-            RemotePathTranslator(
-                serverProjectRoot = "/local/p1",
-                remoteProjectRoot = KubernetesRunnerSession.REMOTE_PROJECT_ROOT,
-                remoteAgentDir = "${KubernetesRunnerSession.REMOTE_PROJECT_ROOT}/.homer/agent",
-                apiUrl = null,
+        spec =
+            KubernetesSessionSpec(
+                runnerAlias = "k8s-box",
+                translator =
+                    RemotePathTranslator(
+                        serverProjectRoot = "/local/p1",
+                        remoteProjectRoot = KubernetesRunnerSession.REMOTE_PROJECT_ROOT,
+                        remoteAgentDir = "${KubernetesRunnerSession.REMOTE_PROJECT_ROOT}/.homer/agent",
+                        apiUrl = null,
+                    ),
+                initialEnv = mapOf(EnvConstants.WORK_DIR to "/local/p1/workdir"),
+                syncExcludes = excludes,
+                extraUploads = extras,
             ),
-        initialEnv = mapOf(EnvConstants.WORK_DIR to "/local/p1/workdir"),
-        syncExcludes = excludes,
-        extraUploads = extras,
     )
+
+    @Test
+    fun `the session spec's toString names env variables without their values`() {
+        val token = "s3cr3t-token-value"
+        val extra = "another-secret-value"
+        val spec =
+            KubernetesSessionSpec(
+                runnerAlias = "k8s-box",
+                translator = mockk(relaxed = true),
+                initialEnv = mapOf("HMR_API_URL" to "https://homer.internal", "TOKEN" to token),
+                env = mapOf("EXTRA" to extra),
+            )
+
+        val text = spec.toString()
+
+        assertTrue(text.contains("TOKEN"), text)
+        assertTrue(text.contains("EXTRA"), text)
+        assertFalse(text.contains(token), text)
+        assertFalse(text.contains(extra), text)
+        assertFalse(text.contains("homer.internal"), text)
+    }
 
     @Test
     fun `createWorkspace makes workdir and repoints env at the pod layout`() =

@@ -61,14 +61,17 @@ class ExternalRunnerDomain(
         val id = RunnerProtocol.newId()
         val instance =
             ExternalRunnerInstance(
-                id = id,
-                name = name ?: id.take(8),
                 alias = alias,
-                tags = tags,
-                declaredConcurrency = request.concurrency,
-                version = version,
-                registeredAt = nowMs(),
-                declaredName = name,
+                registration =
+                    ExternalRunnerRegistration(
+                        id = id,
+                        name = name ?: id.take(8),
+                        declaredName = name,
+                        tags = tags,
+                        declaredConcurrency = request.concurrency,
+                        version = version,
+                        registeredAt = nowMs(),
+                    ),
             )
         synchronized(registerLock) {
             if (instances.size >= config.maxInstances) throw TooManyRunnerInstancesException(alias, config.maxInstances)

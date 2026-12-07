@@ -78,11 +78,14 @@ class SshShellExecutorTest {
     ) = SshShellExecutor(
         session = session,
         remoteWorkdir = workdir.toString(),
-        sync = WorkspaceSync(session, 30.seconds),
-        envDir = envDir.toString(),
-        maxOutputBytes = maxOutputBytes,
-        reapProcessGroup = reapProcessGroup,
-        reapDir = if (reapProcessGroup) workdir.resolve(".homer/reap").toString() else null,
+        sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 30.seconds)),
+        settings =
+            SshExecSettings(
+                envDir = envDir.toString(),
+                maxOutputBytes = maxOutputBytes,
+                reapProcessGroup = reapProcessGroup,
+                reapDir = if (reapProcessGroup) workdir.resolve(".homer/reap").toString() else null,
+            ),
     )
 
     private fun executor() = executorOn(server.newClientSession(client))
@@ -246,8 +249,8 @@ class SshShellExecutorTest {
         return SshShellExecutor(
             session = stalled,
             remoteWorkdir = workdir.toString(),
-            sync = WorkspaceSync(server.newClientSession(client), 30.seconds),
-            envDir = envDir.toString(),
+            sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(transferTimeout = 30.seconds)),
+            settings = SshExecSettings(envDir = envDir.toString()),
         )
     }
 
@@ -306,7 +309,12 @@ class SshShellExecutorTest {
             spyk(real) { every { remove(any()) } throws IOException("remove failed") }
         }
         val executor =
-            SshShellExecutor(session, workdir.toString(), WorkspaceSync(session, 30.seconds, openSftp = failingRemove), envDir.toString())
+            SshShellExecutor(
+                session,
+                workdir.toString(),
+                WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 30.seconds), openSftp = failingRemove),
+                SshExecSettings(envDir = envDir.toString()),
+            )
 
         val (result, events) =
             captureAllEvents {

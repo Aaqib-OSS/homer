@@ -6,7 +6,9 @@ import homer.app.models.RunnerConfig
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.external.ExternalRunnerDomain
 import homer.app.runners.kubernetes.KubernetesApiExecClient
+import homer.app.runners.kubernetes.KubernetesClients
 import homer.app.runners.kubernetes.KubernetesRunner
+import homer.app.runners.kubernetes.KubernetesRunnerSettings
 import homer.app.runners.kubernetes.RunnerStateSink
 import homer.app.runners.local.LocalRunner
 import homer.app.runners.queue.RegisteredRunner
@@ -135,13 +137,10 @@ private fun buildKubernetesRunner(
     return KubernetesRunner(
         alias = alias,
         config = cfg,
-        api = api,
-        execClient = execClient,
+        clients = KubernetesClients(api = api, execClient = execClient, batchApi = batchApiFor(cfg, apiClient)),
+        settings = KubernetesRunnerSettings(instanceId = instanceId, sysEnvBackedEnvNames = sysEnvBackedEnvNames),
         stateSink = stateSink,
         tracer = tracer,
-        instanceId = instanceId,
-        sysEnvBackedEnvNames = sysEnvBackedEnvNames,
-        batchApi = batchApiFor(cfg, apiClient),
     )
 }
 

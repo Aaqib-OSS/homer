@@ -52,7 +52,7 @@ class WorkspaceSyncTest {
     fun setup() {
         server = EmbeddedSshServer().also { it.start() }
         client = SshClient.setUpDefaultClient().also { it.start() }
-        sync = WorkspaceSync(server.newClientSession(client), TEST_TRANSFER_TIMEOUT)
+        sync = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(TEST_TRANSFER_TIMEOUT))
     }
 
     @AfterEach
@@ -346,7 +346,7 @@ class WorkspaceSyncTest {
         val names = setOfNotNull(victim.toAbsolutePath().normalize(), runCatching { victim.toRealPath() }.getOrNull())
         return WorkspaceSync(
             server.newClientSession(client),
-            TEST_TRANSFER_TIMEOUT,
+            WorkspaceSyncLimits(TEST_TRANSFER_TIMEOUT),
             beforeLocalOpen = { opened ->
                 if (opened.toAbsolutePath().normalize() in names) {
                     Files.delete(victim)
@@ -568,6 +568,16 @@ class WorkspaceSyncTest {
 
     // ===== Sync-down bounds: bytes, entries, nesting and the overall deadline =====
 
+    @Test
+    fun `the limits' defaults are the bounds the sync used before they were grouped`() {
+        val limits = WorkspaceSyncLimits(transferTimeout = TEST_TRANSFER_TIMEOUT)
+
+        assertEquals(WorkspaceSync.DEFAULT_MAX_DIR_ENTRIES, limits.maxDirEntries)
+        assertEquals(TarStreams.DEFAULT_MAX_EXTRACTED_BYTES, limits.maxDownloadBytes)
+        assertEquals(TarStreams.MAX_EXTRACTED_ENTRIES, limits.maxDownloadEntries)
+        assertEquals(WorkspaceSync.DEFAULT_MAX_DOWNLOAD_DURATION, limits.maxDownloadDuration)
+    }
+
     /** A sync whose download bounds are small enough to trip; every one defaults to its production value. */
     private fun boundedSync(
         maxDownloadBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
@@ -577,11 +587,13 @@ class WorkspaceSyncTest {
         downloadTimeSource: TimeSource = TimeSource.Monotonic,
     ) = WorkspaceSync(
         server.newClientSession(client),
-        TEST_TRANSFER_TIMEOUT,
-        maxDirEntries = maxDirEntries,
-        maxDownloadBytes = maxDownloadBytes,
-        maxDownloadEntries = maxDownloadEntries,
-        maxDownloadDuration = maxDownloadDuration,
+        WorkspaceSyncLimits(
+            transferTimeout = TEST_TRANSFER_TIMEOUT,
+            maxDirEntries = maxDirEntries,
+            maxDownloadBytes = maxDownloadBytes,
+            maxDownloadEntries = maxDownloadEntries,
+            maxDownloadDuration = maxDownloadDuration,
+        ),
         downloadTimeSource = downloadTimeSource,
     )
 
@@ -1045,7 +1057,7 @@ class WorkspaceSyncTest {
         // Larger than one SFTP read chunk: the client's first read is served,
         // the next one never answers — the stall the deadline must catch.
         server.rootDir.resolve("stall.bin").writeText("x".repeat(128 * 1024))
-        val stalling = WorkspaceSync(server.newClientSession(client), transferTimeout = 2.seconds)
+        val stalling = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(transferTimeout = 2.seconds))
 
         assertThrows<IOException> {
             stalling.download(server.rootDir.resolve("stall.bin").toString(), local.resolve("stall.bin"), mode = DownloadMode.OVERWRITE)
@@ -1059,7 +1071,7 @@ class WorkspaceSyncTest {
     ) = runBlocking {
         val remoteDir = server.rootDir.resolve("stall-dir").createDirectories()
         remoteDir.resolve("stall.bin").writeText("x".repeat(128 * 1024))
-        val stalling = WorkspaceSync(server.newClientSession(client), transferTimeout = 2.seconds)
+        val stalling = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(transferTimeout = 2.seconds))
 
         assertThrows<IOException> {
             stalling.downloadDir(remoteDir.toString(), local.resolve("out"), DownloadMode.OVERWRITE)
@@ -1071,7 +1083,7 @@ class WorkspaceSyncTest {
     fun `upload_times_out_when_sftp_stalls`(
         @TempDir local: Path,
     ) = runBlocking {
-        val stalling = WorkspaceSync(server.newClientSession(client), transferTimeout = 2.seconds)
+        val stalling = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(transferTimeout = 2.seconds))
         val payload = local.resolve("payload.bin").also { it.writeText("upload-payload") }
 
         assertThrows<IOException> {
@@ -1087,7 +1099,7 @@ class WorkspaceSyncTest {
         val remoteDir = server.rootDir.resolve("to-remove").createDirectories()
         // Place a stall-named file so the server's removeFile override blocks on removal.
         remoteDir.resolve("stall.bin").writeText("data")
-        val stalling = WorkspaceSync(server.newClientSession(client), transferTimeout = 2.seconds)
+        val stalling = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(transferTimeout = 2.seconds))
 
         assertThrows<IOException> {
             stalling.removeRecursively(remoteDir.toString())
@@ -1106,7 +1118,7 @@ class WorkspaceSyncTest {
             // The round trip succeeds; only the release stalls, polling the session like a real blocked SFTP call
             // (the watchdog's session.close(true) sheds it). The cap is a safety valve: no bound fails, not hangs.
             every { stalling.close() } answers { releaseWhenSessionCloses(session, 30.seconds) }
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { stalling })
+            val sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 2.seconds), openSftp = { stalling })
 
             val start = System.nanoTime()
             sync.mkdirs("/hdh9")
@@ -1122,7 +1134,7 @@ class WorkspaceSyncTest {
             val session = server.newClientSession(client)
             val failing = mockk<SftpClient>(relaxed = true)
             every { failing.close() } throws IOException("peer refused the release")
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { failing })
+            val sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 2.seconds), openSftp = { failing })
 
             val warnings =
                 captureWarnings(WorkspaceSync::class.java) {
@@ -1147,7 +1159,7 @@ class WorkspaceSyncTest {
             val session = server.newClientSession(client)
             val failing = mockk<SftpClient>(relaxed = true)
             every { failing.close() } throws IOException("peer refused the release")
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { failing })
+            val sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 2.seconds), openSftp = { failing })
 
             captureWarnings(WorkspaceSync::class.java) { sync.mkdirs("/hdh9-shed") }
 
@@ -1162,7 +1174,7 @@ class WorkspaceSyncTest {
             // The watchdog is a child of the caller's job: once the caller is cancelled its delay() throws before the
             // deadline, so only a non-cancellable release keeps the bound alive (a run killed in sync-up).
             every { stalling.close() } answers { releaseWhenSessionCloses(session, 30.seconds) }
-            val sync = WorkspaceSync(session, transferTimeout = 2.seconds, openSftp = { stalling })
+            val sync = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 2.seconds), openSftp = { stalling })
 
             val start = System.nanoTime()
             val stalled = launch(Dispatchers.IO) { sync.mkdirs("/hdh9-cancelled") }
@@ -1198,7 +1210,7 @@ class WorkspaceSyncTest {
         val remoteDir = server.rootDir.resolve("big-dir").createDirectories()
         repeat(4) { i -> remoteDir.resolve("f$i.txt").writeText("data") }
         // cap of 3 is below the 4 actual files (plus the . and .. entries the server returns)
-        val capped = WorkspaceSync(server.newClientSession(client), TEST_TRANSFER_TIMEOUT, maxDirEntries = 3)
+        val capped = WorkspaceSync(server.newClientSession(client), WorkspaceSyncLimits(TEST_TRANSFER_TIMEOUT, maxDirEntries = 3))
 
         assertThrows<IOException> {
             capped.downloadDir(remoteDir.toString(), local.resolve("out"), DownloadMode.OVERWRITE)
@@ -1212,7 +1224,7 @@ class WorkspaceSyncTest {
     ) = runBlocking {
         server.rootDir.resolve("stall2.bin").writeText("x".repeat(128 * 1024))
         val session = server.newClientSession(client)
-        val stalling = WorkspaceSync(session, transferTimeout = 2.seconds)
+        val stalling = WorkspaceSync(session, WorkspaceSyncLimits(transferTimeout = 2.seconds))
 
         val start = System.nanoTime()
         val e =

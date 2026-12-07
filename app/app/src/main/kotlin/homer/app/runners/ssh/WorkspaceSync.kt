@@ -30,17 +30,25 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.TimeSource
 
 /**
+ * The transfer bounds: the per-round-trip timeout and the cumulative per-sync-down budgets. A parameter object,
+ * so it is exempt from the constructor-width cap (ADR-0082).
+ */
+data class WorkspaceSyncLimits(
+    val transferTimeout: Duration,
+    val maxDirEntries: Int = WorkspaceSync.DEFAULT_MAX_DIR_ENTRIES,
+    val maxDownloadBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+    val maxDownloadEntries: Int = TarStreams.MAX_EXTRACTED_ENTRIES,
+    val maxDownloadDuration: Duration = WorkspaceSync.DEFAULT_MAX_DOWNLOAD_DURATION,
+)
+
+/**
  * Recursive SFTP transfer over an authenticated [session], on a fresh SftpClient per operation: uploads before a run,
- * downloads after, removes the remote project root on cleanup. Round trips are bounded by [transferTimeout], one
- * sync-down by [maxDownloadBytes], [maxDownloadEntries], [maxDownloadDuration] and the nesting cap (ADR-0064, ADR-0047).
+ * downloads after, removes the remote project root on cleanup. Round trips and one sync-down are bounded by
+ * [WorkspaceSyncLimits] and the nesting cap (ADR-0064, ADR-0047).
  */
 class WorkspaceSync(
     session: ClientSession,
-    transferTimeout: Duration,
-    private val maxDirEntries: Int = DEFAULT_MAX_DIR_ENTRIES,
-    private val maxDownloadBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-    private val maxDownloadEntries: Int = TarStreams.MAX_EXTRACTED_ENTRIES,
-    private val maxDownloadDuration: Duration = DEFAULT_MAX_DOWNLOAD_DURATION,
+    private val limits: WorkspaceSyncLimits,
     // Test seam: runs after a file's link checks and before its open, so a test can
     // swap the file for a symlink inside that window deterministically.
     internal val beforeLocalOpen: (Path) -> Unit = {},
@@ -89,7 +97,7 @@ class WorkspaceSync(
 
     private val logger = LoggerFactory.getLogger(WorkspaceSync::class.java)
 
-    private val deadline = SftpTransferDeadline(session, transferTimeout, openSftp, logger)
+    private val deadline = SftpTransferDeadline(session, limits.transferTimeout, openSftp, logger)
 
     private suspend fun <T> withSftp(block: suspend (SftpClient) -> T): T = deadline.withSftp(block = block)
 
@@ -218,7 +226,7 @@ class WorkspaceSync(
     ) = withSftp { sftp ->
         val budget = downloadBudget()
         if (!withTransferTimeout { remoteExists(sftp, remoteDir) }) return@withSftp
-        val materialized = if (mode == DownloadMode.MIRROR) BoundedPathSet(maxDownloadEntries) else null
+        val materialized = if (mode == DownloadMode.MIRROR) BoundedPathSet(limits.maxDownloadEntries) else null
         downloadDirInto(sftp, remoteDir, localDir, mode, localDir, materialized, budget, 0)
         // Prune only after the SFTP walk completes without error — never on a partial/failed transfer,
         // a missing remote dir (the early return above) or a bound trip, which throws out of the walk. ADR-0055.
@@ -237,7 +245,7 @@ class WorkspaceSync(
         val budget = downloadBudget()
         if (!withTransferTimeout { remoteExists(sftp, remote) }) return@withSftp
         if (withTransferTimeout { sftp.stat(remote) }.isDirectory) {
-            val materialized = if (mode == DownloadMode.MIRROR) BoundedPathSet(maxDownloadEntries) else null
+            val materialized = if (mode == DownloadMode.MIRROR) BoundedPathSet(limits.maxDownloadEntries) else null
             downloadDirInto(sftp, remote, local, mode, local, materialized, budget, 0)
             if (materialized != null) TarStreams.prune(local, materialized)
         } else {
@@ -249,7 +257,13 @@ class WorkspaceSync(
     // One budget per sync-down: the byte, entry, depth and wall-clock bounds are cumulative over the whole
     // download, where the per-round-trip deadline is not (ADR-0047 rule 4).
     private fun downloadBudget() =
-        SftpDownloadBudget(maxDownloadBytes, maxDownloadEntries, UploadWalk.MAX_DEPTH, maxDownloadDuration, downloadTimeSource)
+        SftpDownloadBudget(
+            limits.maxDownloadBytes,
+            limits.maxDownloadEntries,
+            UploadWalk.MAX_DEPTH,
+            limits.maxDownloadDuration,
+            downloadTimeSource,
+        )
 
     /** Streams [remote] to the file [local], refusing a symlink there, live, dangling or swapped in before the open. */
     private suspend fun downloadFile(
@@ -292,7 +306,9 @@ class WorkspaceSync(
         val entries = mutableListOf<SftpClient.DirEntry>()
         withTransferTimeout {
             for (entry in sftp.readDir(remoteDir)) {
-                if (entries.size >= maxDirEntries) throw IOException("remote readDir cap of $maxDirEntries entries exceeded")
+                if (entries.size >= limits.maxDirEntries) {
+                    throw IOException("remote readDir cap of ${limits.maxDirEntries} entries exceeded")
+                }
                 entries.add(entry)
             }
         }
