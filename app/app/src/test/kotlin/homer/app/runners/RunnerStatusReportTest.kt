@@ -11,6 +11,7 @@ import homer.app.models.RunnerQueueStatusResponse
 import homer.app.models.SshAuth
 import homer.app.runners.external.ExternalRunnerDomain
 import homer.app.runners.external.ExternalRunnerInstance
+import homer.app.runners.external.ExternalRunnerRegistration
 import homer.app.runners.external.RegisterInstanceRequest
 import homer.app.runners.queue.PendingClaim
 import homer.app.runners.queue.RunnerClaimQueue
@@ -234,13 +235,17 @@ class RunnerStatusReportTest {
         every { domain.instances() } returns
             listOf(
                 ExternalRunnerInstance(
-                    id = "i-1",
-                    name = "host-1",
                     alias = "workers",
-                    tags = setOf("gpu", "bad tag"),
-                    declaredConcurrency = 1,
-                    version = null,
-                    registeredAt = 1_000,
+                    registration =
+                        ExternalRunnerRegistration(
+                            id = "i-1",
+                            name = "host-1",
+                            declaredName = null,
+                            tags = setOf("gpu", "bad tag"),
+                            declaredConcurrency = 1,
+                            version = null,
+                            registeredAt = 1_000,
+                        ),
                 ),
             )
         val config = appConfig(mapOf("workers" to RunnerConfig.External(token = "t".repeat(32))))

@@ -65,29 +65,30 @@ class SshRunner(
                 // util-linux). Where absent, fall back to close(true)-only teardown.
                 val reapCapable = canReapProcessGroup(session)
                 val reapDir = if (reapCapable) "$remoteProjectRoot/.homer/reap" else null
-                val sync = WorkspaceSync(session, config.sftpTransferTimeoutSeconds.seconds)
+                val sync = WorkspaceSync(session, WorkspaceSyncSettings(transferTimeout = config.sftpTransferTimeoutSeconds.seconds))
+                val execSettings =
+                    SshExecSettings(
+                        envDir = "$remoteProjectRoot/.homer/env",
+                        maxOutputBytes = ws.maxOutputBytes,
+                        reapProcessGroup = reapCapable,
+                        reapDir = reapDir,
+                    )
+                val shell = SshShellExecutor(session = session, remoteWorkdir = remoteWorkdir, sync = sync, settings = execSettings)
+                val layout = SshRemoteLayout(config.remoteWorkspaceRoot, remoteProjectRoot, remoteWorkdir)
 
                 SshRunnerSession(
                     session = session,
-                    shell =
-                        SshShellExecutor(
-                            session = session,
-                            remoteWorkdir = remoteWorkdir,
-                            sync = sync,
-                            envDir = "$remoteProjectRoot/.homer/env",
-                            maxOutputBytes = ws.maxOutputBytes,
-                            reapProcessGroup = reapCapable,
-                            reapDir = reapDir,
-                        ),
+                    shell = shell,
                     sync = sync,
-                    remoteWorkspaceRoot = config.remoteWorkspaceRoot,
-                    remoteProjectRoot = remoteProjectRoot,
-                    remoteWorkdir = remoteWorkdir,
-                    translator = translator,
-                    initialEnv = params.env,
-                    syncExcludes = config.syncExcludes,
-                    runnerAlias = alias,
-                    extraUploads = config.extraUploads,
+                    layout = layout,
+                    spec =
+                        SshSessionSpec(
+                            runnerAlias = alias,
+                            translator = translator,
+                            initialEnv = params.env,
+                            syncExcludes = config.syncExcludes,
+                            extraUploads = config.extraUploads,
+                        ),
                 )
             } catch (e: Throwable) {
                 runCatching { session.close() }

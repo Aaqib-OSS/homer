@@ -29,21 +29,34 @@ import org.slf4j.LoggerFactory
 import java.security.SecureRandom
 import kotlin.time.Duration.Companion.seconds
 
+/**
+ * The Kubernetes API facades one runner drives: all built on the same bounded ApiClient, so a runner never
+ * holds a second one (ADR-0100).
+ */
+data class KubernetesClients(
+    val api: CoreV1Api,
+    val execClient: KubernetesExecClient,
+    // Job mode only; Pod mode makes no batch call (ADR-0100).
+    val batchApi: BatchV1Api? = null,
+)
+
+/** The runner's wiring settings: its instance identity, the env names it masks, and its clock. */
+data class KubernetesRunnerSettings(
+    val instanceId: String = "",
+    val sysEnvBackedEnvNames: Set<String> = emptySet(),
+    val clock: () -> Long = System::currentTimeMillis,
+)
+
 class KubernetesRunner(
     override val alias: String,
     private val config: RunnerConfig.Kubernetes,
-    private val api: CoreV1Api,
-    private val execClient: KubernetesExecClient,
-    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val clients: KubernetesClients,
+    private val settings: KubernetesRunnerSettings = KubernetesRunnerSettings(),
     private val stateSink: RunnerStateSink = RunnerStateSink.NOOP,
     private val tracer: Tracer? = null,
-    private val instanceId: String = "",
-    override val sysEnvBackedEnvNames: Set<String> = emptySet(),
-    // Job mode only; Pod mode makes no batch call (ADR-0100).
-    private val batchApi: BatchV1Api? = null,
 ) : Runner {
     init {
-        require(config.workload == KubernetesWorkload.Pod || batchApi != null) {
+        require(config.workload == KubernetesWorkload.Pod || clients.batchApi != null) {
             "kubernetes runner '$alias': workload Job needs a BatchV1Api"
         }
     }
@@ -52,8 +65,10 @@ class KubernetesRunner(
 
     override val runnerEnv: Map<String, String> = config.env
 
-    private val podSpecBuilder = PodSpecBuilder(alias, config, instanceId)
-    private val startupFailures = KubernetesStartupFailures(api, config, batchApi, log)
+    override val sysEnvBackedEnvNames: Set<String> get() = settings.sysEnvBackedEnvNames
+
+    private val podSpecBuilder = PodSpecBuilder(alias, config, settings.instanceId)
+    private val startupFailures = KubernetesStartupFailures(clients.api, config, clients.batchApi, log)
 
     @Suppress("SuspendFunSwallowedCancellation") // records the span error and rethrows
     override suspend fun openSession(params: RunnerSessionParams): RunnerSession =
@@ -65,12 +80,12 @@ class KubernetesRunner(
             // Names the pod in Pod mode and the Job in Job mode, where the Job controller names the pod.
             val name = generatePodName(params.processId)
             val jobName = name.takeIf { config.workload == KubernetesWorkload.Job }
-            val states = RunnerStateEmitter(alias, params.processId, jobName, nowMs, stateSink)
+            val states = RunnerStateEmitter(alias, params.processId, jobName, settings.clock, stateSink)
             val span = openSpan(params, name, jobName)
-            val openStartMs = nowMs()
+            val openStartMs = settings.clock()
             // The pod's creation stamp: provisioning emits it as the runner state's `createdAt`, and
             // the session clamps a skewed `status.startTime` to it (ADR-0108). Read here, once.
-            val podCreatedAtSec = nowMs() / 1000
+            val podCreatedAtSec = settings.clock() / 1000
             val sessionEnv = buildSessionEnv()
             try {
                 val podName =
@@ -80,7 +95,7 @@ class KubernetesRunner(
                         provisionJob(params, jobName, states, podCreatedAtSec)
                     }
                 val shell = newShell(params, podName, states, openStartMs)
-                span?.setAttribute("pod.start_duration_ms", nowMs() - openStartMs)
+                span?.setAttribute("pod.start_duration_ms", settings.clock() - openStartMs)
                 span?.setStatus(StatusCode.OK)
                 newSession(params, podName, jobName, shell, sessionEnv, podCreatedAtSec)
             } catch (e: PodStartupException) {
@@ -118,12 +133,15 @@ class KubernetesRunner(
         states: RunnerStateEmitter,
         openStartMs: Long,
     ) = KubernetesShellExecutor(
-        execClient = execClient,
-        api = api,
+        execClient = clients.execClient,
+        api = clients.api,
         namespace = config.namespace,
         podName = podName,
-        maxOutputBytes = params.workspace.maxOutputBytes,
-        maxRunSeconds = config.maxRunSeconds,
+        settings =
+            KubernetesExecSettings(
+                maxRunSeconds = config.maxRunSeconds,
+                maxOutputBytes = params.workspace.maxOutputBytes,
+            ),
         onTermination = { t -> states.terminated(t, podName, openStartMs / 1000) },
     )
 
@@ -159,7 +177,7 @@ class KubernetesRunner(
     ): String {
         val job = podSpecBuilder.buildJob(params, jobName)
         states.creating(null, createdAtSec)
-        val check = JobStartupCheck(api, checkNotNull(batchApi), config.namespace, jobName)
+        val check = JobStartupCheck(clients.api, checkNotNull(clients.batchApi), config.namespace, jobName)
         var found: String? = null
         try {
             // Inside the try: a create that landed but whose answer the client cannot parse is deleted by jobName.
@@ -187,7 +205,7 @@ class KubernetesRunner(
             throw e // past failStartup's cleanup, which may have kept the pod and its Job
         } catch (e: Throwable) {
             // A cancelled or broken startup must not leave the Job controller retrying pod creation.
-            withContext(NonCancellable) { WorkloadTeardown(api, config.namespace, jobName, batchApi).delete(found) }
+            withContext(NonCancellable) { WorkloadTeardown(clients.api, config.namespace, jobName, clients.batchApi).delete(found) }
             throw e
         }
     }
@@ -202,9 +220,8 @@ class KubernetesRunner(
         podCreatedAtSec: Long,
     ): RunnerSession =
         KubernetesRunnerSession(
-            podName = podName,
-            namespace = config.namespace,
-            api = api,
+            pod = PodRef(namespace = config.namespace, name = podName),
+            api = clients.api,
             shell = shell,
             lifecycle =
                 PodLifecycle(
@@ -214,24 +231,27 @@ class KubernetesRunner(
                     gracefulStopSeconds = config.gracefulStopSeconds,
                     podCreatedAtEpochSec = podCreatedAtSec,
                     jobName = jobName,
-                    batchApi = batchApi,
+                    batchApi = clients.batchApi,
                     tracer = tracer,
                     parentContext = params.parentContext,
                 ),
-            runnerAlias = alias,
-            sync = KubernetesWorkspaceSync(execClient, config.namespace, podName),
-            translator =
-                RemotePathTranslator(
-                    serverProjectRoot = params.workspace.projectRoot.toString(),
-                    remoteProjectRoot = KubernetesRunnerSession.REMOTE_PROJECT_ROOT,
-                    remoteAgentDir = "${KubernetesRunnerSession.REMOTE_PROJECT_ROOT}/.homer/agent",
-                    // HMR_API_URL already rides session.env (buildSessionEnv).
-                    apiUrl = null,
+            sync = KubernetesWorkspaceSync(clients.execClient, config.namespace, podName),
+            spec =
+                KubernetesSessionSpec(
+                    runnerAlias = alias,
+                    translator =
+                        RemotePathTranslator(
+                            serverProjectRoot = params.workspace.projectRoot.toString(),
+                            remoteProjectRoot = KubernetesRunnerSession.REMOTE_PROJECT_ROOT,
+                            remoteAgentDir = "${KubernetesRunnerSession.REMOTE_PROJECT_ROOT}/.homer/agent",
+                            // HMR_API_URL already rides session.env (buildSessionEnv).
+                            apiUrl = null,
+                        ),
+                    initialEnv = params.env,
+                    syncExcludes = config.syncExcludes,
+                    extraUploads = config.extraUploads,
+                    env = sessionEnv,
                 ),
-            initialEnv = params.env,
-            syncExcludes = config.syncExcludes,
-            extraUploads = config.extraUploads,
-            env = sessionEnv,
         )
 
     private fun buildSessionEnv(): Map<String, String> =
@@ -246,9 +266,9 @@ class KubernetesRunner(
         states: RunnerStateEmitter,
     ) {
         try {
-            api.createNamespacedPod(config.namespace, pod).execute()
+            clients.api.createNamespacedPod(config.namespace, pod).execute()
         } catch (e: ApiException) {
-            val snap = PodDiagnostics.tryCollect(api, config.namespace, podName, "PodCreateFailed")
+            val snap = PodDiagnostics.tryCollect(clients.api, config.namespace, podName, "PodCreateFailed")
             val ex =
                 PodStartupException(
                     snap.reason,
@@ -266,7 +286,7 @@ class KubernetesRunner(
         states: RunnerStateEmitter,
     ): V1Job =
         try {
-            checkNotNull(batchApi).createNamespacedJob(config.namespace, job).execute()
+            checkNotNull(clients.batchApi).createNamespacedJob(config.namespace, job).execute()
         } catch (e: ApiException) {
             val message = e.responseBody ?: e.message ?: "Job create failed"
             // 409: the name is another Job's, never read or deleted. Otherwise the delete covers a create
@@ -288,11 +308,12 @@ class KubernetesRunner(
         timeoutMessage: (Long) -> String,
         block: suspend CoroutineScope.() -> T,
     ): T {
-        val startMs = nowMs()
+        val startMs = settings.clock()
         try {
             return withTimeout(config.podStartTimeoutSeconds.seconds, block)
         } catch (e: TimeoutCancellationException) {
-            startupFailures.failStartup(podName(), states, "PodStartTimeout", timeoutMessage((nowMs() - startMs) / 1000), cause = e)
+            val elapsedSec = (settings.clock() - startMs) / 1000
+            startupFailures.failStartup(podName(), states, "PodStartTimeout", timeoutMessage(elapsedSec), cause = e)
         }
     }
 
@@ -305,7 +326,7 @@ class KubernetesRunner(
         while (true) {
             val podName =
                 try {
-                    findJobPod(api, config.namespace, selector)
+                    findJobPod(clients.api, config.namespace, selector)
                 } catch (e: PodStartupException) {
                     startupFailures.failStartup(null, states, e.reason, e.rawMessage, e)
                 }
@@ -338,7 +359,7 @@ class KubernetesRunner(
 
     private fun readPod(podName: String): V1Pod =
         try {
-            api.readNamespacedPodStatus(podName, config.namespace).execute()
+            clients.api.readNamespacedPodStatus(podName, config.namespace).execute()
         } catch (e: ApiException) {
             throw PodStartupException("PodStatusUnreadable", e.responseBody ?: (e.message ?: "unreadable"), emptyList(), e)
         }
@@ -351,7 +372,13 @@ class KubernetesRunner(
 
     /** Deletes this instance's orphan pods, and in Job mode its orphan Jobs: see [sweepWorkloadOrphans]. Never throws. */
     fun sweepOrphans(activeProcessIds: Set<Int>): SweepResult =
-        sweepWorkloadOrphans(api, batchApi.takeIf { config.workload == KubernetesWorkload.Job }, namespace, instanceId, activeProcessIds)
+        sweepWorkloadOrphans(
+            clients.api,
+            clients.batchApi.takeIf { config.workload == KubernetesWorkload.Job },
+            namespace,
+            settings.instanceId,
+            activeProcessIds,
+        )
 
     data class SweepResult(
         val scanned: Int,

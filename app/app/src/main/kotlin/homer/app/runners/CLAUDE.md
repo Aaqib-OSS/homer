@@ -71,6 +71,14 @@ ADR-0047 boundary enforcement; an `upload` override must honour them).
 (e.g. `pod.name`) is stamped onto command-execution spans. See
 ADR-0033.
 
+**The ssh and kubernetes session payloads stay separate types.**
+`SshSessionSpec` and `KubernetesSessionSpec` carry the same fields plus a
+Kubernetes-only `env` map and share `sessionSpecText`, but each is built from
+its own backend's session and the two
+runners may be retired independently, so one shared `SessionSpec` was rejected
+as a premature abstraction; a field added to either spec must be added to
+`sessionSpecText` too, or it vanishes from the rendered text.
+
 **A lost Kubernetes exec channel** is diagnosed in
 `KubernetesShellExecutor.exitCodeOf`, after `failIfPodStopped` has had its
 say: a pod Kubernetes stopped keeps its own `runner.termination` reason, and
