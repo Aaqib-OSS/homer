@@ -56,7 +56,12 @@ class ExampleAgentsDeprecationTest {
         val allowlist = exampleConfig().agentSysEnvNames
         // Compose passes an unset optional variable as empty, so the agents load with an empty value.
         val service =
-            AgentsService(dir.path, logger, SysEnvResolver { name -> "".takeIf { name in allowlist } }, agentSysEnvNames = allowlist)
+            AgentsService(
+                dir.path,
+                logger,
+                config = AgentLoadConfig(agentSysEnvNames = allowlist),
+                sysEnvResolver = SysEnvResolver { name -> "".takeIf { name in allowlist } },
+            )
 
         val loaded =
             service.agents.keys

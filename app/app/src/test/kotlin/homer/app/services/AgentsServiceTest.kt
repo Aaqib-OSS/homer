@@ -665,15 +665,21 @@ class AgentsServiceTest {
         var nested = false
         lateinit var service: AgentsService
         service =
-            AgentsService(testAgentsPath, logger, broadcaster = broadcaster, runnerTagSets = {
-                if (overtakes > 0 && !nested) {
-                    overtakes--
-                    nested = true
-                    onScan(service)
-                    nested = false
-                }
-                listOf(setOf("linux"))
-            })
+            AgentsService(
+                testAgentsPath,
+                logger,
+                broadcaster = broadcaster,
+                config =
+                    AgentLoadConfig(runnerTagSets = {
+                        if (overtakes > 0 && !nested) {
+                            overtakes--
+                            nested = true
+                            onScan(service)
+                            nested = false
+                        }
+                        listOf(setOf("linux"))
+                    }),
+            )
         return service to { overtakes = it }
     }
 
@@ -1809,7 +1815,7 @@ class AgentsServiceTest {
             AgentsService(
                 testAgentsPath,
                 logger,
-                maxConfigFileBytes = 1024L,
+                config = AgentLoadConfig(maxConfigFileBytes = 1024L),
             )
 
         val result = agentsService.reload()
@@ -1841,7 +1847,7 @@ class AgentsServiceTest {
         Files.createDirectories(agentDir)
         Files.write(agentDir.resolve("agent.yaml"), yaml.toByteArray())
 
-        agentsService = AgentsService(testAgentsPath, logger, runnerAliases = setOf("local", "some-ssh"))
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerAliases = setOf("local", "some-ssh")))
         val result = agentsService.reload()
 
         assertTrue(result.errors.any { it.contains("runner: local") })
@@ -1862,7 +1868,7 @@ class AgentsServiceTest {
         Files.createDirectories(agentDir)
         Files.write(agentDir.resolve("agent.yaml"), yaml.toByteArray())
 
-        agentsService = AgentsService(testAgentsPath, logger, runnerAliases = setOf("local", "build-box"))
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerAliases = setOf("local", "build-box")))
         val result = agentsService.reload()
 
         assertTrue(result.errors.any { it.contains("nope") })
@@ -1910,7 +1916,7 @@ class AgentsServiceTest {
         Files.createDirectories(agentDir)
         Files.write(agentDir.resolve("agent.yaml"), yaml.toByteArray())
 
-        agentsService = AgentsService(testAgentsPath, logger, runnerAliases = setOf("local", "build-box"))
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerAliases = setOf("local", "build-box")))
         val result = agentsService.reload()
 
         assertNotNull(agentsService.agents["good-runnercmd"])
@@ -1937,7 +1943,7 @@ class AgentsServiceTest {
             AgentsService(
                 testAgentsPath,
                 logger,
-                maxConfigFileBytes = 4096L,
+                config = AgentLoadConfig(maxConfigFileBytes = 4096L),
             )
 
         agentsService.reload()
@@ -1967,7 +1973,7 @@ class AgentsServiceTest {
             """.trimIndent().toByteArray(),
         )
 
-        agentsService = AgentsService(testAgentsPath, logger, agentSysEnvNames = setOf("PATH"))
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(agentSysEnvNames = setOf("PATH")))
 
         val agent = assertNotNull(agentsService.agents["sysenv-agent"])
         // Both the env key and the host variable it referenced: the key covers this whole-value case, and `PATH`
@@ -2010,7 +2016,7 @@ class AgentsServiceTest {
         writeHostRefAgent()
         val config = startupConfig("""{"HOST_PATH": "@SYSENV:PATH"}""")
 
-        agentsService = AgentsService(testAgentsPath, logger, agentSysEnvNames = config.agentSysEnvNames)
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(agentSysEnvNames = config.agentSysEnvNames))
 
         assertEquals(System.getenv("PATH"), agentsService.agents["host-ref"]?.env?.get("TOKEN"))
     }
@@ -2020,7 +2026,7 @@ class AgentsServiceTest {
         writeHostRefAgent()
         val config = startupConfig("""{"PLAIN": "PATH"}""")
 
-        agentsService = AgentsService(testAgentsPath, logger, agentSysEnvNames = config.agentSysEnvNames)
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(agentSysEnvNames = config.agentSysEnvNames))
 
         assertNull(agentsService.agents["host-ref"])
         val errors = agentsService.reload().errors
@@ -2068,7 +2074,7 @@ class AgentsServiceTest {
         writeHostRefAgent()
         val config = startupConfig("""{"PLAIN": "PATH"}""")
 
-        agentsService = AgentsService(testAgentsPath, logger, agentSysEnvNames = config.agentSysEnvNames)
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(agentSysEnvNames = config.agentSysEnvNames))
 
         val errors = agentsService.loadErrors.errors
         assertTrue(errors.any { "'PATH'" in it }, errors.toString())
@@ -2306,7 +2312,7 @@ class AgentsServiceTest {
             """,
         )
 
-        agentsService = AgentsService(testAgentsPath, logger, runnerAliases = setOf("local", "k8s"))
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerAliases = setOf("local", "k8s")))
         val result = agentsService.reload()
 
         assertNull(agentsService.agents["bad-runner"])
@@ -2347,7 +2353,7 @@ class AgentsServiceTest {
             """,
         )
 
-        agentsService = AgentsService(testAgentsPath, logger, runnerTagSets = { listOf(setOf("linux")) })
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerTagSets = { listOf(setOf("linux")) }))
         agentsService.reload()
 
         assertNotNull(agentsService.agents["gpu-job"])
@@ -2367,7 +2373,7 @@ class AgentsServiceTest {
             """,
         )
 
-        agentsService = AgentsService(testAgentsPath, logger, runnerTagSets = { listOf(setOf("linux", "gpu")) })
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerTagSets = { listOf(setOf("linux", "gpu")) }))
         agentsService.reload()
 
         assertNotNull(agentsService.agents["linux-job"])
@@ -2388,7 +2394,8 @@ class AgentsServiceTest {
         )
 
         // Each tag is served by some runner, but no single runner serves both.
-        agentsService = AgentsService(testAgentsPath, logger, runnerTagSets = { listOf(setOf("linux"), setOf("gpu")) })
+        agentsService =
+            AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerTagSets = { listOf(setOf("linux"), setOf("gpu")) }))
         agentsService.reload()
 
         assertNotNull(agentsService.agents["split-job"])
@@ -2410,7 +2417,7 @@ class AgentsServiceTest {
 
         // The check is warn-only (ADR-0066 deviation (9)): a provider that throws
         // must degrade to a warning, never skip the agent.
-        agentsService = AgentsService(testAgentsPath, logger, runnerTagSets = { error("boom") })
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerTagSets = { error("boom") }))
         agentsService.reload()
 
         assertNotNull(agentsService.agents["boom-job"])
@@ -2437,7 +2444,7 @@ class AgentsServiceTest {
 
         // The provider is resolved lazily and can throw at any scan; reload() (console reload, AgentFilesService) must
         // not treat that as fatal for the diff, which would drop the agent here though construction succeeded.
-        agentsService = AgentsService(testAgentsPath, logger, runnerTagSets = { error("boom") })
+        agentsService = AgentsService(testAgentsPath, logger, config = AgentLoadConfig(runnerTagSets = { error("boom") }))
         assertNotNull(agentsService.agents["late-boom"])
         val result = agentsService.reload()
 
@@ -2467,7 +2474,14 @@ class AgentsServiceTest {
 
         var throwOnScan = true
         agentsService =
-            AgentsService(testAgentsPath, logger, runnerTagSets = { if (throwOnScan) error("boom") else listOf(setOf("linux")) })
+            AgentsService(
+                testAgentsPath,
+                logger,
+                config =
+                    AgentLoadConfig(runnerTagSets = {
+                        if (throwOnScan) error("boom") else listOf(setOf("linux"))
+                    }),
+            )
 
         // First scan: the provider throws, so the unmatched-tags warning cannot be
         // evaluated and is skipped.

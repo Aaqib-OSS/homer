@@ -16,6 +16,9 @@ import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
 import homer.app.services.Authorizer
+import homer.app.services.McpAgentTools
+import homer.app.services.McpRunOutcome
+import homer.app.services.McpRunTools
 import homer.app.services.McpToolFactory
 import homer.app.services.ProcessEventBroadcaster
 import homer.app.services.ProcessManager
@@ -84,22 +87,27 @@ class McpRoutesTest {
     }
 
     private fun deps(): ApiDeps {
+        val artifactService =
+            ArtifactService(
+                processManager = processManager,
+                fileOperations = homer.app.infra.LocalFileOperations(),
+                logger = TestFixtures.mockLogger(),
+            )
+        val authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false)
+        val mcpConfig = McpServerConfig(enabled = true)
         val factory =
             McpToolFactory(
-                agentsService = agentsService,
-                authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
-                agentInputResolver = AgentInputResolver(),
-                agentRunStarter = agentRunStarter,
-                processManager = processManager,
-                artifactService =
-                    ArtifactService(
-                        processManager = processManager,
-                        fileOperations = homer.app.infra.LocalFileOperations(),
+                authorizer = authorizer,
+                agentTools =
+                    McpAgentTools(
+                        agentsService = agentsService,
+                        agentInputResolver = AgentInputResolver(),
+                        agentRunStarter = agentRunStarter,
+                        runOutcome = McpRunOutcome(processManager, artifactService, ProcessEventBroadcaster()),
+                        mcpConfig = mcpConfig,
                         logger = TestFixtures.mockLogger(),
                     ),
-                processEventBroadcaster = ProcessEventBroadcaster(),
-                mcpConfig = McpServerConfig(enabled = true),
-                logger = TestFixtures.mockLogger(),
+                runTools = McpRunTools(processManager, artifactService, authorizer, mcpConfig),
             )
         return mockk<ApiDeps> {
             every { mcpToolFactory } returns factory
