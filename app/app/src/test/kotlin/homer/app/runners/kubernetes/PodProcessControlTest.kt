@@ -318,6 +318,28 @@ class PodProcessControlTest {
     }
 
     @Test
+    fun `a late launch of the lost exec still finds the claim Homer won after a re-exec and a later step`(
+        @TempDir dir: Path,
+    ) {
+        val runtime = Files.createDirectory(dir.resolve("runtime"))
+        val won = runtime.resolve("homer-claim-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").toString()
+        val reexec = runtime.resolve("homer-claim-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").toString()
+        val later = runtime.resolve("homer-claim-cccccccccccccccccccccccccccccccc").toString()
+        val control = localPodControl(dir)
+
+        assertEquals(PodProcessControl.CLAIM_UNTAKEN, control.claimCheck(won), "the check creates the claim it won")
+        assertEquals(0, exitOf(start(control.claimLaunch(reexec, emptyList(), listOf("sh", "-c", "echo re-exec")), dir)))
+        assertEquals(0, exitOf(start(control.claimLaunch(later, listOf(reexec), listOf("sh", "-c", "echo later")), dir)))
+        assertFalse(Path.of(reexec).exists(), "a launch removes the finished command's claim")
+        assertEquals(PodProcessControl.CLAIM_EXISTS, control.claimCheck(won), "the won claim is still there to find")
+
+        val late = control.claimLaunch(won, emptyList(), listOf("sh", "-c", "echo second-copy"))
+        assertEquals(RemoteShell.CLAIM_TAKEN, exitOf(start(late, dir)))
+        assertEquals("", dir.resolve("out").readText(), "the lost exec's argv must not run")
+        assertTrue(Path.of(won).isDirectory(), "the won claim stays for the life of the session")
+    }
+
+    @Test
     fun `a claim planted under another name does not count as this exec's claim`(
         @TempDir dir: Path,
     ) {

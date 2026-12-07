@@ -60,7 +60,10 @@ class KubernetesShellExecutor(
     private val exitWait = PodExitWait(settings.maxOutputBytes)
     private val stdInFeeder = PodStdinFeeder(settings.pumpJoinMs)
 
-    /** Claims of attempts that ended, removed by the next launch's wrapper; one executor lives per session. */
+    /**
+     * Claims of commands that returned an exit status, removed by the next launch's wrapper; one executor lives per
+     * session, and a claim Homer won or could not answer for is never listed, so it stays for that session.
+     */
     private val finishedClaims = mutableListOf<String>()
 
     /** Re-execs this session has spent, against [MAX_UNSTARTED_REEXECS_PER_SESSION]. */
@@ -98,8 +101,11 @@ class KubernetesShellExecutor(
         while (true) {
             uploadEnvFile(envFile)
             val claim = if (settings.retryUnstartedExec) podControl.claimFor(request.env) else null
+            val attempt = launch(request.command, envFile?.path, pgidFile, claim)
             try {
-                return execInPod(launch(request.command, envFile?.path, pgidFile, claim), request, output, timeout)
+                val result = execInPod(attempt, request, output, timeout)
+                recordFinishedClaim(attempt)
+                return result
             } catch (lost: UnstartedExecLost) {
                 if (reexecs >= MAX_REEXECS_PER_STEP || reexecsUsed >= MAX_UNSTARTED_REEXECS_PER_SESSION) {
                     lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
@@ -112,7 +118,6 @@ class KubernetesShellExecutor(
                 }
                 reexecs++
                 reexecsUsed++
-                finishedClaims += lost.claim
                 logger.warn(
                     "Exec channel to pod {} was lost before the command launched; re-running it ({}/{} this session)",
                     podName,
@@ -122,6 +127,17 @@ class KubernetesShellExecutor(
                 timeout = remaining.milliseconds
             }
         }
+    }
+
+    /**
+     * Lists [attempt]'s claim for removal once its launcher returned an exit status: that exit proves the launcher
+     * ran, so the next launch `rmdir`s the claim, and the earlier claims this attempt's own wrapper removed leave the
+     * list. A claim Homer won, or could not answer for, is never listed — it stays for the session (ADR-0103 amendment).
+     */
+    private fun recordFinishedClaim(attempt: Launch) {
+        val claim = attempt.claim ?: return
+        finishedClaims.clear()
+        finishedClaims += claim
     }
 
     /**

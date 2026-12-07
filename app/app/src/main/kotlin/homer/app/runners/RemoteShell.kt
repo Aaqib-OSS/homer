@@ -20,7 +20,7 @@ object RemoteShell {
     /**
      * The claim `mkdir` a launcher runs as `$0`, before the argv in `$@`: a claim the pod already holds refuses the
      * launch with [CLAIM_TAKEN] instead of running the argv, so a re-exec cannot start a second copy. [cleanup] runs
-     * once the claim is taken, never before, so it cannot remove a claim still in use.
+     * once the claim is taken, never before, and takes only claims of launchers that returned an exit status (ADR-0103).
      */
     fun claimThenExec(cleanup: String = ""): String {
         val after = if (cleanup.isEmpty()) "" else "$cleanup; "
