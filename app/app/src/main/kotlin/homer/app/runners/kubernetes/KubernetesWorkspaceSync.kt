@@ -85,8 +85,16 @@ class KubernetesWorkspaceSync(
         try {
             TarStreams.packFile(proc.outputStream, path.substringAfterLast('/'), content, MODE_0600)
         } catch (e: Exception) {
+            // A write the channel cut short is a lost transfer the caller may re-send; a tar that refused
+            // the bytes has an exit status and is the pod's answer, not a lost channel (ADR-0103 amendment).
+            val exited = proc.waitFor(STREAM_FAILURE_WAIT_SECONDS, TimeUnit.SECONDS)
+            stderr.thread.join(2_000)
+            val exit = if (exited) proc.exitValue() else null
             proc.destroyForcibly()
-            throw IllegalStateException("private file upload to '$dir' failed while streaming: ${e.javaClass.simpleName}", e)
+            val exitPart = if (exit == null) " (still running)" else " (${describeExit(exit)})"
+            val message = "private file upload to '$dir' failed while streaming$exitPart: ${e.javaClass.simpleName}"
+            if (exit == null || isNoExitStatus(exit)) throw LostTransferChannelException(message, e)
+            throw IllegalStateException(message, e)
         }
         awaitZeroExit(proc, stderr, "private file upload to '$dir'")
     }
@@ -232,6 +240,9 @@ class KubernetesWorkspaceSync(
     companion object {
         /** Bounded wait for the pod exec channel to report an exit status (websocket can wedge). */
         private const val EXIT_STATUS_TIMEOUT_SECONDS = 60L
+
+        /** Bounded wait for a channel whose streaming write failed to report what became of it. */
+        private const val STREAM_FAILURE_WAIT_SECONDS = 5L
 
         /** Most bytes of one exec stream the backend keeps for a failure message. */
         internal const val MAX_RETAINED_OUTPUT_BYTES = 16 * 1024

@@ -73,7 +73,8 @@ internal class PodExitWait(
         }
     }
 
-    private companion object {
-        private const val POLL_INTERVAL_MS = 250L
+    internal companion object {
+        /** One poll of [await]: the smallest wait a re-exec's own bound must still fund. */
+        internal const val POLL_INTERVAL_MS = 250L
     }
 }

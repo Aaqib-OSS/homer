@@ -375,6 +375,26 @@ class KubernetesShellExecutorEnvFileTest {
         }
 
     @Test
+    fun `a channel that dies mid-write is re-sent too`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                if (uploads.size == 1) midWriteDrop() else runLocally(argv)
+            }
+
+            val result =
+                executor().cmd(
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
+
+            assertEquals(0, result.exitCode)
+            assertEquals(2, uploads.size, "the failed write is re-sent on a fresh channel: $uploads")
+            assertTrue(started.any { it.last() == "true" }, "the command ran after the retry: $started")
+        }
+
+    @Test
     fun `three dropped upload channels fail the step after three attempts, naming no value`() =
         runTest {
             val uploads = mutableListOf<List<String>>()
@@ -484,6 +504,20 @@ class KubernetesShellExecutorEnvFileTest {
             every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
         }
     }
+
+    /** An upload whose channel died while the tar was still streaming: the write fails, the exit reads as lost. */
+    private fun midWriteDrop(): Process =
+        mockk(relaxed = true) {
+            every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+            every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+            every { outputStream } returns
+                object : java.io.OutputStream() {
+                    override fun write(b: Int) = throw java.io.IOException("exec channel closed")
+                }
+            every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+            every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+            every { destroyForcibly() } returns this
+        }
 
     private fun assertNoEnvValueIn(execs: List<List<String>>) {
         val encoded = URLEncoder.encode(SECRET, StandardCharsets.UTF_8)

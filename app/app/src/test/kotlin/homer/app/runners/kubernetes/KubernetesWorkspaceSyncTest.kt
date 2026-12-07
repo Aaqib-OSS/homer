@@ -706,7 +706,7 @@ class KubernetesWorkspaceSyncTest {
     }
 
     @Test
-    fun `a private file upload whose exec dies mid-stream is destroyed and names the directory, not the content`() {
+    fun `a private file upload whose exec dies mid-stream is a lost channel, and names the directory, not the content`() {
         val dying =
             mockk<Process>(relaxed = true) {
                 every { inputStream } returns ByteArrayInputStream(ByteArray(0))
@@ -722,10 +722,33 @@ class KubernetesWorkspaceSyncTest {
             }
         val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> dying }, "ns", "pod-1")
 
+        val e = assertFailsWith<LostTransferChannelException> { sync.writePrivateFile("/w/.homer/env/a1.env", "s3cr3t-Ab9".toByteArray()) }
+
+        assertEquals("private file upload to '/w/.homer/env' failed while streaming (still running): IOException", e.message)
+        verify { dying.destroyForcibly() }
+    }
+
+    @Test
+    fun `a private file upload the pod refused mid-stream with an exit code is not a lost channel`() {
+        val refused =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns
+                    object : java.io.OutputStream() {
+                        override fun write(b: Int) = throw java.io.IOException("Broken pipe")
+                    }
+                every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+                every { exitValue() } returns 1
+                every { destroyForcibly() } returns this
+            }
+        val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> refused }, "ns", "pod-1")
+
         val e = assertFailsWith<IllegalStateException> { sync.writePrivateFile("/w/.homer/env/a1.env", "s3cr3t-Ab9".toByteArray()) }
 
-        assertEquals("private file upload to '/w/.homer/env' failed while streaming: IOException", e.message)
-        verify { dying.destroyForcibly() }
+        assertFalse(e is LostTransferChannelException, "a real exit is the pod's answer, not a lost channel: $e")
+        assertEquals("private file upload to '/w/.homer/env' failed while streaming (exit 1): IOException", e.message)
+        verify { refused.destroyForcibly() }
     }
 
     @Test

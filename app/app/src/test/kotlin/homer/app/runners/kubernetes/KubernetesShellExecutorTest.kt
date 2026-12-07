@@ -1316,6 +1316,96 @@ class KubernetesShellExecutorTest {
     }
 
     @Test
+    fun `a re-exec of a step with an env file re-uploads it before the second attempt`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val secret = "s3cr3t-Ab9-env-value"
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt == 1) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        val result =
+            executor.cmd(
+                ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("TOKEN" to secret)),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
+
+        assertEquals(0, result.exitCode)
+        assertEquals(2, pod.attempts, "the command is re-exec'd once: ${pod.commandArgvs}")
+        val uploads = pod.started.filter(::isEnvUpload)
+        assertEquals(2, uploads.size, "the env file is uploaded once per attempt: ${pod.started}")
+        val secondExec = pod.started.indexOf(pod.commandArgvs[1])
+        assertTrue(
+            secondExec > pod.started.lastIndexOf(uploads[1]),
+            "the second upload precedes the second exec: ${pod.started}",
+        )
+        val envPath = pod.commandArgvs[1].single { it.matches(ENV_FILE) }
+        assertTrue(
+            envPath.startsWith("${uploads[1][4]}/"),
+            "the re-exec sources the file the second upload wrote: ${pod.commandArgvs[1]}",
+        )
+        assertTrue(pod.started.none { it == KILL_ARGV }, "nothing ran, so no pod-wide kill: ${pod.started}")
+    }
+
+    @Test
+    fun `a re-exec with no time left for one poll fails as a lost channel, not a timeout`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val deadlineSpent =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns ByteArrayOutputStream()
+                // The lost attempt holds its channel until the step's whole timeout is nearly spent.
+                every { waitFor(any<Long>(), any<TimeUnit>()) } answers {
+                    Thread.sleep(900)
+                    true
+                }
+                every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+            }
+        val pod = ClaimPod(command = { deadlineSpent })
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown =
+            assertFailsWith<PodFailedDuringExecutionException> {
+                executor.cmd(
+                    ExecRequest(command = listOf("sleep"), timeout = 1.seconds),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
+            }
+
+        assertEquals(1, pod.attempts, "a re-exec the deadline cannot fund never starts: ${pod.commandArgvs}")
+        assertTrue(pod.started.none { it == KILL_ARGV }, "nothing ran, so the pod is not killed: ${pod.started}")
+        assertEquals(false, seen.single().launched)
+        assertTrue(
+            thrown.message.orEmpty().contains("was lost before the command launched"),
+            "the message says the command never launched: ${thrown.message}",
+        )
+    }
+
+    @Test
     fun `the per-session cap leaves the next step's won claim unre-runnable`(
         @TempDir tmp: Path,
     ) = runTest {

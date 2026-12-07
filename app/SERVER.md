@@ -2672,8 +2672,9 @@ running is not waited for. See
 
 The failure names which case the loss was. The env-file upload that carries a
 step's `env` is re-sent when its channel dies mid-transfer — the write is
-idempotent, so it is retried up to three times with 250 ms and 1 s between the
-attempts, and nothing is killed because nothing of the step has run. With
+idempotent, so it is retried once or twice (three attempts) with 250 ms and
+1 s between the attempts, and nothing is killed because nothing of the step
+has run. With
 `retryUnstartedExec: true`, a command whose channel was lost before it started
 is re-run instead: its launcher takes a claim (a `mkdir` of a random path in
 the pod's runtime directory) before it `exec`s, and the same `mkdir` tells

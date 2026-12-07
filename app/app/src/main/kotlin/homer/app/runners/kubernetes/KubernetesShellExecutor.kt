@@ -104,6 +104,12 @@ class KubernetesShellExecutor(
                 if (reexecs >= MAX_REEXECS_PER_STEP || reexecsUsed >= MAX_UNSTARTED_REEXECS_PER_SESSION) {
                     lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
                 }
+                val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+                // A re-exec without the time for one exit poll can only die as a timeout, with the
+                // pod-wide kill the claim just disproved; fail it as the loss it is (ADR-0103 amendment).
+                if (remaining < PodExitWait.POLL_INTERVAL_MS) {
+                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
+                }
                 reexecs++
                 reexecsUsed++
                 finishedClaims += lost.claim
@@ -113,7 +119,7 @@ class KubernetesShellExecutor(
                     reexecsUsed,
                     MAX_UNSTARTED_REEXECS_PER_SESSION,
                 )
-                timeout = (deadline - System.currentTimeMillis()).coerceAtLeast(0L).milliseconds
+                timeout = remaining.milliseconds
             }
         }
     }
