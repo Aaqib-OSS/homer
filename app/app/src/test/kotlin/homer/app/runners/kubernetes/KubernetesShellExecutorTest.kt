@@ -8,6 +8,7 @@ import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.OutputLineFilter
 import homer.app.models.PodTermination
+import homer.app.runners.RemoteShell
 import io.kubernetes.client.openapi.ApiException
 import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.kubernetes.client.openapi.models.CoreV1Event
@@ -1114,8 +1115,176 @@ class KubernetesShellExecutorTest {
         assertEquals(emptyList(), seen, "a re-run step records no termination")
         assertNotEquals(pod.claimOf(1), pod.claimOf(2), "the re-exec takes a fresh claim")
         assertTrue(
-            pod.commandArgvs[1][2].contains("rmdir"),
-            "the next launch removes the claim of the attempt that ended: ${pod.commandArgvs[1]}",
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "the re-exec does not remove the claim Homer won: ${pod.commandArgvs[1]}",
+        )
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[2].none { it.contains(pod.claimOf(1)) },
+            "no later launch removes the claim Homer won: ${pod.commandArgvs[2]}",
+        )
+        assertTrue(
+            pod.commandArgvs[2][2].contains("rmdir ${RemoteShell.quote(pod.claimOf(2))}"),
+            "the re-exec's own claim, which returned an exit status, is removed: ${pod.commandArgvs[2]}",
+        )
+    }
+
+    @Test
+    fun `a claim of a step that returned an exit status is removed by the next launch alone`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { fakeProcess("", "", 2) })
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        repeat(3) { assertEquals(2, run(executor, tmp).exitCode) }
+
+        assertEquals(3, pod.attempts)
+        assertTrue(
+            pod.commandArgvs[1][2].contains("rmdir ${RemoteShell.quote(pod.claimOf(1))}"),
+            "the next launch removes the finished step's claim: ${pod.commandArgvs[1]}",
+        )
+        assertTrue(
+            pod.commandArgvs[2][2].contains("rmdir ${RemoteShell.quote(pod.claimOf(2))}"),
+            "the launch after that removes the next step's claim: ${pod.commandArgvs[2]}",
+        )
+        assertTrue(
+            pod.commandArgvs[2].none { it.contains(pod.claimOf(1)) },
+            "a claim is removed once, never listed again: ${pod.commandArgvs[2]}",
+        )
+    }
+
+    @Test
+    fun `a claim a step won and then lost to the re-exec cap is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt <= 2) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+        assertEquals(2, pod.attempts, "the step spends its one re-exec, then fails: ${pod.commandArgvs}")
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        val won = listOf(pod.claimOf(1), pod.claimOf(2))
+        assertTrue(
+            pod.commandArgvs[2].none { arg -> won.any { arg.contains(it) } },
+            "a claim the step never finished is never removed: ${pod.commandArgvs[2]}",
+        )
+    }
+
+    @Test
+    fun `a claim whose check answered unknown or exists is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        for (answer in listOf(2, EXEC_NO_EXIT_STATUS_SENTINEL, PodProcessControl.CLAIM_EXISTS)) {
+            val pod =
+                ClaimPod(
+                    command = { attempt ->
+                        if (attempt == 1) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                    },
+                    claimCheck = { fakeProcess("", "", answer) },
+                )
+            val executor =
+                shellExecutor(
+                    pod.client,
+                    runningPodApi(),
+                    "homer",
+                    "pod-1",
+                    maxRunSeconds = RUN_LIMIT_SECONDS,
+                    retryUnstartedExec = true,
+                )
+
+            assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+            assertEquals(0, run(executor, tmp).exitCode)
+
+            assertTrue(
+                pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+                "a claim the check could not clear is never removed (answer $answer): ${pod.commandArgvs[1]}",
+            )
+        }
+    }
+
+    @Test
+    fun `a claim of a step that timed out is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { attempt -> if (attempt == 1) neverFinishing() else fakeProcess("", "", 0) })
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            executor.cmd(
+                ExecRequest(command = listOf("sleep"), timeout = 1.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
+        }
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "a claim of a step that never returned is not removed: ${pod.commandArgvs[1]}",
+        )
+    }
+
+    @Test
+    fun `a claim of a step killed by the output cap is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val cap = 1024L
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt == 1) fakeProcess("A".repeat((cap * 2).toInt()), "", 0) else fakeProcess("", "", 0)
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                mockk(relaxed = true),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                maxOutputBytes = cap,
+                retryUnstartedExec = true,
+            )
+
+        assertFailsWith<OutputCapExceededException> { run(executor, tmp) }
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "a claim of a step killed by the cap is not removed: ${pod.commandArgvs[1]}",
         )
     }
 
@@ -1357,6 +1526,10 @@ class KubernetesShellExecutorTest {
             "the re-exec sources the file the second upload wrote: ${pod.commandArgvs[1]}",
         )
         assertTrue(pod.started.none { it == KILL_ARGV }, "nothing ran, so no pod-wide kill: ${pod.started}")
+        assertTrue(
+            pod.commandArgvs.none { argv -> argv.any { it.contains(secret) } },
+            "no claim argv carries an env value: ${pod.commandArgvs}",
+        )
     }
 
     @Test
@@ -1375,7 +1548,7 @@ class KubernetesShellExecutorTest {
                 }
                 every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
             }
-        val pod = ClaimPod(command = { deadlineSpent })
+        val pod = ClaimPod(command = { attempt -> if (attempt == 1) deadlineSpent else fakeProcess("", "", 0) })
         val seen = mutableListOf<PodTermination>()
         val executor =
             shellExecutor(
@@ -1402,6 +1575,13 @@ class KubernetesShellExecutorTest {
         assertTrue(
             thrown.message.orEmpty().contains("was lost before the command launched"),
             "the message says the command never launched: ${thrown.message}",
+        )
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "a claim the deadline left no time to re-exec is never removed: ${pod.commandArgvs[1]}",
         )
     }
 
@@ -1438,6 +1618,10 @@ class KubernetesShellExecutorTest {
         assertTrue(
             thrown.message.orEmpty().contains("was lost before the command launched"),
             "the message says the command never launched: ${thrown.message}",
+        )
+        assertTrue(
+            pod.commandArgvs.none { it[2].contains("rmdir") },
+            "no step returned, so no launch removes a claim it won: ${pod.commandArgvs}",
         )
     }
 

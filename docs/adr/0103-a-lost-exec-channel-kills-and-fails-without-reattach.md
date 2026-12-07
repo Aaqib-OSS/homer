@@ -115,12 +115,21 @@ nothing can tell whether it has. They are answered differently from here.
 - **A late launcher cannot run a second copy.** The check's `mkdir` creates the claim, so a
   launcher from the lost attempt that resumes after the check finds it taken and exits 125 without
   exec'ing. "The claim exists" can therefore only mean a launcher got there first, never that the
-  argv ran twice.
+  argv ran twice. **A claim Homer won stays in the pod for the life of the session**: it is never
+  removed, so the launcher of the lost attempt is refused whenever it resumes — after the re-exec,
+  after any later step. Only the claim of a command that *returned an exit status* is removed, by
+  the next launch: the exit shows that attempt's exec has ended, so no launcher of it is still in
+  flight behind the claim. The exit is not itself proof the argv ran — a launcher that finds its
+  claim taken exits 125 without exec'ing — the safety is in what is never listed: a claim Homer
+  won, or could not answer for, whose launcher may still run.
 
 The claim gates whether a command runs, and it lives in a directory the agent can write, so
 ADR-0047 rule 2 applies at the point of use: the name carries 128 random bits an agent cannot guess
 or pre-empt, the launcher's own `mkdir` is the only thing that takes it, and a planted claim under
-another name does not count. The check creating the claim is what makes the losing race safe.
+another name does not count. The check creating the claim is what makes the losing race safe. The
+name is random, not secret — an agent in the pod can list the runtime directory — and both things
+it can do with a claim stay inside the run's own pod: removing a live claim buys at most one re-run
+of the agent's own command, and planting a claim makes the agent's own command exit 125.
 
 This is not the reattach rejected above. Nothing is waited for, no per-command state is read back,
 and no command that started is run again: the lost attempt's channel is destroyed, and a re-exec
@@ -132,9 +141,11 @@ unknown, or Kubernetes stopped the pod. The step error names the case in words �
 launched*, *while the command was running*, *while the pod was running*, or *whether the command
 launched is unknown*.
 
-- Bad: with the opt-in on, every step spends one more exec and leaves one more directory in the
-  pod's runtime directory until the session's next launch removes the claims of the attempts that
-  ended.
+- Bad: with the opt-in on, every step spends one more exec and leaves directories in the pod's
+  runtime directory. The claim of a command that returned an exit status is removed by the next
+  launch; a claim Homer won, or could not answer for, is never removed, and the last step's claim
+  outlives the session's launches — one empty directory per lost attempt, plus one for the last
+  step, all bounded by the re-exec caps.
 - Bad: `launched` is Homer's reading of a `mkdir`, not the command's own record. A loss after the
   launcher took the claim but before the argv ran reads as launched and is not re-run; the step
   fails either way, so the cost is a retry the caller makes by hand.
