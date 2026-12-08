@@ -233,19 +233,41 @@ class StreamingRoutesTest {
         testApplication {
             val limiter = SseConnectionLimiter(maxPerCaller = 5, maxTotal = 1)
             assertTrue(limiter.tryAcquire("someone-else"), "the one server-wide slot is held by another caller")
+            // The two per-process streams authorize and resolve before they take a slot, so their
+            // relaxed mocks answer enough for the request to reach the shared limiter.
+            val processManager =
+                mockk<ProcessManager>(relaxed = true) {
+                    coEvery { getProcessInfo(42) } returns
+                        ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", owner = "alice")
+                }
+            val logTailService =
+                mockk<LogTailService>(relaxed = true) {
+                    coEvery { resolve(any(), any(), any()) } returns Path("cmd_0.out")
+                }
+            val llmEventStreamService =
+                mockk<LlmEventStreamService>(relaxed = true) {
+                    every { streamProcess(42, any()) } returns emptyFlow()
+                }
             application {
                 routing {
                     streamingRoute(
                         broadcaster = mockk(relaxed = true),
-                        logTailService = mockk(relaxed = true),
+                        logTailService = logTailService,
                         gate = StreamGate(Authorizer(emptyMap(), emptyMap(), enabled = false), limiter),
-                        processManager = mockk(relaxed = true),
-                        llmEventStreamService = mockk(relaxed = true),
+                        processManager = processManager,
+                        llmEventStreamService = llmEventStreamService,
                     )
                 }
             }
 
-            for (path in listOf("/stream/processes", "/stream/agents")) {
+            val paths =
+                listOf(
+                    "/stream/processes",
+                    "/stream/agents",
+                    "/stream/processes/42/logs",
+                    "/stream/processes/42/llm-events",
+                )
+            for (path in paths) {
                 assertEquals(HttpStatusCode.TooManyRequests, client.get(path).status, path)
             }
         }
