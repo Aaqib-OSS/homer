@@ -10,6 +10,7 @@ import homer.app.fixtures.mountApiV1Routes
 import homer.app.models.Action
 import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.ErrorResponse
 import homer.app.models.Grant
 import homer.app.models.NewRunRecord
@@ -170,12 +171,8 @@ class QuestionsRoutesTest {
             runBlocking {
                 questions.registerProcess(7, "asker")
                 groups.create(
-                    7,
+                    DispatchRegistration(7, "handler", "answer", emptyMap(), ttlSec),
                     listOf("First?", "Second?").map { DispatchGroupService.QuestionSpec(it) },
-                    "handler",
-                    "answer",
-                    emptyMap(),
-                    ttlSec,
                 )
             }
         return GroupFixture(questions, agents, dispatches, dispatchRecords, runStarter, created)

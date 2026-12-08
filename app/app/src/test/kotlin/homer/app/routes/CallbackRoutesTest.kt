@@ -22,6 +22,7 @@ import homer.app.models.CreateJoinRequest
 import homer.app.models.CreateJoinResponse
 import homer.app.models.CreateRunRequest
 import homer.app.models.CreateRunResponse
+import homer.app.models.DispatchRegistration
 import homer.app.models.ErrorResponse
 import homer.app.models.JoinSubSpec
 import homer.app.models.NewRunRecord
@@ -878,7 +879,10 @@ class CallbackRoutesTest {
                 mountCallbackRoutes {
                     every { questionsService } returns service
                     coEvery {
-                        dispatchGroupService.create(1, any(), "target", "answer", emptyMap(), null)
+                        dispatchGroupService.create(
+                            DispatchRegistration(1, "target", "answer", emptyMap(), null),
+                            any(),
+                        )
                     } returns DispatchGroupService.CreateResult(11, listOf("q1", "q2"))
                 }
 
@@ -896,15 +900,11 @@ class CallbackRoutesTest {
             // The route maps the request's questions onto the service's own spec type, options and all.
             coVerify {
                 deps.dispatchGroupService.create(
-                    1,
+                    DispatchRegistration(1, "target", "answer", emptyMap(), null),
                     listOf(
                         DispatchGroupService.QuestionSpec("q1"),
                         DispatchGroupService.QuestionSpec("q2", listOf("a")),
                     ),
-                    "target",
-                    "answer",
-                    emptyMap(),
-                    null,
                 )
             }
         }
@@ -918,7 +918,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } throws
+                coEvery { dispatchGroupService.create(any(), any()) } throws
                     DispatchGroupTooLargeException(8)
             }
 
@@ -940,7 +940,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } throws
+                coEvery { dispatchGroupService.create(any(), any()) } throws
                     ValidationException("A dispatch group needs at least one question", "questions")
             }
 
@@ -963,7 +963,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } throws
+                coEvery { dispatchGroupService.create(any(), any()) } throws
                     AgentNotDispatchableException("target")
             }
 
@@ -987,7 +987,7 @@ class CallbackRoutesTest {
             var refusal: Exception = TooManyPendingDispatchesException(100)
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } answers { throw refusal }
+                coEvery { dispatchGroupService.create(any(), any()) } answers { throw refusal }
             }
             val body = """{"questions":[{"text":"q"}],"agent":"target"}"""
 
@@ -1016,7 +1016,7 @@ class CallbackRoutesTest {
             val token = runBlocking { service.registerProcess(1, "agent-a") }
             mountCallbackRoutes {
                 every { questionsService } returns service
-                coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } throws
+                coEvery { dispatchGroupService.create(any(), any()) } throws
                     QuestionsClosedForProcessException(1)
             }
 
@@ -1046,7 +1046,7 @@ class CallbackRoutesTest {
                 }
 
             assertEquals(HttpStatusCode.BadRequest, response.status)
-            coVerify(exactly = 0) { groups.create(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { groups.create(any(), any()) }
         }
 
     // --- read-by-reference result fetch (GET /api/v1/callback/results/{token}) ---

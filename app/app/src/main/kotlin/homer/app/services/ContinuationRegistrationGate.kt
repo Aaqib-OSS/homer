@@ -3,6 +3,7 @@ package homer.app.services
 import homer.app.config.ContinuationTuning
 import homer.app.exceptions.ValidationException
 import homer.app.infra.validatePayloadParam
+import homer.app.models.DispatchRegistration
 
 /**
  * The gates a completion continuation passes before its row is written: the shared dispatch registration
@@ -28,26 +29,18 @@ internal class ContinuationRegistrationGate(
      * untracked run. See ADR-0023, ADR-0026, ADR-0039.
      */
     suspend fun check(
-        originProcessId: Int,
-        target: String,
-        resumeParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
-    ): String? = checkRegistration(originProcessId, target, resumeParam, params, ttlSec).owner
+        registration: ContinuationRegistration,
+    ): String? = checkRegistration(registration).owner
 
     /**
      * [check], a sub count of 1..`maxJoinSubs`, and every sub agent's dispatchability and hop authorization.
      * Call it before starting any sub, so a 4xx leaves none untracked. See ADR-0026, ADR-0039.
      */
     suspend fun validateJoin(
-        originProcessId: Int,
-        target: String,
+        registration: ContinuationRegistration,
         subAgents: List<String>,
-        resumeParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
     ) {
-        val owner = check(originProcessId, target, resumeParam, params, ttlSec)
+        val owner = check(registration)
         if (subAgents.isEmpty()) {
             throw ValidationException("a join must watch at least one sub", "subs")
         }
@@ -58,7 +51,7 @@ internal class ContinuationRegistrationGate(
                 "subs",
             )
         }
-        val originAgentName = questionsService.liveRegistration(originProcessId).agentName
+        val originAgentName = questionsService.liveRegistration(registration.originProcessId).agentName
         subAgents.forEach { authorizer.dispatchableTarget(agentsService, owner, originAgentName, it) }
     }
 
@@ -68,46 +61,51 @@ internal class ContinuationRegistrationGate(
      * the TTL counted from now.
      */
     suspend fun pendingContinuation(
-        originProcessId: Int,
-        target: String,
-        params: Map<String, String>,
-        resumeParam: String,
-        ttlSec: Int?,
+        registration: ContinuationRegistration,
     ): Continuation {
-        val registration = checkRegistration(originProcessId, target, resumeParam, params, ttlSec)
+        val checked = checkRegistration(registration)
         val now = tuning.nowSec()
         return Continuation(
             id = 0,
             watchedProcessId = 0,
             status = ContinuationStatus.PENDING,
-            targetAgentName = target,
+            targetAgentName = registration.target,
             // See Dispatch.secretInputKeys: the target's flags as they stand now, so a
             // later edit cannot expose a stored value when this fires. ADR-0052.
-            secretInputKeys = agentsService.agents[target]?.secretEnvNames,
+            secretInputKeys = agentsService.agents[registration.target]?.secretEnvNames,
             // paramName counterpart — see Dispatch.secretParamNames.
-            secretParamNames = agentsService.agents[target]?.secretParamNames,
-            params = params,
-            resumeParam = resumeParam,
-            originProcessId = originProcessId,
-            originAgentName = registration.originAgentName,
-            expiresAt = now + registration.effectiveTtl,
+            secretParamNames = agentsService.agents[registration.target]?.secretParamNames,
+            params = registration.params,
+            resumeParam = registration.resumeParam,
+            originProcessId = registration.originProcessId,
+            originAgentName = checked.originAgentName,
+            expiresAt = now + checked.effectiveTtl,
             createdAt = now,
-            owner = registration.owner,
+            owner = checked.owner,
         )
     }
 
-    /** The shared gate [DispatchTargetGate.check] over the origin's live registration, [resumeParam] validated first. */
+    /** The shared gate [DispatchTargetGate.check] over the origin's live registration, [ContinuationRegistration.resumeParam] validated first. */
     private suspend fun checkRegistration(
-        originProcessId: Int,
-        target: String,
-        resumeParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
+        registration: ContinuationRegistration,
     ): Registration {
-        val registration = questionsService.liveRegistration(originProcessId)
-        validatePayloadParam(resumeParam, "resumeParam", params)
-        val effectiveTtl = ttlSec ?: tuning.dispatch.defaultTtlSec
-        val owner = targetGate.check(originProcessId, registration.agentName, target, resumeParam, params, effectiveTtl, "Continuation")
-        return Registration(registration.agentName, owner, effectiveTtl)
+        val live = questionsService.liveRegistration(registration.originProcessId)
+        validatePayloadParam(registration.resumeParam, "resumeParam", registration.params)
+        val effectiveTtl = registration.ttlSec ?: tuning.dispatch.defaultTtlSec
+        val owner =
+            targetGate
+                .check(
+                    DispatchRegistration(
+                        originProcessId = registration.originProcessId,
+                        agent = registration.target,
+                        answerParam = registration.resumeParam,
+                        params = registration.params,
+                        ttlSec = effectiveTtl,
+                    ),
+                    originAgentName = live.agentName,
+                    effectiveTtl = effectiveTtl,
+                    label = "Continuation",
+                ).owner
+        return Registration(live.agentName, owner, effectiveTtl)
     }
 }

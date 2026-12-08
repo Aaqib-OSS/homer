@@ -3,6 +3,7 @@ package homer.app.services
 import homer.app.infra.runTool
 import homer.app.infra.toolError
 import homer.app.infra.toolResult
+import homer.app.models.DispatchRegistration
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
@@ -79,12 +80,15 @@ internal suspend fun askAndDispatchGroup(
         val ttlSec = args.ttlSecArg()
         val result =
             dispatchGroupService.create(
-                originProcessId = processId,
+                registration =
+                    DispatchRegistration(
+                        originProcessId = processId,
+                        agent = agent,
+                        answerParam = answerParam,
+                        params = params,
+                        ttlSec = ttlSec,
+                    ),
                 questions = questions,
-                agent = agent,
-                answerParam = answerParam,
-                params = params,
-                ttlSec = ttlSec,
             )
         CallToolResult(
             content =

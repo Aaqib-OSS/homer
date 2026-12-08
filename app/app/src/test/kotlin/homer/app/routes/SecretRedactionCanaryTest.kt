@@ -13,6 +13,7 @@ import homer.app.infra.WorkspaceConfigFactory
 import homer.app.models.Agent
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.LangfuseConfig
 import homer.app.models.LockStrategy
 import homer.app.models.McpServerConfig
@@ -26,6 +27,7 @@ import homer.app.models.Server
 import homer.app.models.TagValidation
 import homer.app.models.TokenConfig
 import homer.app.services.AgentsService
+import homer.app.services.ContinuationRegistration
 import homer.app.services.ContinuationService
 import homer.app.services.DispatchRecordService
 import homer.app.services.ProcessEvent
@@ -357,19 +359,37 @@ class SecretRedactionCanaryTest {
         val dispatch =
             app
                 .get<DispatchRecordService>()
-                .create(watched, "Pick?", emptyList(), CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null)
+                .create(
+                    DispatchRegistration(watched, CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null),
+                    "Pick?",
+                    emptyList(),
+                )
         // A dispatch-bound answer that becomes the target's `secret: true` input: the questions list must
         // serve it masked, or the canary reaches the sweep through this row (ADR-0052).
         val answered =
             app
                 .get<DispatchRecordService>()
-                .create(watched, "Which token?", emptyList(), CANARY_AGENT, "canary", emptyMap(), null)
+                .create(
+                    DispatchRegistration(watched, CANARY_AGENT, "canary", emptyMap(), null),
+                    "Which token?",
+                    emptyList(),
+                )
         questions.answer(answered.questionId, secretCanary)
         val watchedToo = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))
         val continuation =
             app
                 .get<ContinuationService>()
-                .create(watched, watchedToo, CANARY_AGENT, mapOf("canary" to secretCanary), "result", null, null)
+                .create(
+                    ContinuationRegistration(
+                        watched,
+                        CANARY_AGENT,
+                        mapOf("canary" to secretCanary),
+                        "result",
+                        null,
+                    ),
+                    watchedToo,
+                    null,
+                )
         return Canary(processId, watched, question.id, dispatch.dispatchId, continuation, answered.questionId, callbackToken)
     }
 

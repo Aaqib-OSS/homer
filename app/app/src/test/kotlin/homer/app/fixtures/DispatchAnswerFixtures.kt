@@ -2,6 +2,7 @@ package homer.app.fixtures
 
 import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.Param
 import homer.app.models.ParamSource
 import homer.app.services.AgentsService
@@ -80,16 +81,17 @@ internal class DispatchAnswerFixture(
                                 agentsService = agents,
                                 inputResolver = mockk(relaxed = true),
                             ).create(
-                                7,
+                                DispatchRegistration(7, "handler", "answer", emptyMap(), null),
                                 listOf(DispatchGroupService.QuestionSpec("Proceed?")),
-                                "handler",
-                                "answer",
-                                emptyMap(),
-                                null,
                             )
                     created.dispatchId to created.questionIds.single()
                 } else {
-                    val created = dispatchRecords.create(7, "Proceed?", emptyList(), "handler", "answer", emptyMap(), null)
+                    val created =
+                        dispatchRecords.create(
+                            DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                            "Proceed?",
+                            emptyList(),
+                        )
                     created.dispatchId to created.questionId
                 }
             }

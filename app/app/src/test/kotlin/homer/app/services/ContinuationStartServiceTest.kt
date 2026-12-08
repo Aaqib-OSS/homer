@@ -14,6 +14,7 @@ import homer.app.models.SrcType
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.match
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.CancellationException
@@ -61,15 +62,15 @@ class ContinuationStartServiceTest {
             val response = starts.startWithContinuation(7, runRequest(continueAgent = null))
 
             assertEquals(CreateRunResponse(processId = 42), response)
-            coVerify(exactly = 0) { continuations.validate(any(), any(), any(), any(), any()) }
-            coVerify(exactly = 0) { continuations.create(any(), any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { continuations.validate(any()) }
+            coVerify(exactly = 0) { continuations.create(any(), any(), any()) }
         }
 
     @Test
     fun `a continuation run is validated before the sub starts, and the started sub is what gets registered`() =
         runTest {
             coEvery { dispatchService.dispatchNow(7, "sub", mapOf("subParam" to "1")) } returns 42
-            coEvery { continuations.create(any(), any(), any(), any(), any(), any(), any()) } returns 5
+            coEvery { continuations.create(any(), any(), any()) } returns 5
 
             val response =
                 starts.startWithContinuation(
@@ -84,16 +85,24 @@ class ContinuationStartServiceTest {
 
             assertEquals(CreateRunResponse(processId = 42, continuationId = 5), response)
             coVerifyOrder {
-                continuations.validate(7, "h", "HMR_LG_RESUME", any(), 60)
+                continuations.validate(
+                    match {
+                        it.originProcessId == 7 && it.target == "h" &&
+                            it.resumeParam == "HMR_LG_RESUME" && it.ttlSec == 60
+                    },
+                )
                 dispatchService.dispatchNow(7, "sub", mapOf("subParam" to "1"))
             }
-            val params = slot<Map<String, String>>()
+            val registration = slot<ContinuationRegistration>()
             val transformer = slot<ResultEnvParam>()
             coVerify {
-                continuations.create(7, 42, "h", capture(params), "HMR_LG_RESUME", capture(transformer), 60)
+                continuations.create(capture(registration), 42, capture(transformer))
             }
             // The thread id rides with continueParams to the resumed parent, not to the sub.
-            assertEquals(mapOf(EnvConstants.LG_THREAD to "thread-9", "K" to "v"), params.captured)
+            assertEquals(
+                mapOf(EnvConstants.LG_THREAD to "thread-9", "K" to "v"),
+                registration.captured.params,
+            )
             assertEquals(
                 ResultEnvParam(SrcType.STD_OUT, "HMR_LG_RESUME", ResultTransformer.JsonPath("$.result")),
                 transformer.captured,
@@ -103,7 +112,7 @@ class ContinuationStartServiceTest {
     @Test
     fun `a refused continuation starts no sub`() =
         runTest {
-            coEvery { continuations.validate(any(), any(), any(), any(), any()) } throws
+            coEvery { continuations.validate(any()) } throws
                 ValidationException("ttlSec must be > 0; got 0", "ttlSec")
 
             assertFailsWith<ValidationException> { starts.startWithContinuation(7, runRequest(ttlSec = 0)) }
@@ -115,7 +124,7 @@ class ContinuationStartServiceTest {
     fun `a refused registration kills the sub that was already started`() =
         runTest {
             coEvery { dispatchService.dispatchNow(7, "sub", any()) } returns 42
-            coEvery { continuations.create(any(), any(), any(), any(), any(), any(), any()) } throws
+            coEvery { continuations.create(any(), any(), any()) } throws
                 TooManyPendingContinuationsException(1)
 
             assertFailsWith<TooManyPendingContinuationsException> { starts.startWithContinuation(7, runRequest()) }
@@ -129,7 +138,7 @@ class ContinuationStartServiceTest {
     fun `a cancelled request kills the sub that was already started`() =
         runTest {
             coEvery { dispatchService.dispatchNow(7, "sub", any()) } returns 42
-            coEvery { continuations.create(any(), any(), any(), any(), any(), any(), any()) } throws
+            coEvery { continuations.create(any(), any(), any()) } throws
                 CancellationException("client went away")
 
             assertFailsWith<CancellationException> { starts.startWithContinuation(7, runRequest()) }
@@ -142,7 +151,7 @@ class ContinuationStartServiceTest {
         runTest {
             coEvery { dispatchService.dispatchNow(7, "a", any()) } returns 10
             coEvery { dispatchService.dispatchNow(7, "b", any()) } returns 11
-            coEvery { continuations.createJoin(any(), any(), any(), any(), any(), any()) } returns 12
+            coEvery { continuations.createJoin(any(), any()) } returns 12
 
             val response =
                 starts.startJoin(
@@ -155,13 +164,18 @@ class ContinuationStartServiceTest {
 
             assertEquals(CreateJoinResponse(processIds = listOf(10, 11), continuationId = 12), response)
             coVerifyOrder {
-                continuations.validateJoin(7, "h", listOf("a", "b"), any(), any(), any())
+                continuations.validateJoin(
+                    match { it.originProcessId == 7 && it.target == "h" },
+                    listOf("a", "b"),
+                )
                 dispatchService.validateDispatchNow(7, "a", any())
                 dispatchService.validateDispatchNow(7, "b", any())
                 dispatchService.dispatchNow(7, "a", any())
             }
             val watches = slot<List<JoinWatch>>()
-            coVerify { continuations.createJoin(7, capture(watches), "h", any(), any(), any()) }
+            coVerify {
+                continuations.createJoin(match { it.originProcessId == 7 && it.target == "h" }, capture(watches))
+            }
             assertEquals(
                 listOf(
                     JoinWatch(watchedProcessId = 10, interruptId = "i1"),

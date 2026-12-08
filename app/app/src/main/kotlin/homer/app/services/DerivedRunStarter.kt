@@ -55,13 +55,21 @@ internal class DerivedRunStarter(
     }
 
     /**
+     * The origin a claimed dispatch or continuation row names, with the lazy row read a fire needs.
+     * Built here so [processManager] stays the one place the read comes from.
+     */
+    fun originRun(
+        id: Int,
+        agentName: String,
+        owner: String?,
+    ): OriginRun = OriginRun(id, agentName, owner) { processManager.getProcessInfo(id) }
+
+    /**
      * Starts a run for a claimed dispatch or continuation: [agent] with [params] and the [payloadParam]→
-     * [payload] pair merged over the origin run's stored inputs. [label] prefixes the inheritance warning.
+     * [payload] pair merged over [origin]'s stored inputs. [label] prefixes the inheritance warning.
      */
     suspend fun startInheriting(
-        originProcessId: Int,
-        originAgentName: String,
-        owner: String?,
+        origin: OriginRun,
         agent: Agent,
         params: Map<String, String>,
         payloadParam: String,
@@ -72,19 +80,18 @@ internal class DerivedRunStarter(
     ): Int {
         // With `inheritInputs`, the origin run's stored inputs ride under the params, so a resumed
         // segment keeps its lock-key subject and fromInputs tags. See ADR-0101.
-        val inherited =
-            inheritedOriginInputs({ processManager.getProcessInfo(originProcessId) }, originAgentName, owner, agent, label, logger)
+        val inherited = inheritedOriginInputs(origin, agent, label, logger)
         val inputParams = inherited.params + params + (payloadParam to payload())
         return agentRunStarter.start(
             RunStartRequest(
                 agent = agent,
                 invocationChain = emptyList(),
                 source = source,
-                owner = owner,
-                parentProcessId = originProcessId,
+                owner = origin.owner,
+                parentProcessId = origin.id,
                 // The root is gated on the owner's visibility: a foreign flow-root id reaches no
                 // row, env or span (CWE-200, ADR-0058).
-                rootProcessId = processManager.visibleOriginRootProcessId(originProcessId, owner, authorizer),
+                rootProcessId = processManager.visibleOriginRootProcessId(origin.id, origin.owner, authorizer),
                 resolveInputs = {
                     // Stored inherited values are already transformed — validate, never re-transform.
                     agentInputResolver.resolveFromParams(

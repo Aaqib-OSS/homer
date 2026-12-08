@@ -47,6 +47,13 @@ class ContinuationRegistrationGateTest {
         ContinuationTuning(config, { 1000L }),
     )
 
+    private fun registration(
+        target: String = "h",
+        params: Map<String, String> = emptyMap(),
+        resumeParam: String = "resume",
+        ttlSec: Int? = null,
+    ) = ContinuationRegistration(7, target, params, resumeParam, ttlSec)
+
     /**
      * A live origin registered as `asker`, with [origin] as the row the shared gate reads, and `h` as an
      * authorized, dispatchable target.
@@ -67,7 +74,7 @@ class ContinuationRegistrationGateTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = true)
 
             assertFailsWith<QuestionsClosedForProcessException> {
-                gate().check(7, "h", "resume", emptyMap(), null)
+                gate().check(registration())
             }
         }
 
@@ -79,7 +86,7 @@ class ContinuationRegistrationGateTest {
             every { authorizer.canDispatchHop(null, "asker", "h") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                gate().check(7, "h", "resume", emptyMap(), null)
+                gate().check(registration())
             }
         }
 
@@ -89,7 +96,7 @@ class ContinuationRegistrationGateTest {
             registered(target.copy(dispatch = null))
 
             assertFailsWith<AgentNotDispatchableException> {
-                gate().check(7, "h", "resume", emptyMap(), null)
+                gate().check(registration())
             }
         }
 
@@ -102,7 +109,7 @@ class ContinuationRegistrationGateTest {
 
             val refused =
                 assertFailsWith<ValidationException> {
-                    gate(AgentInputResolver()).check(7, "h", "resume", mapOf("other" to "x"), null)
+                    gate(AgentInputResolver()).check(registration(params = mapOf("other" to "x")))
                 }
             assertEquals("params", refused.field)
         }
@@ -112,12 +119,12 @@ class ContinuationRegistrationGateTest {
         runTest {
             registered()
 
-            val zero = assertFailsWith<ValidationException> { gate().check(7, "h", "resume", emptyMap(), 0) }
+            val zero = assertFailsWith<ValidationException> { gate().check(registration(ttlSec = 0)) }
             assertEquals("ttlSec", zero.field)
 
             // No caller ttl falls back to the configured default, which is positive.
-            gate().check(7, "h", "resume", emptyMap(), null)
-            gate().check(7, "h", "resume", emptyMap(), 1)
+            gate().check(registration())
+            gate().check(registration(ttlSec = 1))
         }
 
     @Test
@@ -125,14 +132,14 @@ class ContinuationRegistrationGateTest {
         runTest {
             registered()
 
-            val empty = assertFailsWith<ValidationException> { gate().validateJoin(7, "h", emptyList(), "resume", emptyMap(), null) }
+            val empty = assertFailsWith<ValidationException> { gate().validateJoin(registration(), emptyList()) }
             assertEquals("subs", empty.field)
 
             val over =
                 assertFailsWith<ValidationException> {
                     gate(
                         config = DispatchConfig(maxJoinSubs = 2),
-                    ).validateJoin(7, "h", listOf("h", "h", "h"), "resume", emptyMap(), null)
+                    ).validateJoin(registration(), listOf("h", "h", "h"))
                 }
             assertEquals("subs", over.field)
         }
@@ -146,7 +153,7 @@ class ContinuationRegistrationGateTest {
             every { authorizer.canDispatchHop(null, "asker", "other") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                gate().validateJoin(7, "h", listOf("h", "other"), "resume", emptyMap(), null)
+                gate().validateJoin(registration(), listOf("h", "other"))
             }
         }
 
@@ -161,13 +168,8 @@ class ContinuationRegistrationGateTest {
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns true
 
             val row =
-                gate(config = DispatchConfig(defaultTtlSec = 60)).pendingContinuation(
-                    originProcessId = 7,
-                    target = "h",
-                    params = emptyMap(),
-                    resumeParam = "resume",
-                    ttlSec = null,
-                )
+                gate(config = DispatchConfig(defaultTtlSec = 60))
+                    .pendingContinuation(registration())
 
             assertEquals(setOf("API_TOKEN"), row.secretInputKeys)
             assertEquals(setOf("token"), row.secretParamNames)

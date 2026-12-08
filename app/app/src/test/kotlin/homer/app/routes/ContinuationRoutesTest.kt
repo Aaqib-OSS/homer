@@ -23,6 +23,7 @@ import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.ContinuationKind
+import homer.app.services.ContinuationRegistration
 import homer.app.services.ContinuationStartService
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
@@ -465,7 +466,13 @@ class ContinuationRoutesTest {
 
     /** Fills the single PENDING slot of a `maxPending = 1` harness. */
     private fun Harness.fillPendingCap() =
-        runBlocking { continuations.create(7, workingProcess(), "handler", emptyMap(), "HMR_LG_RESUME", null, null) }
+        runBlocking {
+            continuations.create(
+                ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null),
+                workingProcess(),
+                null,
+            )
+        }
 
     @Test
     fun `callback runs whose continuation hits the pending cap kills the started sub`() =
@@ -603,7 +610,7 @@ class ContinuationRoutesTest {
             val created =
                 runBlocking {
                     h.questions.registerProcess(7, "asker")
-                    h.continuations.create(7, watched, "handler", emptyMap(), "HMR_LG_RESUME", null, null)
+                    h.continuations.create(ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null), watched, null)
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions
@@ -632,7 +639,7 @@ class ContinuationRoutesTest {
             val watched = h.workingProcess()
             runBlocking {
                 h.questions.registerProcess(7, "asker")
-                h.continuations.create(7, watched, "handler", emptyMap(), "HMR_LG_RESUME", null, null)
+                h.continuations.create(ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null), watched, null)
             }
             mountApiV1Routes {
                 every { questionsService } returns h.questions
@@ -672,7 +679,7 @@ class ContinuationRoutesTest {
             val created =
                 runBlocking {
                     h.questions.registerProcess(7, "asker")
-                    h.continuations.create(7, watched, "handler", emptyMap(), "HMR_LG_RESUME", null, null)
+                    h.continuations.create(ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null), watched, null)
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions
@@ -693,7 +700,7 @@ class ContinuationRoutesTest {
             val ids =
                 runBlocking {
                     h.questions.registerProcess(7, "asker")
-                    (1..3).map { h.continuations.create(7, watched, "handler", emptyMap(), "HMR_LG_RESUME", null, null) }
+                    (1..3).map { h.continuations.create(ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null), watched, null) }
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions

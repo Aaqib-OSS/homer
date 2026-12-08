@@ -75,6 +75,23 @@ data class Continuation(
 internal const val RESULT_TRANSFORM_MAX_BYTES = 4L * 1024 * 1024
 
 /**
+ * The create request a single and a join continuation share: the origin run and the target agent's
+ * [resumeParam] and [params] and the TTL the registration carries. Built once per request.
+ */
+internal data class ContinuationRegistration(
+    val originProcessId: Int,
+    val target: String,
+    val params: Map<String, String>,
+    val resumeParam: String,
+    val ttlSec: Int?,
+) {
+    // Param values can be secret: keys only (ADR-0047 rule 7).
+    override fun toString() =
+        "ContinuationRegistration(originProcessId=$originProcessId, target=$target, " +
+            "paramKeys=${params.keys}, resumeParam=$resumeParam, ttlSec=$ttlSec)"
+}
+
+/**
  * Completion continuations: the repository-facing owner of the row primitives (ADR-0023) — the
  * registration gates and the ADR-0052 snapshot are [ContinuationRegistrationGate], the fire itself
  * [ContinuationFireService], and the start path [ContinuationStartService]. ADR-0023, ADR-0026.
@@ -92,37 +109,29 @@ internal class ContinuationService(
      * sub first must call it, so a 4xx leaves no untracked run. See ADR-0023, ADR-0026, ADR-0039.
      */
     suspend fun validate(
-        originProcessId: Int,
-        target: String,
-        resumeParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
+        registration: ContinuationRegistration,
     ) {
-        gate.check(originProcessId, target, resumeParam, params, ttlSec)
+        gate.check(registration)
     }
 
     suspend fun create(
-        originProcessId: Int,
+        registration: ContinuationRegistration,
         watchedProcessId: Int,
-        target: String,
-        params: Map<String, String>,
-        resumeParam: String,
         resultTransformer: ResultEnvParam?,
-        ttlSec: Int?,
     ): Int {
         val continuation =
             gate
-                .pendingContinuation(originProcessId, target, params, resumeParam, ttlSec)
+                .pendingContinuation(registration)
                 .copy(watchedProcessId = watchedProcessId, resultTransformer = resultTransformer)
         val id =
             repository.create(continuation, tuning.dispatch.maxPending)
                 ?: throw TooManyPendingContinuationsException(tuning.dispatch.maxPending)
         logger.info(
             "Process {} registered continuation {} watching process {} -> agent '{}'",
-            originProcessId,
+            registration.originProcessId,
             id,
             watchedProcessId,
-            target,
+            registration.target,
         )
         // The watched run may have ended before this insert, unseen by its terminal hook: fire it here.
         // The claim CAS keeps it exactly-once. See ADR-0023.
@@ -135,47 +144,33 @@ internal class ContinuationService(
 
     /** [ContinuationRegistrationGate.validateJoin] over this origin's row; a caller starting subs calls it first. */
     suspend fun validateJoin(
-        originProcessId: Int,
-        target: String,
+        registration: ContinuationRegistration,
         subAgents: List<String>,
-        resumeParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
     ): Unit =
-        gate.validateJoin(
-            originProcessId,
-            target,
-            subAgents,
-            resumeParam,
-            params,
-            ttlSec,
-        )
+        gate.validateJoin(registration, subAgents)
 
     /**
-     * Registers a JOIN over the started subs in [watches], resuming [target] once the last ends. Re-validates
-     * only the continuation's own inputs, and fires at once if every sub already ended. See ADR-0026.
+     * Registers a JOIN over the started subs in [watches], resuming [ContinuationRegistration.target] once
+     * the last ends. Re-validates only the continuation's own inputs, and fires at once if every sub
+     * already ended. See ADR-0026.
      */
     suspend fun createJoin(
-        originProcessId: Int,
+        registration: ContinuationRegistration,
         watches: List<JoinWatch>,
-        target: String,
-        params: Map<String, String>,
-        resumeParam: String,
-        ttlSec: Int?,
     ): Int {
         val continuation =
             gate
-                .pendingContinuation(originProcessId, target, params, resumeParam, ttlSec)
+                .pendingContinuation(registration)
                 .copy(kind = ContinuationKind.JOIN, watches = watches)
         val id =
             repository.createJoin(continuation, watches, tuning.dispatch.maxPending)
                 ?: throw TooManyPendingContinuationsException(tuning.dispatch.maxPending)
         logger.info(
             "Process {} registered join continuation {} watching {} process(es) -> agent '{}'",
-            originProcessId,
+            registration.originProcessId,
             id,
             watches.size,
-            target,
+            registration.target,
         )
         // Every sub may have ended before this insert, unseen by their hooks: fire it here. The claim
         // CAS keeps it exactly-once. See ADR-0026.

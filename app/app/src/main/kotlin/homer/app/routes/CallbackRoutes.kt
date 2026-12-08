@@ -19,6 +19,7 @@ import homer.app.models.CreateJoinRequest
 import homer.app.models.CreateRunRequest
 import homer.app.models.DeclareTagRequest
 import homer.app.models.DeclareTagResponse
+import homer.app.models.DispatchRegistration
 import homer.app.models.ErrorResponse
 import homer.app.models.ResultEnvParam
 import homer.app.models.TagValidation
@@ -170,13 +171,16 @@ private fun Route.callbackDispatchRoutes(deps: CallbackDeps) {
                     )
                 val result =
                     dispatchRecordService.create(
-                        originProcessId = processId,
+                        registration =
+                            DispatchRegistration(
+                                originProcessId = processId,
+                                agent = request.agent,
+                                answerParam = request.answerParam,
+                                params = request.params,
+                                ttlSec = request.ttlSec,
+                            ),
                         text = request.text,
                         options = request.options,
-                        agent = request.agent,
-                        answerParam = request.answerParam,
-                        params = request.params,
-                        ttlSec = request.ttlSec,
                     )
                 call.respond(CreateDispatchResponse(result.dispatchId, result.questionId))
             }
@@ -199,12 +203,15 @@ private fun Route.callbackDispatchGroupRoutes(deps: CallbackDeps) {
                     )
                 val result =
                     dispatchGroupService.create(
-                        originProcessId = processId,
+                        registration =
+                            DispatchRegistration(
+                                originProcessId = processId,
+                                agent = request.agent,
+                                answerParam = request.answerParam,
+                                params = request.params,
+                                ttlSec = request.ttlSec,
+                            ),
                         questions = request.questions.map { DispatchGroupService.QuestionSpec(it.text, it.options) },
-                        agent = request.agent,
-                        answerParam = request.answerParam,
-                        params = request.params,
-                        ttlSec = request.ttlSec,
                     )
                 call.respond(CreateDispatchGroupResponse(result.dispatchId, result.questionIds))
             }

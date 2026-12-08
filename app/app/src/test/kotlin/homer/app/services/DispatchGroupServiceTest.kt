@@ -14,6 +14,7 @@ import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
 import homer.app.models.Command
 import homer.app.models.DispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.Param
 import homer.app.models.ProcessInfo
 import homer.app.models.QuestionsConfig
@@ -84,7 +85,7 @@ class DispatchGroupServiceTest {
         answerParam: String = "answer",
         params: Map<String, String> = emptyMap(),
         ttlSec: Int? = null,
-    ) = svc.create(7, specs, "h", answerParam, params, ttlSec)
+    ) = svc.create(DispatchRegistration(7, "h", answerParam, params, ttlSec), specs)
 
     // ── create: the size bounds, checked before any other work ────────────────────────
 

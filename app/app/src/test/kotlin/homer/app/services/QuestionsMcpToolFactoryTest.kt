@@ -10,6 +10,7 @@ import homer.app.fixtures.passthroughDispatchRecordService
 import homer.app.models.NewRunRecord
 import homer.app.models.QuestionsConfig
 import homer.app.models.RunMessagesConfig
+import homer.app.models.DispatchRegistration
 import homer.app.services.persistence.RunMessagesRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -467,7 +468,11 @@ class QuestionsMcpToolFactoryTest {
         runTest {
             val dispatchRecordService = mockk<DispatchRecordService>()
             coEvery {
-                dispatchRecordService.create(5, "q", emptyList(), "handler", "reply", mapOf("p1" to "v1"), null)
+                dispatchRecordService.create(
+                    DispatchRegistration(5, "handler", "reply", mapOf("p1" to "v1"), null),
+                    "q",
+                    emptyList(),
+                )
             } returns DispatchRecordService.CreateResult(dispatchId = 11, questionId = "qid-1")
             val factory = factory(service(), dispatchRecordService = dispatchRecordService)
 
