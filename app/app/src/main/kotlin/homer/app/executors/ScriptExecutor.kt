@@ -1,7 +1,6 @@
 package homer.app.executors
 
 import homer.app.SpanAttributes
-import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.models.Command
@@ -32,7 +31,7 @@ class ScriptExecutor(
                     env = context.workspace.config.env,
                     interruptGrace = context.interruptGrace,
                 ),
-                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
+                context.execOutput(span),
             )
 
         span.setOutputValue(context, fileOperations, redactor)

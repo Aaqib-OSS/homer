@@ -3,6 +3,7 @@ package homer.app.executors.llm
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.EnvConstants
+import homer.app.SpanAttributes
 import homer.app.config.ExecutionConfig
 import homer.app.exceptions.ClaudeCliVersionMismatchException
 import homer.app.exceptions.CommandExecutionException
@@ -22,6 +23,7 @@ import homer.app.models.ClaudeCmdOptions
 import homer.app.models.Command
 import homer.app.models.CommandResult
 import homer.app.models.CostSource
+import homer.app.models.ExecLoss
 import homer.app.models.FALLBACK_REASON_SESSION_FIGURE_PENDING
 import homer.app.models.LlmAccounting
 import homer.app.models.LlmEscalation
@@ -42,6 +44,8 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.api.trace.SpanContext
 import io.opentelemetry.api.trace.TraceFlags
@@ -203,6 +207,24 @@ class LlmHarnessExecutorTest {
                     any(),
                 )
             }
+        }
+
+    @Test
+    fun `a lost exec channel the shell reports lands on the attempt's step span`() =
+        runTest {
+            // The runner reports the loss through the sink the executor hands its shell call; the
+            // attempt's step span is where the diagnostics end up (ADR-0103).
+            val event = slot<Attributes>()
+            val output = slot<ExecOutput>()
+            coEvery { context.shell.cmd(any(), capture(output)) } answers {
+                output.captured.execLoss.record(ExecLoss(kind = "failure_status_no_exit", closeCode = 1006))
+                TestFixtures.mockCommandResult(exitCode = 0, stdOut = stdOut, stdErr = stdErr)
+            }
+
+            executor.execute(claude(), context, span)
+
+            verify { span.addEvent(SpanAttributes.EXEC_LOSS_EVENT, capture(event)) }
+            assertEquals("failure_status_no_exit", event.captured.get(AttributeKey.stringKey(SpanAttributes.EXEC_LOSS_KIND)))
         }
 
     // ========== retry ==========

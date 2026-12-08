@@ -8,6 +8,7 @@ import homer.app.infra.ExecRequest
 import homer.app.infra.KillCause
 import homer.app.infra.ShellExecutor
 import homer.app.models.CommandResult
+import homer.app.models.ExecLoss
 import homer.app.models.PodTermination
 import homer.app.runners.RemoteEnvFile
 import homer.app.runners.RemoteShell
@@ -99,7 +100,7 @@ class KubernetesShellExecutor(
         var timeout = request.timeout
         var reexecs = 0
         while (true) {
-            uploadEnvFile(envFile)
+            uploadEnvFile(envFile, request.env, output)
             val claim = if (settings.retryUnstartedExec) podControl.claimFor(request.env) else null
             val attempt = launch(request.command, envFile?.path, pgidFile, claim)
             try {
@@ -107,14 +108,16 @@ class KubernetesShellExecutor(
                 recordFinishedClaim(attempt)
                 return result
             } catch (lost: UnstartedExecLost) {
+                // Recorded whichever way this ends: the re-exec runs the argv the lost attempt never did (ADR-0103).
+                val loss = lossOf(lost.ending, request.env, output)
                 if (reexecs >= MAX_REEXECS_PER_STEP || reexecsUsed >= MAX_UNSTARTED_REEXECS_PER_SESSION) {
-                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
+                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH, loss)
                 }
                 val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
                 // A re-exec without the time for one exit poll can only die as a timeout, with the
                 // pod-wide kill the claim just disproved; fail it as the loss it is (ADR-0103 amendment).
                 if (remaining < PodExitWait.POLL_INTERVAL_MS) {
-                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH)
+                    lostChannelFailure(lost.lostCause, request.env, lost.snap, launched = false, lead = LOST_BEFORE_LAUNCH, loss)
                 }
                 reexecs++
                 reexecsUsed++
@@ -145,7 +148,11 @@ class KubernetesShellExecutor(
      * attempt writes the same bytes, bounded to [ENV_UPLOAD_ATTEMPTS] attempts (ADR-0103 amendment); the warnings name
      * the directory, never the file's content (ADR-0047 rule 7).
      */
-    private suspend fun uploadEnvFile(envFile: RemoteEnvFile?) {
+    private suspend fun uploadEnvFile(
+        envFile: RemoteEnvFile?,
+        env: Map<String, String>,
+        output: ExecOutput,
+    ) {
         if (envFile == null) return
         var attempt = 0
         while (true) {
@@ -153,6 +160,7 @@ class KubernetesShellExecutor(
                 sync.writePrivateFile(envFile.path, envFile.content)
                 return
             } catch (e: LostTransferChannelException) {
+                lossOf(e.ending, env, output)
                 attempt++
                 if (attempt >= ENV_UPLOAD_ATTEMPTS) {
                     throw LostTransferChannelException(
@@ -191,24 +199,6 @@ class KubernetesShellExecutor(
         return Launch(argv, command.first(), pgidFile, claim)
     }
 
-    /**
-     * One exec's [argv] and the step's own [executable], which a step error names instead of the launcher; [claim] is
-     * the claim its launcher takes, absent without the opt-in or when the argv needs no wrapper.
-     */
-    private class Launch(
-        val argv: List<String>,
-        val executable: String,
-        val pgidFile: String?,
-        val claim: String? = null,
-    )
-
-    /** A lost channel whose claim check proved the launcher never ran the argv, so the opt-in may re-exec it (ADR-0103). */
-    private class UnstartedExecLost(
-        val claim: String,
-        val lostCause: Throwable?,
-        val snap: PodDiagnostics.Snapshot,
-    ) : Exception()
-
     /** Runs [launch] on a new exec channel under [timeout], the cancellation and output-cap contract. */
     @Suppress("SuspendFunSwallowedCancellation") // aborts under NonCancellable and rethrows
     private suspend fun execInPod(
@@ -245,18 +235,11 @@ class KubernetesShellExecutor(
             }
 
             CommandResult(
-                exitCode = exitCodeOf(remote, launch, request.env),
+                exitCode = exitCodeOf(remote, launch, request.env, output),
                 stdOut = output.stdOut,
                 stdErr = output.stdErr,
             )
         }
-
-    /** An exec in flight: the [remote] process, the pumps copying its stdout then stderr, and the job feeding its stdin. */
-    private data class RunningExec(
-        val remote: Process,
-        val pumps: List<PodOutputPump>,
-        val stdInJob: Job?,
-    )
 
     /** Starts [launch]'s exec, then its stdout and stderr pumps and, when [request] has stdin, the job feeding it. */
     private fun CoroutineScope.startExec(
@@ -302,6 +285,7 @@ class KubernetesShellExecutor(
         remote: Process,
         launch: Launch,
         env: Map<String, String>,
+        output: ExecOutput,
     ): Int {
         val exit = runCatching { remote.exitValue() }
         // client-java returns, not throws, a negative value when the channel failed or closed without a status.
@@ -309,13 +293,15 @@ class KubernetesShellExecutor(
         if (code == 0) return 0
         failIfPodStopped(patient = code in SIGNAL_EXITS)
         if (code != null) return code
+        // Read before any destroy: the probe's first ending wins, so Homer's own close must come after it (ADR-0103).
+        val ending = remote.execEnding()
         val snap = PodDiagnostics.tryCollect(api, namespace, podName, EXEC_CHANNEL_LOST)
         val claim = launch.claim
         val check = claim?.let { podControl.claimCheck(it) }
         if (claim != null && check == PodProcessControl.CLAIM_UNTAKEN) {
             // The claim check created the claim, so a launcher still in flight exits 125 instead of running the argv.
             runCatching { remote.destroyForcibly() }
-            throw UnstartedExecLost(claim, exit.exceptionOrNull(), snap)
+            throw UnstartedExecLost(claim, exit.exceptionOrNull(), snap, ending)
         }
         killLeftoverAfterLostChannel(remote)
         val lead =
@@ -324,8 +310,22 @@ class KubernetesShellExecutor(
                 check == PodProcessControl.CLAIM_EXISTS -> LOST_COMMAND_RUNNING
                 else -> LOST_UNKNOWN
             }
-        lostChannelFailure(exit.exceptionOrNull(), env, snap, if (check == PodProcessControl.CLAIM_EXISTS) true else null, lead)
+        lostChannelFailure(
+            exit.exceptionOrNull(),
+            env,
+            snap,
+            if (check == PodProcessControl.CLAIM_EXISTS) true else null,
+            lead,
+            lossOf(ending, env, output),
+        )
     }
+
+    /** The loss [ending] describes, recorded on [output]'s sink and returned for the termination that carries it. */
+    private fun lossOf(
+        ending: ExecEnding?,
+        env: Map<String, String>,
+        output: ExecOutput,
+    ): ExecLoss? = ending?.toExecLoss(env)?.also(output.execLoss::record)
 
     /**
      * Fails the step for a channel lost on a live pod: [lead] is the case the message names, [launched] what the run's
@@ -337,9 +337,10 @@ class KubernetesShellExecutor(
         snap: PodDiagnostics.Snapshot,
         launched: Boolean?,
         lead: String,
+        loss: ExecLoss?,
     ): Nothing {
         val msg = channelLostMessage(cause, env, snap, lead)
-        onTermination(PodTermination(EXEC_CHANNEL_LOST, msg, launched))
+        onTermination(PodTermination(EXEC_CHANNEL_LOST, msg, launched, loss))
         throw PodFailedDuringExecutionException(EXEC_CHANNEL_LOST, msg, snap.events, null, channelLost = true)
     }
 
@@ -424,3 +425,29 @@ class KubernetesShellExecutor(
         private val logger = LoggerFactory.getLogger(KubernetesShellExecutor::class.java)
     }
 }
+
+/**
+ * One exec's [argv] and the step's own [executable], which a step error names instead of the launcher; [claim] is
+ * the claim its launcher takes, absent without the opt-in or when the argv needs no wrapper.
+ */
+private class Launch(
+    val argv: List<String>,
+    val executable: String,
+    val pgidFile: String?,
+    val claim: String? = null,
+)
+
+/** A lost channel whose claim check proved the launcher never ran the argv, so the opt-in may re-exec it (ADR-0103). */
+private class UnstartedExecLost(
+    val claim: String,
+    val lostCause: Throwable?,
+    val snap: PodDiagnostics.Snapshot,
+    val ending: ExecEnding?,
+) : Exception()
+
+/** An exec in flight: the [remote] process, the pumps copying its stdout then stderr, and the job feeding its stdin. */
+private data class RunningExec(
+    val remote: Process,
+    val pumps: List<PodOutputPump>,
+    val stdInJob: Job?,
+)

@@ -1,5 +1,7 @@
 package homer.app
 
+import homer.app.models.ExecLoss
+import homer.app.models.ExecLossStatus
 import homer.app.models.ExecutionInfo
 import homer.app.models.LangfuseConfig
 import homer.app.models.PodPhase
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The [toResponse] mappings of `ResponseMapping.kt`: the Langfuse trace deep link and the
@@ -170,6 +173,84 @@ class ResponseMappingTest {
         val stored = Json.decodeFromString(PodTermination.serializer(), """{"reason":"ExecChannelLost","message":"lost"}""")
         assertNull(stored.launched, "a state stored before the field existed is unknown, not false")
         assertEquals(true, Json.decodeFromString(PodTermination.serializer(), """{"reason":"r","message":"m","launched":true}""").launched)
+    }
+
+    @Test
+    fun `an ExecChannelLost termination's recorded exec loss survives the mapping to the response`() {
+        // The console reads the loss off this response, so a dropped pass-through would silently
+        // remove the diagnostics from every status response (ADR-0103).
+        val loss =
+            ExecLoss(
+                kind = "failure_status_no_exit",
+                closeCode = 1006,
+                closeReason = "gone",
+                status = ExecLossStatus("Failure", "InternalError", "boom", listOf("Cause: see ***")),
+                channelOpenMs = 12,
+                stdoutBytes = 3,
+                stderrBytes = 4,
+                stdinClosed = true,
+                stdinClosedBeforeEndMs = 5,
+            )
+        val mapped =
+            RunnerState(
+                alias = "k",
+                termination = PodTermination("ExecChannelLost", "lost", launched = true, execLoss = loss),
+            ).toResponse(type = "kubernetes", aliasVisible = true)
+
+        val termination = assertNotNull(mapped.termination)
+        assertEquals(loss, termination.execLoss)
+        assertEquals("failure_status_no_exit", termination.execLoss?.kind)
+        assertEquals(1006, termination.execLoss?.closeCode)
+        assertEquals(ExecLossStatus("Failure", "InternalError", "boom", listOf("Cause: see ***")), termination.execLoss?.status)
+    }
+
+    @Test
+    fun `a non-admin response keeps the exec loss's counts but none of its status text`() {
+        val loss =
+            ExecLoss(
+                kind = "failure_status_no_exit",
+                closeCode = 1006,
+                closeReason = "error dialing backend: dial tcp 10.0.0.1:10250",
+                status = ExecLossStatus("Failure", "InternalError", "dial tcp 10.0.0.1:10250", listOf("Cause: see 10.0.0.1")),
+                channelOpenMs = 12,
+                stdoutBytes = 3,
+                stderrBytes = 4,
+                stdinClosed = true,
+                stdinClosedBeforeEndMs = 5,
+            )
+        val mapped =
+            RunnerState(
+                alias = "k8s-prod-eu",
+                termination = PodTermination("ExecChannelLost", "lost", launched = true, execLoss = loss),
+            ).toResponse(type = "kubernetes", aliasVisible = false)
+
+        val termination = assertNotNull(mapped.termination)
+        assertNull(mapped.alias)
+        val recorded = assertNotNull(termination.execLoss)
+        assertEquals("failure_status_no_exit", recorded.kind)
+        // Only the close reason and the status frame are admin-only text; the numeric close
+        // code reaches every caller, so a non-admin can still tell how the channel ended.
+        assertEquals(1006, recorded.closeCode)
+        assertEquals("", recorded.closeReason, "the close reason can name a host, like the alias")
+        assertNull(recorded.status, "the status frame's text can name a host")
+        assertEquals(12, recorded.channelOpenMs)
+        assertEquals(3, recorded.stdoutBytes)
+        assertEquals(4, recorded.stderrBytes)
+        assertTrue(recorded.stdinClosed)
+        assertEquals(5, recorded.stdinClosedBeforeEndMs)
+    }
+
+    @Test
+    fun `a response termination with a recorded exec loss round-trips it whole`() {
+        val response =
+            PodTerminationResponse(
+                reason = "ExecChannelLost",
+                message = "lost",
+                launched = true,
+                execLoss = ExecLoss(kind = "client_closed", closeCode = 1000, closeReason = "bye"),
+            )
+
+        assertEquals(response, apiJson.decodeFromString(PodTerminationResponse.serializer(), apiJson.encodeToString(response)))
     }
 
     @Test

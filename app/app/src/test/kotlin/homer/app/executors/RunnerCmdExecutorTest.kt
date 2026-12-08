@@ -1,5 +1,6 @@
 package homer.app.executors
 
+import homer.app.SpanAttributes
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
@@ -9,6 +10,7 @@ import homer.app.infra.SecretRedactor
 import homer.app.infra.ShellExecutor
 import homer.app.models.Command
 import homer.app.models.CommandResult
+import homer.app.models.ExecLoss
 import homer.app.models.ExtraUploadSpec
 import homer.app.models.RunnerConfig
 import homer.app.models.RunnerFilter
@@ -29,6 +31,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.common.Attributes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
@@ -53,6 +57,7 @@ private class FakeShell(
     private val onCmd: suspend () -> Unit = {},
 ) : ShellExecutor {
     val invocations = mutableListOf<Pair<List<String>, String?>>()
+    val outputs = mutableListOf<ExecOutput>()
     var lastEnv: Map<String, String> = emptyMap()
     var lastTimeout: Duration? = null
     var lastInterruptGrace: Duration? = null
@@ -63,6 +68,7 @@ private class FakeShell(
         output: ExecOutput,
     ): CommandResult {
         invocations += request.command to request.stdIn
+        outputs += output
         lastEnv = request.env
         lastTimeout = request.timeout
         lastInterruptGrace = request.interruptGrace
@@ -840,5 +846,42 @@ class RunnerCmdExecutorTest {
         }
 
         assertEquals(0, activeSessions.size())
+    }
+
+    @Test
+    fun `a lost exec channel on the target shell lands on the step's span`(
+        @org.junit.jupiter.api.io.TempDir tmp: Path,
+    ) = runTest {
+        val shell = FakeShell(mutableListOf(0))
+        val session = FakeSession(shell)
+        val workdir = tmp.resolve("workdir").also { Files.createDirectories(it) }
+        val span = TestFixtures.mockSpan()
+        val event = slot<Attributes>()
+
+        executor(session, backgroundScope).execute(command(), context(workdir), span)
+        // The runner reports the loss through the sink the executor handed its shell call (ADR-0103).
+        val output = shell.outputs.single()
+        output.execLoss.record(ExecLoss(kind = "no_status_close", closeCode = 1006))
+
+        verify { span.addEvent(SpanAttributes.EXEC_LOSS_EVENT, capture(event)) }
+        assertEquals("no_status_close", event.captured.get(AttributeKey.stringKey(SpanAttributes.EXEC_LOSS_KIND)))
+    }
+
+    @Test
+    fun `a lost exec channel in a check lands on the step's span`(
+        @org.junit.jupiter.api.io.TempDir tmp: Path,
+    ) = runTest {
+        val shell = FakeShell(mutableListOf(0, 0))
+        val session = FakeSession(shell)
+        val workdir = tmp.resolve("workdir").also { Files.createDirectories(it) }
+        val span = TestFixtures.mockSpan()
+        val event = slot<Attributes>()
+
+        executor(session, backgroundScope).execute(command(check = listOf("which cargo")), context(workdir), span)
+        val checkOutput = shell.outputs.first()
+        checkOutput.execLoss.record(ExecLoss(kind = "failure_status_no_exit"))
+
+        verify { span.addEvent(SpanAttributes.EXEC_LOSS_EVENT, capture(event)) }
+        assertEquals("failure_status_no_exit", event.captured.get(AttributeKey.stringKey(SpanAttributes.EXEC_LOSS_KIND)))
     }
 }
