@@ -209,6 +209,7 @@ class ResponseMappingTest {
         val loss =
             ExecLoss(
                 kind = "failure_status_no_exit",
+                closeCode = 1006,
                 closeReason = "error dialing backend: dial tcp 10.0.0.1:10250",
                 status = ExecLossStatus("Failure", "InternalError", "dial tcp 10.0.0.1:10250", listOf("Cause: see 10.0.0.1")),
                 channelOpenMs = 12,
@@ -227,6 +228,9 @@ class ResponseMappingTest {
         assertNull(mapped.alias)
         val recorded = assertNotNull(termination.execLoss)
         assertEquals("failure_status_no_exit", recorded.kind)
+        // Only the close reason and the status frame are admin-only text; the numeric close
+        // code reaches every caller, so a non-admin can still tell how the channel ended.
+        assertEquals(1006, recorded.closeCode)
         assertEquals("", recorded.closeReason, "the close reason can name a host, like the alias")
         assertNull(recorded.status, "the status frame's text can name a host")
         assertEquals(12, recorded.channelOpenMs)
