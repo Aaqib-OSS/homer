@@ -2698,6 +2698,23 @@ runners:
 
 The same in JSON: `{"runners":{"k8s-dev":{"type":"kubernetes","image":"ubuntu:24.04","retryUnstartedExec":true}}}`.
 
+**What a loss recorded.** A lost channel's `runner.termination` also carries `execLoss`, which
+names which of the endings it was: `no_status_close` (the channel closed, or the websocket failed,
+with no `v1.Status` frame), `unparsable_status` (a status frame that does not parse),
+`failure_status_no_exit` (a status that carries no exit code, what current API servers report for a
+lost connection to the kubelet) or `client_closed` (Homer closed a channel that had not ended on
+its own). Alongside `kind` it carries the websocket close code, and the close reason and the
+`v1.Status` frame's own `status`, `reason`, `message` and `details.causes` to an `admin` caller —
+like the `alias`, that text can name a host — so every other caller gets the close code and the
+counts with `closeReason` empty and `status` `null` — plus the milliseconds the channel was open,
+the stdout and stderr bytes Homer read from it, and whether Homer closed its stdin and how long
+before the end. The step's `command_execution_N` span carries the same record: `homer.exec.loss_kind` for
+the ending, one `homer.exec.loss` event with every field, and each field as a `homer.exec.*`
+attribute. Every text field is redacted and one-lined first, so no env value and no exec URL
+reaches a span, a log or the status API (ADR-0047 rule 7). Recording the ending changes nothing
+else: every negative exit is still a loss, the leftover command is still killed pod-wide, and the
+step still fails `ExecChannelLost`.
+
 **A stalled API server.** Every non-streaming call the runner makes to the
 API server — creating, reading, patching and deleting pods and Jobs, listing
 them for the sweep, and the diagnostics reads — gives up after 30 s, so the

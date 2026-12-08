@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-12
-amended: 2026-11-20, 2026-12-07
+amended: 2026-11-20, 2026-12-07, 2026-12-08
 deciders: Lukáš Vlk
 consulted: ADR-0041, ADR-0043, ADR-0047, ADR-0100
 ---
@@ -90,6 +90,32 @@ the leftover command is killed pod-wide first, as decided above. A real exit cod
 - Bad: an exec that never started (its binary missing, say) also reports `ExecChannelLost` and runs
   the pod-wide kill. Its step fails either way; the kill reaches only the run's own earlier
   leftovers, since the pod is the run's own.
+
+### Amendment (2026-12-08): the three endings are recorded, not only collapsed
+
+The three endings above are no longer indistinguishable in the record. Homer opens the exec
+websocket itself — client-java's listener is handed neither the close code nor the status frame —
+and records which of them happened as `homer.exec.loss_kind` on the step's `command_execution_N`
+span: `no_status_close`, `unparsable_status`, `failure_status_no_exit` or `client_closed`. The same
+record rides the run's `runner.termination` as `execLoss`, with the close code and reason, the
+`v1.Status` frame the pod sent, the channel's open time, its stdout and stderr byte counts and
+whether Homer closed its stdin. Every text field is redacted and one-lined before it is stored, so
+no env value and no exec URL reaches a span, a log or the status API.
+
+This changes what is recorded, not what is decided: a negative exit value is still a lost channel,
+the leftover command is still killed pod-wide, and the step still fails `ExecChannelLost`. No
+reattach, retry or recovery path was added.
+
+The alternative rejected here was changing client-java instead of building the request in Homer:
+either upstreaming a listener seam that hands the caller the close code and the raw status frame,
+or forking the client. Upstreaming was rejected because the diagnostics are needed now and the
+seam would land on the client's own release schedule, outside Homer's control, if it was accepted
+at all. Forking was rejected because Homer would then own the client's whole SPDY and
+authentication behaviour to fix one observability gap. Building the exec request itself while
+keeping client-java's frame handler inverts that trade: the owned surface is the small, stable
+request format the kubelet answers, not the framing logic, and the pinned client still parses the
+status frame Homer captures on the way past. The accepted cost is that Homer tracks the client's
+exec request format across its upgrades.
 
 ## Amendment (2026-12-07): a loss before the command started is retried, opt-in
 

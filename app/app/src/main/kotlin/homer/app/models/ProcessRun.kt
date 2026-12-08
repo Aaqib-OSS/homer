@@ -176,6 +176,8 @@ data class PodTermination(
     // On ExecChannelLost with the unstarted-exec opt-in: false = Homer's claim won, so nothing ran;
     // true = the launcher's claim won; null = unknown, opt-in off, or a stop by Kubernetes. ADR-0103.
     val launched: Boolean? = null,
+    /** Why the channel ended without an exit status; null on every termination that recorded no loss (ADR-0103). */
+    val execLoss: ExecLoss? = null,
 )
 
 @Serializable

@@ -98,6 +98,8 @@ data class PodTerminationResponse(
     // Whether the command had started when the exec channel was lost; null when unknown or not
     // an ExecChannelLost loss. See ADR-0103.
     val launched: Boolean? = null,
+    /** Why the channel ended without an exit status; null when the termination recorded no loss. See ADR-0103. */
+    val execLoss: ExecLoss? = null,
 )
 
 @Serializable

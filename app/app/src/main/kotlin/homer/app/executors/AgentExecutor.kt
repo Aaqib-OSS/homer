@@ -176,7 +176,8 @@ class AgentExecutor(
 
         // A Skip records its own row and continues; an EvalError, like artifactNameFailure, is rethrown
         // inside runCommand's try, so it gets the standard telemetry and row.
-        val whenResult = evaluateWhen(workspace, command, session, plan.artifactIndex, executorFactory.fileOperations)
+        val whenResult =
+            evaluateWhen(workspace, command, session, plan.artifactIndex, executorFactory.fileOperations, commandSpan)
 
         if (whenResult is WhenEvaluator.Result.Skip) {
             return StepHandover(

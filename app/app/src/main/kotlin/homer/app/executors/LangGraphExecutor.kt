@@ -46,7 +46,7 @@ class LangGraphExecutor(
         val result =
             context.shell.cmd(
                 ExecRequest(command = argv, timeout = context.timeoutFor(command), env = env, interruptGrace = context.interruptGrace),
-                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
+                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr, execLoss = span.execLossSink()),
             )
 
         span.setOutputValue(context, fileOperations, redactor)

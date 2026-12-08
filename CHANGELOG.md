@@ -13,6 +13,7 @@
 - **Fixed: a Kubernetes step's env-file upload survives a lost exec channel** — The write is idempotent, so it is re-sent over up to three attempts instead of failing the step. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
 - **Added: `retryUnstartedExec` re-runs a Kubernetes command lost before it started** — Opt-in per runner; a loss proven to be before the command ran is re-exec'd, any other still kills pod-wide and fails. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
 - **Added: `runner.termination.launched` says whether the command had started** — `false` for a re-runnable loss, `true` when the command was running, `null` when the opt-in is off or the answer is unknown. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+- **Added: a lost Kubernetes exec channel records why it ended** — `runner.termination.execLoss` and the step's `homer.exec.loss_kind` carry the ending, the close code and reason, and the pod's `v1.Status`. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
 
 ### Console
 

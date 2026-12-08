@@ -19,6 +19,7 @@ import kotlin.time.Duration
 internal class LostTransferChannelException(
     message: String,
     cause: Throwable? = null,
+    val ending: ExecEnding? = null,
 ) : IllegalStateException(message, cause)
 
 /**
@@ -90,10 +91,12 @@ class KubernetesWorkspaceSync(
             val exited = proc.waitFor(STREAM_FAILURE_WAIT_SECONDS, TimeUnit.SECONDS)
             stderr.thread.join(2_000)
             val exit = if (exited) proc.exitValue() else null
+            // Read before the destroy: Homer closing a channel that had not ended is itself an ending (ADR-0103).
+            val ending = proc.execEnding()
             proc.destroyForcibly()
             val exitPart = if (exit == null) " (still running)" else " (${describeExit(exit)})"
             val message = "private file upload to '$dir' failed while streaming$exitPart: ${e.javaClass.simpleName}"
-            if (exit == null || isNoExitStatus(exit)) throw LostTransferChannelException(message, e)
+            if (exit == null || isNoExitStatus(exit)) throw LostTransferChannelException(message, e, ending)
             throw IllegalStateException(message, e)
         }
         awaitZeroExit(proc, stderr, "private file upload to '$dir'")
@@ -202,7 +205,11 @@ class KubernetesWorkspaceSync(
         if (exit == 0) return
         val message = "$what failed (${describeExit(exit)}): ${stderr.text}"
         // A negative exit is a channel that died, not a command that refused: only that is safe to re-send.
-        if (isNoExitStatus(exit)) throw LostTransferChannelException(message) else throw IllegalStateException(message)
+        if (isNoExitStatus(exit)) {
+            throw LostTransferChannelException(message, null, proc.execEnding())
+        } else {
+            throw IllegalStateException(message)
+        }
     }
 
     /** Renders an exit code for error messages, naming client-java's "no exit status" values. */
