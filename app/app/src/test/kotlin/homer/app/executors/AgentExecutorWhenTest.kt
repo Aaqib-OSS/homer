@@ -1,17 +1,21 @@
 package homer.app.executors
 
+import homer.app.SpanAttributes
 import homer.app.exceptions.CommandExecutionException
 import homer.app.fixtures.TestFixtures
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.models.Agent
 import homer.app.models.Command
+import homer.app.models.ExecLoss
 import homer.app.models.ExecutionInfo
 import homer.app.models.When
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.slot
 import io.mockk.verify
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.StatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -368,6 +372,40 @@ class AgentExecutorWhenTest : AgentExecutorTestBase() {
             // Predicate evaluated true → command ran
             coVerify(exactly = 1) { mockExecutor.execute(any(), any(), any()) }
             assertEquals("bar", request.captured.env["FOO"])
+        }
+
+    @Test
+    fun `a lost exec channel during the 'when' predicate lands on the command's span`() =
+        runTest {
+            // The predicate runs on the command's own exec channel, so a loss there is reported to the
+            // command span's sink the same way the command's exec reports to it (ADR-0103).
+            val agent =
+                Agent(
+                    name = "when_loss_test",
+                    commands =
+                        listOf(
+                            Command.Cmd(
+                                cmd = listOf("echo", "first"),
+                                timeout = 60,
+                                whenClause = When(When.Operator.ALL, listOf("false-expr")),
+                            ),
+                        ),
+                    env = emptyMap(),
+                )
+            val event = slot<Attributes>()
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                secondArg<ExecOutput>().execLoss.record(ExecLoss(kind = "failure_status_no_exit", closeCode = 1006))
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
+            }
+
+            executor(agent = agent).execute()
+
+            verify { span.addEvent(SpanAttributes.EXEC_LOSS_EVENT, capture(event)) }
+            assertEquals("failure_status_no_exit", event.captured.get(AttributeKey.stringKey(SpanAttributes.EXEC_LOSS_KIND)))
         }
 
     @Test

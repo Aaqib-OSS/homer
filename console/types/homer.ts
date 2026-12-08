@@ -80,7 +80,7 @@ export interface PodStartupFailure { reason: string; message: string; events: st
 export interface PodTermination { reason: string; message: string; launched?: boolean | null; execLoss?: ExecLoss | null }
 
 // Why one Kubernetes exec channel ended without an exit status: `kind` is `no_status_close`, `unparsable_status`,
-// `failure_status_no_exit` or `client_closed`. Every text field is redacted server-side (ADR-0103, ADR-0047 rule 7).
+// `failure_status_no_exit` or `client_closed`; text fields are redacted server-side, and `closeReason` and `status` are admin-only like the runner `alias` — empty/`null` for others (ADR-0103, ADR-0047 rule 7).
 export interface ExecLoss {
   kind: string; closeCode?: number | null; closeReason?: string; status?: ExecLossStatus | null; channelOpenMs?: number;
   stdoutBytes?: number; stderrBytes?: number; stdinClosed?: boolean; stdinClosedBeforeEndMs?: number | null;

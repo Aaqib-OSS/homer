@@ -2703,10 +2703,11 @@ names which of the endings it was: `no_status_close` (the channel closed, or the
 with no `v1.Status` frame), `unparsable_status` (a status frame that does not parse),
 `failure_status_no_exit` (a status that carries no exit code, what current API servers report for a
 lost connection to the kubelet) or `client_closed` (Homer closed a channel that had not ended on
-its own). Alongside `kind` it carries the websocket close code and reason, the `v1.Status` frame's
-own `status`, `reason`, `message` and `details.causes`, the milliseconds the channel was open, the
-stdout and stderr bytes Homer read from it, and whether Homer closed its stdin and how long before
-the end. The step's `command_execution_N` span carries the same record: `homer.exec.loss_kind` for
+its own). Alongside `kind` it carries the websocket close code and reason and the `v1.Status` frame's
+own `status`, `reason`, `message` and `details.causes` to an `admin` caller — like the `alias`, that
+text can name a host, so every other caller gets the counts with `closeReason` empty and `status`
+`null` — plus the milliseconds the channel was open, the stdout and stderr bytes Homer read from it,
+and whether Homer closed its stdin and how long before the end. The step's `command_execution_N` span carries the same record: `homer.exec.loss_kind` for
 the ending, one `homer.exec.loss` event with every field, and each field as a `homer.exec.*`
 attribute. Every text field is redacted and one-lined first, so no env value and no exec URL
 reaches a span, a log or the status API (ADR-0047 rule 7). Recording the ending changes nothing

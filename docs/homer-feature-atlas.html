@@ -2541,8 +2541,9 @@ sftpTransferTimeoutSeconds: 60 # per-operation SFTP deadline (default 300)</code
             the pod in a one-pod Job that waits out namespace quota and is removed by its TTL. A stalled API server fails
             the run after a fixed 30 s instead of holding it, while the exec and workspace streams stay open. An exec
             channel that closes while the pod still runs is reported as <code>ExecChannelLost</code> in the run's
-            <code>runner.termination</code>, which records why it ended (<code>execLoss</code>: the close code and reason,
-            the pod's <code>v1.Status</code> frame, the channel's open time and byte counts) next to
+            <code>runner.termination</code>, which records why it ended (<code>execLoss</code>: the close code and reason and
+            the pod's <code>v1.Status</code> frame, both served only to an <code>admin</code> caller like the runner
+            alias, plus the channel's open time and byte counts) next to
             <code>homer.exec.loss_kind</code> on the step's span, and the leftover command is killed before the step
             fails; a step's env-file
             upload is re-sent when its channel dies mid-transfer, and opt-in <code>retryUnstartedExec</code> re-runs a
