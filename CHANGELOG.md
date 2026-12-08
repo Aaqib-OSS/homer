@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.48.0] - 2026-12-08
+
 ### Homer
 
 - **Changed: JSON process routes answer one fixed `404` and one fixed `400` body** — A run the caller may not see now reads exactly like a run that does not exist, and a non-numeric process id reads `Invalid process ID`. See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
