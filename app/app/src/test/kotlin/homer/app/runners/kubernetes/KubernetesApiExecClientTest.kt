@@ -1,9 +1,19 @@
 package homer.app.runners.kubernetes
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import io.kubernetes.client.Exec
+import io.kubernetes.client.openapi.ApiClient
 import io.kubernetes.client.util.WebSocketStreamHandler
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -13,8 +23,49 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 class KubernetesApiExecClientTest {
+    @Test
+    fun `an unhandled exec error logs no exec URL`() {
+        val argvValue = "s3cr3t/t0ken+value"
+        val encoded = URLEncoder.encode("TOKEN=$argvValue", StandardCharsets.UTF_8)
+        val url = "wss://api/api/v1/namespaces/homer/pods/pod-1/exec?command=env&command=$encoded&command=true"
+        val webSocket = mockk<WebSocket>(relaxed = true)
+        val listener = slot<WebSocketListener>()
+        val upstream =
+            mockk<Exec> {
+                every { apiClient } returns
+                    mockk {
+                        every { basePath } returns "wss://api"
+                        every { httpClient } returns
+                            mockk {
+                                every { newWebSocket(any(), capture(listener)) } returns webSocket
+                            }
+                        every {
+                            buildRequest(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+                        } returns mockk<Request>()
+                    }
+            }
+        val logger = LoggerFactory.getLogger(KubernetesApiExecClient::class.java) as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            KubernetesApiExecClient(upstream).start("homer", "pod-1", listOf("true"), stdin = false)
+            listener.captured.onFailure(webSocket, IOException("$url failed"), null)
+        } finally {
+            logger.detachAppender(appender)
+        }
+
+        val event = appender.list.single()
+        val line = event.formattedMessage
+        assertFalse(line.contains(encoded.substringAfter("%3D")), "the URL-encoded argv must not be logged: $line")
+        assertFalse(line.contains("command="), "the exec URL must not be logged: $line")
+        assertTrue(line.contains("[exec URL]"), "the URL is masked, not dropped: $line")
+        assertTrue(line.contains("IOException"), "the line keeps the error's class: $line")
+        assertNull(event.throwableProxy, "no stack trace, whose text could quote the URL")
+    }
+
     @Test
     fun `the exec error line keeps the class, drops the URL and stays on one line`() {
         val argvValue = "s3cr3t/t0ken+value"

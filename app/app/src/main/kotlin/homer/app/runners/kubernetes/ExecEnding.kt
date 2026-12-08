@@ -213,5 +213,11 @@ private fun clean(
 ): String {
     val redacted = redactor.redact(withoutExecUrl(text))
     val line = redacted.toOneLine()
-    return if (redacted.length > TERMINATION_MESSAGE_MAX_CHARS) line.dropLast(1) + CUT else line
+    // The marker says the cap cut content: the one-lined text must have filled it, not merely have
+    // been longer before its whitespace collapsed.
+    return if (redacted.length > TERMINATION_MESSAGE_MAX_CHARS && line.length >= TERMINATION_MESSAGE_MAX_CHARS) {
+        line.dropLast(1) + CUT
+    } else {
+        line
+    }
 }

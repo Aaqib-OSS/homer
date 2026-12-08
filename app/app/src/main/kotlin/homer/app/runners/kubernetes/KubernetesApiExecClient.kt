@@ -1,7 +1,6 @@
 package homer.app.runners.kubernetes
 
 import io.kubernetes.client.openapi.ApiClient
-import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.kubernetes.client.util.WebSocketStreamHandler
 import io.kubernetes.client.util.WebSockets
 import okhttp3.Request
@@ -42,8 +41,9 @@ class KubernetesApiExecClient(
     }
 
     /**
-     * The request client-java's own builder would build, from the path its `makePath` renders and the container
-     * Homer's pod spec names. Built here because the client offers no seam to observe the channel (ADR-0103).
+     * The request client-java's own builder would build, from the path its `makePath` renders and the one container
+     * Homer's pod spec builds, named statically: the exec starts with no API round trip to re-derive a name known
+     * at build time. Built here because the client offers no seam to observe the channel (ADR-0103).
      */
     private fun execRequest(
         namespace: String,
@@ -60,7 +60,7 @@ class KubernetesApiExecClient(
             )
         return apiClient.buildRequest(
             apiClient.basePath,
-            execPath(namespace, podName, argv, stdin, containerOf(apiClient, namespace, podName)),
+            execPath(namespace, podName, argv, stdin, PodSpecBuilder.MAIN_CONTAINER_NAME),
             "GET",
             emptyList(),
             emptyList(),
@@ -96,17 +96,6 @@ internal fun execPath(
     "/api/v1/namespaces/$namespace/pods/$podName/exec?stdin=$stdin&stdout=true&stderr=true&tty=false" +
         "&container=$container" +
         argv.joinToString("") { "&command=${URLEncoder.encode(it, StandardCharsets.UTF_8)}" }
-
-/** The pod's own first container, which the exec path names: read as client-java's builder reads it (ADR-0103). */
-private fun containerOf(
-    apiClient: ApiClient,
-    namespace: String,
-    podName: String,
-): String {
-    val pod = CoreV1Api(apiClient).readNamespacedPod(podName, namespace).execute()
-    val containers = pod.spec?.containers.orEmpty()
-    return containers.firstOrNull()?.name ?: PodSpecBuilder.MAIN_CONTAINER_NAME
-}
 
 /** [error]'s class and one-line message, without the exec URL. */
 internal fun unhandledErrorLine(error: Throwable): String =

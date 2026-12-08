@@ -760,6 +760,34 @@ class KubernetesWorkspaceSyncTest {
     }
 
     @Test
+    fun `a transfer the pod answers without an exit status is a lost channel carrying how it ended`() {
+        val probe = ExecEndingProbe()
+        probe.closed(1006, "gone")
+        val silent =
+            ObservedExecProcess(
+                mockk<Process>(relaxed = true) {
+                    every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                    every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                    every { outputStream } returns ByteArrayOutputStream()
+                    every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+                    every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+                },
+                probe,
+            )
+        val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> silent }, "ns", "pod-1")
+
+        val e = assertFailsWith<LostTransferChannelException> { sync.writePrivateFile("/w/.homer/env/a1.env", "s3cr3t-Ab9".toByteArray()) }
+
+        assertEquals(
+            "private file upload to '/w/.homer/env' failed (no exit status (exec channel failed or ended without one)): ",
+            e.message,
+        )
+        val ending = assertNotNull(e.ending)
+        assertEquals(ExecLossKind.NO_STATUS_CLOSE, ending.classify())
+        assertEquals(1006, ending.closeCode)
+    }
+
+    @Test
     fun `a private file upload the pod refused mid-stream with an exit code is not a lost channel`() {
         val refused =
             mockk<Process>(relaxed = true) {

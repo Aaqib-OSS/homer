@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-12
-amended: 2026-11-20, 2026-12-07
+amended: 2026-11-20, 2026-12-07, 2026-12-08
 deciders: Lukáš Vlk
 consulted: ADR-0041, ADR-0043, ADR-0047, ADR-0100
 ---
@@ -91,7 +91,7 @@ the leftover command is killed pod-wide first, as decided above. A real exit cod
   the pod-wide kill. Its step fails either way; the kill reaches only the run's own earlier
   leftovers, since the pod is the run's own.
 
-### Note (2026-12-08): the three endings are recorded, not only collapsed
+### Amendment (2026-12-08): the three endings are recorded, not only collapsed
 
 The three endings above are no longer indistinguishable in the record. Homer opens the exec
 websocket itself — client-java's listener is handed neither the close code nor the status frame —
@@ -105,6 +105,17 @@ no env value and no exec URL reaches a span, a log or the status API.
 This changes what is recorded, not what is decided: a negative exit value is still a lost channel,
 the leftover command is still killed pod-wide, and the step still fails `ExecChannelLost`. No
 reattach, retry or recovery path was added.
+
+The alternative rejected here was changing client-java instead of building the request in Homer:
+either upstreaming a listener seam that hands the caller the close code and the raw status frame,
+or forking the client. Upstreaming was rejected because the diagnostics are needed now and the
+seam would land on the client's own release schedule, outside Homer's control, if it was accepted
+at all. Forking was rejected because Homer would then own the client's whole SPDY and
+authentication behaviour to fix one observability gap. Building the exec request itself while
+keeping client-java's frame handler inverts that trade: the owned surface is the small, stable
+request format the kubelet answers, not the framing logic, and the pinned client still parses the
+status frame Homer captures on the way past. The accepted cost is that Homer tracks the client's
+exec request format across its upgrades.
 
 ## Amendment (2026-12-07): a loss before the command started is retried, opt-in
 

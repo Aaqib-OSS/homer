@@ -119,6 +119,18 @@ class ExecEndingTest {
     }
 
     @Test
+    fun `a long status message whose whitespace collapses under the cap is not marked as cut`() {
+        // Far over the cap before one-lining, far under it after: only collapsed whitespace was cut.
+        val message = (1..20).joinToString(" ".repeat(100)) { "abc" }
+
+        val loss = ending(statusBytes = """{"status":"Failure","message":"$message"}""".toByteArray()).toExecLoss(emptyMap())
+
+        val recorded = loss.status?.message.orEmpty()
+        assertTrue(recorded.length < TERMINATION_MESSAGE_MAX_CHARS, "the one-lined text is well under the cap")
+        assertFalse(recorded.endsWith("…"), "no cut happened, so none is marked: ${recorded.takeLast(12)}")
+    }
+
+    @Test
     fun `a status message past the cap is cut and marked`() {
         val message = "x".repeat(TERMINATION_MESSAGE_MAX_CHARS + 200)
 
@@ -139,6 +151,21 @@ class ExecEndingTest {
         assertEquals(8, recorded.size)
         assertEquals("Cause1: m1", recorded.first())
         assertEquals("… (more causes cut)", recorded.last())
+    }
+
+    @Test
+    fun `a status frame larger than the frame cap is kept only up to the cap`() {
+        val probe = ExecEndingProbe()
+        val causes = (1..40).joinToString(",") { """{"reason":"Cause$it","message":"${"m".repeat(512)}"}""" }
+        val frame = """{"status":"Failure","details":{"causes":[$causes]}}""".toByteArray()
+        assertTrue(frame.size > MAX_STATUS_FRAME_BYTES, "the fixture frame must exceed the cap")
+
+        probe.statusChunk(frame, 0, frame.size)
+
+        val ending = probe.snapshot()
+        assertEquals(MAX_STATUS_FRAME_BYTES, ending.statusBytes?.size, "the kept copy stops at the cap")
+        assertEquals(ExecLossKind.UNPARSABLE_STATUS, ending.classify(), "a frame cut mid-JSON no longer parses")
+        assertNull(ending.toExecLoss(emptyMap()).status, "a frame the cap cut records no parsed status")
     }
 
     @Test

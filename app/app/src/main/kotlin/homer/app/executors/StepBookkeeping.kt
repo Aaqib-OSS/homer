@@ -113,19 +113,22 @@ private fun execLossAttributes(loss: ExecLoss): Attributes {
     return builder.build()
 }
 
-/** The command's `when` predicate evaluated on [session] against the current env; null when it has none. */
+/** The command's `when` predicate evaluated on [session] against the current env; null when it has none.
+ *  A channel lost while the predicate runs lands on [span], the same span the command's own exec reports to. */
 internal suspend fun evaluateWhen(
     workspace: Workspace,
     command: Command,
     session: RunnerSession,
     index: Int,
     fileOperations: FileOperations,
+    span: Span,
 ): WhenEvaluator.Result? {
     val clause = command.whenClause ?: return null
     return WhenEvaluator(
         shell = session.shell,
         artifactsDir = workspace.config.artifacts,
         fileOperations = fileOperations,
+        execLoss = span.execLossSink(),
     ).evaluate(clause, workspace.config.env, index)
 }
 

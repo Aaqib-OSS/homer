@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The [toResponse] mappings of `ResponseMapping.kt`: the Langfuse trace deep link and the
@@ -194,13 +195,45 @@ class ResponseMappingTest {
             RunnerState(
                 alias = "k",
                 termination = PodTermination("ExecChannelLost", "lost", launched = true, execLoss = loss),
-            ).toResponse(type = "kubernetes", aliasVisible = false)
+            ).toResponse(type = "kubernetes", aliasVisible = true)
 
         val termination = assertNotNull(mapped.termination)
         assertEquals(loss, termination.execLoss)
         assertEquals("failure_status_no_exit", termination.execLoss?.kind)
         assertEquals(1006, termination.execLoss?.closeCode)
         assertEquals(ExecLossStatus("Failure", "InternalError", "boom", listOf("Cause: see ***")), termination.execLoss?.status)
+    }
+
+    @Test
+    fun `a non-admin response keeps the exec loss's counts but none of its status text`() {
+        val loss =
+            ExecLoss(
+                kind = "failure_status_no_exit",
+                closeReason = "error dialing backend: dial tcp 10.0.0.1:10250",
+                status = ExecLossStatus("Failure", "InternalError", "dial tcp 10.0.0.1:10250", listOf("Cause: see 10.0.0.1")),
+                channelOpenMs = 12,
+                stdoutBytes = 3,
+                stderrBytes = 4,
+                stdinClosed = true,
+                stdinClosedBeforeEndMs = 5,
+            )
+        val mapped =
+            RunnerState(
+                alias = "k8s-prod-eu",
+                termination = PodTermination("ExecChannelLost", "lost", launched = true, execLoss = loss),
+            ).toResponse(type = "kubernetes", aliasVisible = false)
+
+        val termination = assertNotNull(mapped.termination)
+        assertNull(mapped.alias)
+        val recorded = assertNotNull(termination.execLoss)
+        assertEquals("failure_status_no_exit", recorded.kind)
+        assertEquals("", recorded.closeReason, "the close reason can name a host, like the alias")
+        assertNull(recorded.status, "the status frame's text can name a host")
+        assertEquals(12, recorded.channelOpenMs)
+        assertEquals(3, recorded.stdoutBytes)
+        assertEquals(4, recorded.stderrBytes)
+        assertTrue(recorded.stdinClosed)
+        assertEquals(5, recorded.stdinClosedBeforeEndMs)
     }
 
     @Test

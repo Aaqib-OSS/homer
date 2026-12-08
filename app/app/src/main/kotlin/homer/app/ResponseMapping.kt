@@ -171,7 +171,14 @@ fun RunnerState.toResponse(
             },
         termination =
             this.termination?.let {
-                PodTerminationResponse(reason = it.reason, message = it.message, launched = it.launched, execLoss = it.execLoss)
+                PodTerminationResponse(
+                    reason = it.reason,
+                    message = it.message,
+                    launched = it.launched,
+                    // The loss's close reason and status frame can name a host, like the alias:
+                    // admin-only text; a non-admin keeps the loss's counts without it (CWE-200).
+                    execLoss = it.execLoss?.let { loss -> if (aliasVisible) loss else loss.copy(closeReason = "", status = null) },
+                )
             },
         jobName = this.jobName,
     )

@@ -25,6 +25,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What a lost exec channel records, ending by ending, and that the step's own behaviour is untouched (ADR-0103). */
@@ -106,6 +107,115 @@ class KubernetesExecLossTest {
         assertEquals(0, result.exitCode)
         assertEquals(2, attempts.size, "the command is re-exec'd exactly once: $attempts")
         assertEquals(listOf("no_status_close"), recorded.map { it.kind }, "the re-run's loss is recorded: $recorded")
+    }
+
+    @Test
+    fun `a step whose re-exec budget is spent fails with the loss of the attempt that exhausted it`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val recorded = mutableListOf<ExecLoss>()
+        val seen = mutableListOf<PodTermination>()
+        val attempts = mutableListOf<List<String>>()
+        val probe = ExecEndingProbe()
+        probe.closed(1006, "gone")
+        val lost = ObservedExecProcess(fakeProcess(exit = EXEC_NO_EXIT_STATUS_SENTINEL), probe)
+        val client =
+            KubernetesExecClient { _, _, argv, _ ->
+                val other = argv == KILL_ARGV || isEnvUpload(argv) || argv.take(3) == listOf("rm", "-f", "--")
+                when {
+                    other -> {
+                        fakeProcess()
+                    }
+
+                    argv.getOrNull(2) == PodProcessControl.CLAIM_CHECK -> {
+                        fakeProcess(PodProcessControl.CLAIM_UNTAKEN)
+                    }
+
+                    else -> {
+                        attempts += argv
+                        lost
+                    }
+                }
+            }
+        val executor =
+            KubernetesShellExecutor(
+                client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                KubernetesExecSettings(maxRunSeconds = 86_400L, retryUnstartedExec = true),
+                { seen += it },
+            )
+
+        val thrown =
+            assertThrows<PodFailedDuringExecutionException> {
+                executor.cmd(request(), output(tmp, recorded))
+            }
+
+        assertEquals(EXEC_CHANNEL_LOST, thrown.reason, "the spent budget is still a loss: ${thrown.message}")
+        assertEquals(2, attempts.size, "the step re-exec'd until the budget was spent: $attempts")
+        assertEquals(listOf("no_status_close", "no_status_close"), recorded.map { it.kind }, "each lost attempt is recorded")
+        assertEquals("no_status_close", seen.single().execLoss?.kind, "the failure carries the last attempt's loss")
+        assertTrue(
+            thrown.message.orEmpty().contains("exec channel to pod pod-1 was lost before the command launched"),
+            "the message still names the case: ${thrown.message}",
+        )
+    }
+
+    @Test
+    fun `a re-exec with no time left for one exit poll fails with its loss instead of re-running`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val recorded = mutableListOf<ExecLoss>()
+        val seen = mutableListOf<PodTermination>()
+        val attempts = mutableListOf<List<String>>()
+        val probe = ExecEndingProbe()
+        probe.closed(1006, "gone")
+        val lost = ObservedExecProcess(fakeProcess(exit = EXEC_NO_EXIT_STATUS_SENTINEL), probe)
+        val client =
+            KubernetesExecClient { _, _, argv, _ ->
+                val other = argv == KILL_ARGV || isEnvUpload(argv) || argv.take(3) == listOf("rm", "-f", "--")
+                when {
+                    other -> {
+                        fakeProcess()
+                    }
+
+                    argv.getOrNull(2) == PodProcessControl.CLAIM_CHECK -> {
+                        fakeProcess(PodProcessControl.CLAIM_UNTAKEN)
+                    }
+
+                    else -> {
+                        attempts += argv
+                        lost
+                    }
+                }
+            }
+        val executor =
+            KubernetesShellExecutor(
+                client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                KubernetesExecSettings(maxRunSeconds = 86_400L, retryUnstartedExec = true),
+                { seen += it },
+            )
+        // The step's timeout is spent before the first loss is noticed, so a re-exec could only
+        // die as a timeout past the claim check that disproved the pod-wide kill.
+        val request = ExecRequest(command = listOf("true"), timeout = 10.milliseconds, env = mapOf("TOKEN" to SECRET))
+
+        val thrown =
+            assertThrows<PodFailedDuringExecutionException> {
+                executor.cmd(request, output(tmp, recorded))
+            }
+
+        assertEquals(EXEC_CHANNEL_LOST, thrown.reason, "the lost channel is still the failure: ${thrown.message}")
+        assertEquals(1, attempts.size, "no re-exec without the time for one exit poll: $attempts")
+        assertEquals(listOf("no_status_close"), recorded.map { it.kind }, "the attempt's loss is recorded")
+        assertEquals("no_status_close", seen.single().execLoss?.kind)
+        assertTrue(
+            thrown.message.orEmpty().contains("exec channel to pod pod-1 was lost before the command launched"),
+            "the message still names the case: ${thrown.message}",
+        )
     }
 
     @Test
