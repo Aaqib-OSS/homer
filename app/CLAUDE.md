@@ -49,8 +49,7 @@ app/src/main/kotlin/homer/app/   Application.kt (main, configureServer, configur
                                  auth, CSRF); models/ (Agent · AppConfig · Command · *Response DTOs; the
                                  run's domain types ProcessInfo · ExecutionInfo · ProcessStatus;
                                  the parameter objects several layers pass — NewRunRecord ·
-                                 RunStartRequest · DispatchRegistration · ProcessListQuery,
-                                callbacks included);
+                                 RunStartRequest · ProcessListQuery, callbacks included);
                                  services/ (the Services layer: one file per service above, the
                                  support code that calls one, persistence/); infra/ (the Infra layer:
                                  its implementations and the support code below it); runners/ (runner
@@ -149,7 +148,7 @@ fails on gets one first; `ConstraintsNameTheirTestsTest` fails on a bullet that 
 
 ## Status precedence rules
 
-Enforced by `ProcessExecutor`:
+Important invariant enforced by `ProcessExecutor`:
 
 1. Once `ProcessManager` sets a process to `KILLED` (user kill, `KILL_OLD_RUN_CURRENT` lock collision), **no later write** — neither the happy-path `FINISHED` write nor any exception handler — may overwrite it. That includes the run's own start: the `CREATED` write in `ProcessExecutor` and the `WORKING` write in `Process` are CAS from `{CREATED}`, so a kill that lands before them wins (a refused `WORKING` CAS stops the run).
 2. The happy path uses `ProcessManager.compareAndSetStatus(processId, {WORKING, CREATED}, FINISHED)`: if the CAS fails because a terminal status landed first, the executor reflects the actual final status in telemetry and logs a warning instead of forcing `FINISHED`.
@@ -158,7 +157,7 @@ Enforced by `ProcessExecutor`:
 5. Any other exception → FAILED.
 6. **`UNKNOWN`-on-restart**: a process still `CREATED`/`WORKING` at boot is moved to `UNKNOWN` by `StartupReconciliation`. `UNKNOWN` is terminal — in `ProcessRepository`'s terminal set, so such rows are evictable and never block — and distinct from `getProcessStatus` returning `UNKNOWN` for an *absent* id: a reconciled process has a real row with history. Reconciliation stamps its purge times from the agent's current `workspace` (`PurgeSchedule`, defaults if the agent is gone) and `WorkspacePurgeService` sweeps `UNKNOWN` like the other terminal statuses (ADR-0048).
 
-Rule 2's CAS is enforced atomically at the DB level by a `BEGIN IMMEDIATE` transaction, not the old `Mutex`. Telemetry span status must always match the final `ProcessInfo` status — if you touch the happy-path CAS or exception branches, read the `ProcessExecutorTest` cases first.
+Rule 2's CAS is enforced atomically at the DB level by a `BEGIN IMMEDIATE` transaction, not the old `Mutex`. Telemetry span status must always match the final `ProcessInfo` status — if you touch the happy-path CAS or the exception branches, read the `ProcessExecutorTest` cases first.
 
 ## SQLite rules for every change that touches the database
 
@@ -173,7 +172,7 @@ Production runs at `maxProcesses`, up to 150 000 rows — a query that is fast o
 
 ## Async execution boundary
 
-Most `HomerException`s are thrown inside `ProcessExecutor.coroutineScope.launch { … try/catch … }`, so they **never reach the HTTP handler**: the async response is always `200 {processId}`, failure discovered by polling `/api/v1/status/{id}`. `StatusPages` (installed by `configureStatusPages()`, see [ADR-0002](../docs/adr/0002-unified-error-model-at-http-boundary.md)) therefore only maps exceptions from the synchronous prelude. A new `HomerException` subclass makes the sealed `when` in `homerExceptionStatus` non-exhaustive — the build fails; add the mapping, don't add an `else` branch. A caller's request error goes into the entry handing over to `requestErrorStatus`, mapped there unless it is a `400`; a transfer, capacity or server-side one into the entry handing over to `transferCapacityOrServerStatus`, mapped there unless it is a `500`. Those helpers' `else -> 400` and `else -> 500` are the only intended fallbacks, and the top-level `when` stays exhaustive with no `else`.
+Most `HomerException`s are thrown inside `ProcessExecutor.coroutineScope.launch { … try/catch … }`, so they **never propagate back to the HTTP handler**: the response for async execution is always `200 {processId}`, failure discovered by polling `/api/v1/status/{id}`. `StatusPages` (installed by `configureStatusPages()`, see [ADR-0002](../docs/adr/0002-unified-error-model-at-http-boundary.md)) therefore only maps exceptions from the synchronous prelude. A new `HomerException` subclass makes the sealed `when` in `homerExceptionStatus` non-exhaustive — the build fails; add the mapping, don't add an `else` branch. A caller's request error goes into the entry handing over to `requestErrorStatus`, mapped there unless it is a `400`; a transfer, capacity or server-side one into the entry handing over to `transferCapacityOrServerStatus`, mapped there unless it is a `500`. Those helpers' `else -> 400` and `else -> 500` are the only intended fallbacks, and the top-level `when` stays exhaustive with no `else`.
 
 ## System environment variables
 
@@ -182,7 +181,7 @@ The `HMR_*` variables every command receives are defined in `EnvConstants.kt` an
 - `HMR_PARENT_PROCESS_ID` and `HMR_ROOT_PROCESS_ID` (the flow's first run id) are **removed**, not set empty, at the root run, so an agent `env:` entry or an allowlisted host variable cannot pose as a parent or a flow root (ADR-0058).
 - `HMR_AGENT_DIR` is injected last by `AgentScanner`, so no author-set value overrides it; unlike the others it *is* available in workspace path / lock-key templates.
 
-`@SYSENV:VAR_NAME` in `globalEnv`, bearer tokens and agent `env` references a host env var, resolved fail-fast at startup (`SysEnvResolver`), and **declares the value secret**: `secretNamesFor` runs on the *raw* map before resolution and the name set rides on `AppConfig.sysEnvBackedGlobalEnvNames` / `Agent.sysEnvBackedEnvNames` (both `@Transient`, runtime-only) into `WorkspaceConfig.secretEnvNames`, so `SecretRedactor` masks those values in every span. A literal `globalEnv` value is deliberately *not* masked — see SERVER.md's content-egress note. An agent `env` may name only `AppConfig.agentSysEnvNames`, checked by `AgentSysEnvAllowlist` before resolution (ADR-0037); `cron.enabled` rides the same gate, resolved once at agent load into the schedule's on/off state, never into a run env.
+`@SYSENV:VAR_NAME` in `globalEnv`, bearer tokens and agent `env` references a host env var, resolved fail-fast at startup (`SysEnvResolver`), and **declares the value secret**: `secretNamesFor` runs on the *raw* map before resolution and the resulting name set rides on `AppConfig.sysEnvBackedGlobalEnvNames` / `Agent.sysEnvBackedEnvNames` (both `@Transient`, runtime-only) into `WorkspaceConfig.secretEnvNames`, so `SecretRedactor` masks those values in every span. A literal `globalEnv` value is deliberately *not* masked — see SERVER.md's content-egress note. An agent `env` may name only `AppConfig.agentSysEnvNames`, checked by `AgentSysEnvAllowlist` before resolution (ADR-0037); `cron.enabled` rides the same gate, resolved once at agent load into the schedule's on/off state, never into a run env.
 
 That set holds **two kinds of name**, because `resolve` substitutes inside a string rather than replacing the whole value: the map key, and every host variable the value referenced. For `TOKEN: "@SYSENV:REPO_TOKEN"` the key alone is enough — the value *is* the credential; for `HEADER: "Bearer @SYSENV:REPO_TOKEN"` it is not. `SecretRedactor.from` resolves a non-env-key name against the host env (`env[it] ?: hostEnv(it)`), turning the referenced host variable into a needle. Names travel, values are resolved at redact time — don't "simplify" this.
 
@@ -285,7 +284,7 @@ Two sibling modules and the module they share: [`agentdebug/`](agentdebug/) is a
 
 ## Architecture tests
 
-[`architecture/`](architecture/) is a test-only module: Konsist rules over the `:app`, `agentdebug`, `homer-runner` and `runner-protocol` sources, one `@Test` per rule, failures listing `VIOLATION <repo path>:<line> <text>`. It runs in `check`, a required check (ADR-0082). Add a rule only for a convention a doc already states, naming that doc here.
+[`architecture/`](architecture/) is a test-only module: Konsist rules over the `:app`, `agentdebug`, `homer-runner` and `runner-protocol` sources, one `@Test` per rule, each failure listing `VIOLATION <repo path>:<line> <text>`. It runs in `check`, a required check (ADR-0082). Add a rule only for a convention a doc already states, and name that doc here.
 
 A new rule whose code still has findings is tagged `@Tag(REPORT_ONLY)` and is *pending*: `:architecture:test` skips it and `:architecture:architectureReportOnly` (also in `check`) runs it without ever failing, the warn-mode `architecture-backend-pending` check reporting its findings. Promote a rule by deleting its tag once it reports 0, in the commit that fixes its last finding; that commit also removes the check from [`../tools/quality/checks.json`](../tools/quality/checks.json) and its line from the `quality-gate` job, because a lane that writes no report reads as missing. The lane has been empty since the cycle rule became required (ADR-0083 step 3); a rule tagged again brings both back.
 
