@@ -43,9 +43,8 @@ link, the destination the write landed on are deleted, the extract
 failed) rather than left with its pre-existing mode — a non-POSIX
 target, which has no mode to normalize, still extracts bytes-only. A tar-backed
 transfer also packs under a byte budget: `TarStreams.pack` takes a
-`TarPackRequest`, whose
-optional `maxBytes` the reference instance sets to `TarStreams.MAX_PACKED_BYTES`
-(1 GiB, the extraction ceiling), failing the op with a fixed
+`TarPackRequest`, whose optional `maxBytes`
+the reference sets to `TarStreams.MAX_PACKED_BYTES` (1 GiB, the extraction cap), failing the op with a fixed
 reason past it and deleting the temporary archive (ADR-0047 rule 4, CWE-400). Only the
 local runner keeps all of those no-ops; ssh implements the transfer primitives
 (`upload`/`download`) over SFTP (ADR-0032) and `cleanWorkspace` as one
