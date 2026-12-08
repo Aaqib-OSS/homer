@@ -1,5 +1,6 @@
 package homer.app.routes
 
+import homer.app.infra.SseConnectionLimiter
 import homer.app.models.AgentNameMatcher
 import homer.app.models.ErrorResponse
 import homer.app.services.AgentsService
@@ -72,7 +73,13 @@ internal fun Route.apiV1Routes(deps: ApiDeps) {
             dispatchRoutes(dispatchDeps)
             continuationRoutes(dispatchDeps)
 
-            streamingRoute(processEventBroadcaster, logTailService, StreamGate(authorizer), processManager, llmEventStreamService)
+            streamingRoute(
+                processEventBroadcaster,
+                logTailService,
+                StreamGate(authorizer, SseConnectionLimiter()),
+                processManager,
+                llmEventStreamService,
+            )
 
             runRoutes(runRouteDeps())
         }

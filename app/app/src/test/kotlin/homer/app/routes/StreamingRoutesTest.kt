@@ -229,6 +229,28 @@ class StreamingRoutesTest {
     }
 
     @Test
+    fun `one gate limiter caps every stream route it mounts`() =
+        testApplication {
+            val limiter = SseConnectionLimiter(maxPerCaller = 5, maxTotal = 1)
+            assertTrue(limiter.tryAcquire("someone-else"), "the one server-wide slot is held by another caller")
+            application {
+                routing {
+                    streamingRoute(
+                        broadcaster = mockk(relaxed = true),
+                        logTailService = mockk(relaxed = true),
+                        gate = StreamGate(Authorizer(emptyMap(), emptyMap(), enabled = false), limiter),
+                        processManager = mockk(relaxed = true),
+                        llmEventStreamService = mockk(relaxed = true),
+                    )
+                }
+            }
+
+            for (path in listOf("/stream/processes", "/stream/agents")) {
+                assertEquals(HttpStatusCode.TooManyRequests, client.get(path).status, path)
+            }
+        }
+
+    @Test
     fun `the processes stream answers a bodiless no-store 429 when the server-wide cap is reached`() =
         testApplication {
             val limiter = SseConnectionLimiter(maxPerCaller = 5, maxTotal = 1)
