@@ -74,13 +74,15 @@ class TarEntryCapTest {
         mode: DownloadMode = DownloadMode.OVERWRITE,
     ) = TarStreams.extract(
         input,
-        dst,
-        mode,
-        remoteIsDir = true,
-        fileName = ".",
-        sourceLabel = "test",
-        maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-        maxEntries = maxEntries,
+        TarExtractRequest(
+            local = dst,
+            mode = mode,
+            remoteIsDir = true,
+            fileName = ".",
+            sourceLabel = "test",
+            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+            maxEntries = maxEntries,
+        ),
     )
 
     /** Every path below [dst], directories and files alike. */
@@ -107,6 +109,15 @@ class TarEntryCapTest {
         extract(ByteArrayInputStream(emptyFiles(8)), dst, maxEntries = 8)
 
         assertEquals(8, pathsUnder(dst))
+    }
+
+    @Test
+    fun `a request built without maxEntries carries the shared entry cap (CWE-770)`() {
+        // A defaulted cap's refusal needs a MAX_EXTRACTED_ENTRIES + 1 entry tar (~30s to extract), so the cap is
+        // pinned here and `a tar with more entries than the cap` proves the extractor refuses at the cap it carries.
+        val request = TarExtractRequest(tmp, DownloadMode.OVERWRITE, true, ".", "test", TarStreams.DEFAULT_MAX_EXTRACTED_BYTES)
+
+        assertEquals(TarStreams.MAX_EXTRACTED_ENTRIES, request.maxEntries)
     }
 
     @Test
@@ -208,7 +219,7 @@ class TarEntryCapTest {
             .createDirectories()
             .resolve("f")
             .writeText("x")
-        val packed = ByteArrayOutputStream().also { TarStreams.pack(it, src) }.toByteArray()
+        val packed = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src)) }.toByteArray()
         val dst = destination()
 
         extract(ByteArrayInputStream(packed), dst, TarStreams.MAX_EXTRACTED_ENTRIES)

@@ -67,7 +67,24 @@ class TarStreamsTest {
         local: Path,
         excludes: List<String> = emptyList(),
         omit: Set<String> = emptySet(),
-    ): ByteArray = ByteArrayOutputStream().also { TarStreams.pack(it, local, excludes, omit) }.toByteArray()
+    ): ByteArray = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(local, excludes, omit)) }.toByteArray()
+
+    /** The bytes of one single file packed under [entryName]. */
+    private fun packedFile(
+        local: Path,
+        entryName: String,
+    ): ByteArray =
+        ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(local, singleFileEntryName = entryName)) }.toByteArray()
+
+    /** The extraction request [TarStreams.extract] takes; the destination and the per-test fields vary. */
+    private fun request(
+        local: Path,
+        mode: DownloadMode = DownloadMode.OVERWRITE,
+        remoteIsDir: Boolean = true,
+        fileName: String = ".",
+        maxDecompressedBytes: Long = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+        posixViewLookup: ((Path, Boolean) -> PosixFileAttributeView?)? = null,
+    ) = TarExtractRequest(local, mode, remoteIsDir, fileName, "test", maxDecompressedBytes, posixViewLookup = posixViewLookup)
 
     @Test
     fun `directory round-trips with excludes and nested dirs`() {
@@ -85,16 +102,7 @@ class TarStreamsTest {
             .writeText("x")
         val dst = tmp.resolve("dst").createDirectories()
 
-        val kept =
-            TarStreams.extract(
-                ByteArrayInputStream(packed(src, excludes = listOf("build"))),
-                dst,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = true,
-                fileName = ".",
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-            )
+        val kept = TarStreams.extract(ByteArrayInputStream(packed(src, excludes = listOf("build"))), request(dst))
 
         assertNull(kept, "OVERWRITE records nothing")
         assertEquals("A", dst.resolve("a.txt").readText())
@@ -114,16 +122,7 @@ class TarStreamsTest {
             .resolve("deep")
             .writeText("gone")
 
-        val kept =
-            TarStreams.extract(
-                ByteArrayInputStream(packed(src)),
-                dst,
-                DownloadMode.MIRROR,
-                remoteIsDir = true,
-                fileName = ".",
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-            )!!
+        val kept = TarStreams.extract(ByteArrayInputStream(packed(src)), request(dst, mode = DownloadMode.MIRROR))!!
         assertTrue(Path.of("keep.txt") in kept)
         assertTrue(dst.resolve("extra.txt").exists(), "extract never prunes on its own")
 
@@ -140,15 +139,7 @@ class TarStreamsTest {
         val dst = tmp.resolve("dst").createDirectories()
         dst.resolve("a.txt").writeText("local")
 
-        TarStreams.extract(
-            ByteArrayInputStream(packed(src)),
-            dst,
-            DownloadMode.OVERLAY,
-            remoteIsDir = true,
-            fileName = ".",
-            sourceLabel = "test",
-            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-        )
+        TarStreams.extract(ByteArrayInputStream(packed(src)), request(dst, mode = DownloadMode.OVERLAY))
 
         assertEquals("local", dst.resolve("a.txt").readText())
     }
@@ -156,19 +147,11 @@ class TarStreamsTest {
     @Test
     fun `single file packs under the given entry name and extracts to the target path`() {
         val file = tmp.resolve("one.txt").also { it.writeText("1") }
-        val bytes = ByteArrayOutputStream().also { TarStreams.pack(it, file, singleFileEntryName = "renamed.txt") }.toByteArray()
+        val bytes = packedFile(file, "renamed.txt")
         val target = tmp.resolve("out/renamed.txt")
         Files.createDirectories(target.parent)
 
-        TarStreams.extract(
-            ByteArrayInputStream(bytes),
-            target,
-            DownloadMode.OVERWRITE,
-            remoteIsDir = false,
-            fileName = "renamed.txt",
-            sourceLabel = "test",
-            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-        )
+        TarStreams.extract(ByteArrayInputStream(bytes), request(target, remoteIsDir = false, fileName = "renamed.txt"))
 
         assertEquals("1", target.readText())
     }
@@ -195,15 +178,7 @@ class TarStreamsTest {
                 }.toByteArray()
 
         assertThrows<SecurityException> {
-            TarStreams.extract(
-                ByteArrayInputStream(evil),
-                dst,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = true,
-                fileName = ".",
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-            )
+            TarStreams.extract(ByteArrayInputStream(evil), request(dst))
         }
         assertFalse(tmp.resolve("escape.txt").exists())
         assertEquals(0, Files.list(dst).use { it.count() })
@@ -221,15 +196,7 @@ class TarStreamsTest {
         val bound = 64L * 1024
 
         assertThrows<TransferTooLargeException> {
-            TarStreams.extract(
-                ByteArrayInputStream(bytes),
-                dst,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = true,
-                fileName = ".",
-                sourceLabel = "test",
-                maxDecompressedBytes = bound,
-            )
+            TarStreams.extract(ByteArrayInputStream(bytes), request(dst, maxDecompressedBytes = bound))
         }
 
         val written = Files.walk(dst).use { walk -> walk.filter { Files.isRegularFile(it) }.mapToLong { Files.size(it) }.sum() }
@@ -272,16 +239,7 @@ class TarStreamsTest {
         dst: Path,
         mode: DownloadMode = DownloadMode.OVERWRITE,
         posixViewLookup: ((Path, Boolean) -> PosixFileAttributeView?)? = null,
-    ) = TarStreams.extract(
-        ByteArrayInputStream(tar),
-        dst,
-        mode,
-        remoteIsDir = true,
-        fileName = ".",
-        sourceLabel = "test",
-        maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-        posixViewLookup = posixViewLookup,
-    )
+    ) = TarStreams.extract(ByteArrayInputStream(tar), request(dst, mode, posixViewLookup = posixViewLookup))
 
     /** A one-entry gzip'd tar whose entry carries [mode], for the extract-side mode tests. */
     private fun tarWithMode(
@@ -433,18 +391,10 @@ class TarStreamsTest {
         Files.createSymbolicLink(dst.resolve("esc"), outside)
         Files.createSymbolicLink(dst.resolve("out.txt"), Path.of("esc/../x"))
         val src = tmp.resolve("src7.txt").also { it.writeText("pwned") }
-        val tar = ByteArrayOutputStream().also { TarStreams.pack(it, src, singleFileEntryName = "out.txt") }.toByteArray()
+        val tar = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src, singleFileEntryName = "out.txt")) }.toByteArray()
 
         assertThrows<SecurityException> {
-            TarStreams.extract(
-                ByteArrayInputStream(tar),
-                dst.resolve("out.txt"),
-                DownloadMode.OVERWRITE,
-                remoteIsDir = false,
-                fileName = "out.txt",
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-            )
+            TarStreams.extract(ByteArrayInputStream(tar), request(dst.resolve("out.txt"), remoteIsDir = false, fileName = "out.txt"))
         }
         assertFalse(tmp.resolve("outside7/a/x").exists())
     }
@@ -474,18 +424,10 @@ class TarStreamsTest {
         val dst = tmp.resolve("dst").createDirectories()
         val target = Files.createSymbolicLink(dst.resolve("one.txt"), outside)
         val file = tmp.resolve("src-one.txt").also { it.writeText("attacker") }
-        val bytes = ByteArrayOutputStream().also { TarStreams.pack(it, file, singleFileEntryName = "one.txt") }.toByteArray()
+        val bytes = packedFile(file, "one.txt")
 
         assertThrows<SecurityException> {
-            TarStreams.extract(
-                ByteArrayInputStream(bytes),
-                target,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = false,
-                fileName = "one.txt",
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-            )
+            TarStreams.extract(ByteArrayInputStream(bytes), request(target, remoteIsDir = false, fileName = "one.txt"))
         }
 
         assertEquals("original", outside.readText())
@@ -501,15 +443,7 @@ class TarStreamsTest {
         dst.resolve("real").createDirectories()
         Files.createSymbolicLink(dst.resolve("a.txt"), dst.resolve("real/later.txt"))
 
-        TarStreams.extract(
-            ByteArrayInputStream(packed(src)),
-            dst,
-            DownloadMode.OVERWRITE,
-            remoteIsDir = true,
-            fileName = ".",
-            sourceLabel = "test",
-            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-        )
+        TarStreams.extract(ByteArrayInputStream(packed(src)), request(dst))
 
         assertEquals("remote", dst.resolve("real/later.txt").readText())
     }
@@ -544,7 +478,7 @@ class TarStreamsTest {
         assertEquals("751".toInt(8), modes["run.sh"])
         assertEquals("640".toInt(8), modes["data.txt"])
         assertEquals("751".toInt(8), modes["run-link"], "a contained symlink is packed as its resolved target")
-        val single = ByteArrayOutputStream().also { TarStreams.pack(it, data, singleFileEntryName = "renamed.txt") }.toByteArray()
+        val single = packedFile(data, "renamed.txt")
         assertEquals(mapOf("renamed.txt" to "640".toInt(8)), entryModes(single))
     }
 
@@ -617,16 +551,8 @@ class TarStreamsTest {
             source: Path,
             target: Path,
         ) {
-            val bytes = ByteArrayOutputStream().also { TarStreams.pack(it, source) }.toByteArray()
-            TarStreams.extract(
-                ByteArrayInputStream(bytes),
-                target,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = false,
-                fileName = target.fileName.toString(),
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-            )
+            val bytes = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(source)) }.toByteArray()
+            TarStreams.extract(ByteArrayInputStream(bytes), request(target, remoteIsDir = false, fileName = target.fileName.toString()))
         }
 
         download(run, runTarget)
@@ -643,12 +569,7 @@ class TarStreamsTest {
 
         TarStreams.extract(
             ByteArrayInputStream(tarWithMode("one.sh", "4777".toInt(8))),
-            target,
-            DownloadMode.OVERWRITE,
-            remoteIsDir = false,
-            fileName = "one.sh",
-            sourceLabel = "test",
-            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+            request(target, remoteIsDir = false, fileName = "one.sh"),
         )
 
         assertEquals("rwxr-xr-x", permissions(target), "the single-file branch must normalize a raw attacker mode")
@@ -684,7 +605,7 @@ class TarStreamsTest {
         val workdir = tmp.resolve("wd").createDirectories()
         val linked = Files.createLink(workdir.resolve("innocent.txt"), secret)
 
-        assertThrows<SecurityException> { ByteArrayOutputStream().also { TarStreams.pack(it, linked) } }
+        assertThrows<SecurityException> { ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(linked)) } }
     }
 
     @Test
@@ -862,7 +783,7 @@ class TarStreamsTest {
     private fun packedWithinBudget(
         local: Path,
         maxBytes: Long,
-    ): ByteArray = ByteArrayOutputStream().also { TarStreams.pack(it, local, maxBytes = maxBytes) }.toByteArray()
+    ): ByteArray = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(local, maxBytes = maxBytes)) }.toByteArray()
 
     /** A file of [size] bytes no deflater shrinks, so the archive's bytes track the bytes it holds. */
     private fun incompressibleFile(
@@ -891,7 +812,7 @@ class TarStreamsTest {
         val budget = 8L * 1024
         val out = ByteArrayOutputStream()
 
-        assertThrows<TransferTooLargeException> { TarStreams.pack(out, src, maxBytes = budget) }
+        assertThrows<TransferTooLargeException> { TarStreams.pack(out, TarPackRequest(src, maxBytes = budget)) }
 
         assertTrue(out.size() <= budget + 1024, "the walk stopped near the budget, wrote ${out.size()} bytes")
     }

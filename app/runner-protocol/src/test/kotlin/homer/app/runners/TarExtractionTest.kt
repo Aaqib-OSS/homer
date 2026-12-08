@@ -54,11 +54,27 @@ class TarExtractionTest {
         return appender.list.filter { it.level.toString() == "WARN" }.map { it.formattedMessage }
     }
 
+    /** The extraction request [TarExtraction.extractEntry] takes; the byte ceiling is spent by [TarStreams.extract] alone. */
+    private fun request(
+        local: Path,
+        remoteIsDir: Boolean = true,
+        fileName: String = "",
+        posixViewLookup: ((Path, Boolean) -> PosixFileAttributeView?)? = null,
+    ) = TarExtractRequest(
+        local = local,
+        mode = DownloadMode.OVERWRITE,
+        remoteIsDir = remoteIsDir,
+        fileName = fileName,
+        sourceLabel = "test",
+        maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+        posixViewLookup = posixViewLookup,
+    )
+
     private fun extract(
         tar: TarArchiveInputStream,
         entry: TarArchiveEntry,
         local: Path,
-    ) = TarExtraction.extractEntry(tar, entry, remoteIsDir = true, local, "", DownloadMode.OVERWRITE, null, "test", null)
+    ) = TarExtraction.extractEntry(tar, entry, request(local), null)
 
     @Test
     fun `a regular entry is written inside the target with its mode normalized`(
@@ -110,16 +126,7 @@ class TarExtractionTest {
             warningsDuring {
                 denied =
                     assertThrows<SecurityException> {
-                        TarExtraction.extractEntry(
-                            tar,
-                            entry,
-                            true,
-                            local,
-                            "",
-                            DownloadMode.OVERWRITE,
-                            null,
-                            "test",
-                        ) { _, _ -> failingView }
+                        TarExtraction.extractEntry(tar, entry, request(local, posixViewLookup = { _, _ -> failingView }), null)
                     }
             }
 
@@ -138,7 +145,7 @@ class TarExtractionTest {
         val (tar, entry) = tarOf(executableEntry("plain.sh"))
 
         assertThrows<SecurityException> {
-            TarExtraction.extractEntry(tar, entry, true, local, "", DownloadMode.OVERWRITE, null, "test") { _, _ -> failingView }
+            TarExtraction.extractEntry(tar, entry, request(local, posixViewLookup = { _, _ -> failingView }), null)
         }
 
         assertFalse(Files.exists(local.resolve("plain.sh"), LinkOption.NOFOLLOW_LINKS))
@@ -164,7 +171,7 @@ class TarExtractionTest {
         val local = parent.resolve("run.sh")
         val (tar, entry) = tarOf(executableEntry("run.sh"))
 
-        TarExtraction.extractEntry(tar, entry, false, local, "run.sh", DownloadMode.OVERWRITE, null, "test", null)
+        TarExtraction.extractEntry(tar, entry, request(local, remoteIsDir = false, fileName = "run.sh"), null)
 
         assertEquals("payload", local.readText())
         assertEquals(PosixFilePermissions.fromString("rwxr-xr-x"), local.getPosixFilePermissions())
@@ -186,7 +193,7 @@ class TarExtractionTest {
             }
         val (tar, entry) = tarOf(executableEntry(entryName))
         return assertThrows<SecurityException> {
-            TarExtraction.extractEntry(tar, entry, true, local, "", DownloadMode.OVERWRITE, null, "test") { _, _ -> failingView }
+            TarExtraction.extractEntry(tar, entry, request(local, posixViewLookup = { _, _ -> failingView }), null)
         }
     }
 

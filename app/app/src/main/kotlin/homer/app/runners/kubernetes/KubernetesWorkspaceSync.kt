@@ -2,6 +2,8 @@ package homer.app.runners.kubernetes
 
 import homer.app.infra.readHead
 import homer.app.runners.DownloadMode
+import homer.app.runners.TarExtractRequest
+import homer.app.runners.TarPackRequest
 import homer.app.runners.TarStreams
 import java.io.InputStream
 import java.io.OutputStream
@@ -54,7 +56,7 @@ class KubernetesWorkspaceSync(
         val stderr = drain(proc.errorStream)
         drain(proc.inputStream) // tar -x emits nothing, but never block on it: stdin is still open
         try {
-            TarStreams.pack(proc.outputStream, local, excludes, omitDirEntries, entryName)
+            TarStreams.pack(proc.outputStream, TarPackRequest(local, excludes, omitDirEntries, entryName))
         } catch (e: Exception) {
             val exited = proc.waitFor(5, TimeUnit.SECONDS)
             stderr.thread.join(2_000)
@@ -130,12 +132,14 @@ class KubernetesWorkspaceSync(
                 // shared default (ADR-0047 rule 4, ADR-0066).
                 TarStreams.extract(
                     proc.inputStream,
-                    local,
-                    mode,
-                    isDir,
-                    name,
-                    "pod $podName",
-                    TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                    TarExtractRequest(
+                        local,
+                        mode,
+                        isDir,
+                        name,
+                        "pod $podName",
+                        TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                    ),
                 )
             } catch (e: Exception) {
                 proc.destroyForcibly()

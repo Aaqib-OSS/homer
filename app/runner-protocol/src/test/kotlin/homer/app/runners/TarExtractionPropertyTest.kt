@@ -66,7 +66,19 @@ class TarExtractionPropertyTest {
         tar: TarArchiveInputStream,
         entry: TarArchiveEntry,
         dest: Path,
-    ) = TarExtraction.extractEntry(tar, entry, remoteIsDir = true, dest, "", DownloadMode.OVERWRITE, null, "test", null)
+    ) = TarExtraction.extractEntry(
+        tar,
+        entry,
+        TarExtractRequest(
+            dest,
+            DownloadMode.OVERWRITE,
+            remoteIsDir = true,
+            fileName = "",
+            sourceLabel = "test",
+            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+        ),
+        null,
+    )
 
     /**
      * Every path under [parent] belongs to some iteration's destination or is a directory on the way

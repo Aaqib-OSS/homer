@@ -75,7 +75,10 @@ class BoundedTarInputStreamTest {
         dst: Path,
         bound: Long,
         mode: DownloadMode = DownloadMode.OVERWRITE,
-    ) = TarStreams.extract(ByteArrayInputStream(tar), dst, mode, remoteIsDir = true, fileName = ".", sourceLabel = "test", bound)
+    ) = TarStreams.extract(
+        ByteArrayInputStream(tar),
+        TarExtractRequest(dst, mode, remoteIsDir = true, fileName = ".", sourceLabel = "test", maxDecompressedBytes = bound),
+    )
 
     private fun writtenBytes(dst: Path): Long =
         Files.walk(dst).use { walk -> walk.filter { Files.isRegularFile(it) }.mapToLong { Files.size(it) }.sum() }

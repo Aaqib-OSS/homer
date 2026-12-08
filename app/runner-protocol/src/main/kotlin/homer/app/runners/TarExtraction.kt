@@ -23,73 +23,64 @@ internal object TarExtraction {
 
     private val NOFOLLOW_WRITE = PathSafety.NOFOLLOW_WRITE.toTypedArray()
 
-    /** Extracts [entry] of [tar] under [local]; the contract is [TarStreams.extract]'s. */
+    /** Extracts [entry] of [tar] under [request]'s destination; the contract is [TarStreams.extract]'s. */
     fun extractEntry(
         tar: TarArchiveInputStream,
         entry: TarArchiveEntry,
-        remoteIsDir: Boolean,
-        local: Path,
-        fileName: String,
-        mode: DownloadMode,
+        request: TarExtractRequest,
         materialized: MutableSet<Path>?,
-        sourceLabel: String,
-        posixViewLookup: ((Path, Boolean) -> PosixFileAttributeView?)?,
     ) {
         // The far side is a trust boundary: no entry name escapes the target, and no link entry is materialized (ADR-0047).
         if (!entry.isDirectoryOrRegularFile) {
-            logger.warn("Skipping non-regular tar entry '{}' from {}", entry.name, sourceLabel)
+            logger.warn("Skipping non-regular tar entry '{}' from {}", entry.name, request.sourceLabel)
             return
         }
-        val root = local.toAbsolutePath().normalize()
-        val target = entryTarget(entry, remoteIsDir, local, root, fileName, materialized)
+        val target = entryTarget(entry, request, materialized)
         // Recorded before created, so a bounded record refuses a path before it reaches the disk (ADR-0047 rule 4, CWE-770).
-        recordAncestors(root, target.parent, materialized)
+        recordAncestors(request.root, target.parent, materialized)
         if (entry.isDirectory) {
             Files.createDirectories(target)
             return
         }
-        if (mode == DownloadMode.OVERLAY && Files.exists(target)) return
+        if (request.mode == DownloadMode.OVERLAY && Files.exists(target)) return
         target.parent?.let { Files.createDirectories(it) }
         // NOFOLLOW_LINKS on the single-file branch only: the directory branch must follow a contained link, which a
         // live workspace legitimately holds; assertContained guards it (ADR-0047, amendment of 2026-09-30).
-        val options = if (remoteIsDir) emptyArray() else NOFOLLOW_WRITE
+        val options = if (request.remoteIsDir) emptyArray() else NOFOLLOW_WRITE
         Files.newOutputStream(target, *options).use { tar.copyTo(it) }
         // The entry mode is attacker-controlled: only 0755/0644 is applied, and any failed chmod refuses the entry; a
         // null view is a non-POSIX target, written bytes-only (ADR-0047, amendments of 2026-10-06; CWE-732).
-        val view = posixViewFor(target, remoteIsDir, posixViewLookup)
-        if (view != null) normalizeModeOrRefuse(view, target, entry, sourceLabel)
+        val view = posixViewFor(target, request.remoteIsDir, request.posixViewLookup)
+        if (view != null) normalizeModeOrRefuse(view, target, entry, request.sourceLabel)
     }
 
     // isFile() is also true for symlink and hardlink entries, hence the explicit link checks.
     private val TarArchiveEntry.isDirectoryOrRegularFile get() = isDirectory || (isFile && !isSymbolicLink && !isLink)
 
-    /** Where [entry] lands: a contained path under [local] (recorded), or [local] itself for a file download. */
+    /** Where [entry] lands: a contained path under [request]'s destination (recorded), or that destination itself. */
     private fun entryTarget(
         entry: TarArchiveEntry,
-        remoteIsDir: Boolean,
-        local: Path,
-        root: Path,
-        fileName: String,
+        request: TarExtractRequest,
         materialized: MutableSet<Path>?,
     ): Path =
-        if (remoteIsDir) {
-            val lexicalTarget = TarStreams.containedEntryPath(local, entry.name)
+        if (request.remoteIsDir) {
+            val lexicalTarget = TarStreams.containedEntryPath(request.local, entry.name)
             // Recorded lexically, pre-realpath: the MIRROR prune walk is lexical too, and both must agree (ADR-0055).
-            materialized?.add(root.relativize(lexicalTarget))
+            materialized?.add(request.root.relativize(lexicalTarget))
             // containedEntryPath is lexical only; assertContained adds the realpath check, so a symlink already in the
             // destination cannot steer the write outside the workspace.
-            PathSafety.assertContained(local, lexicalTarget).also {
+            PathSafety.assertContained(request.local, lexicalTarget).also {
                 // The write below follows links, so a dangling one must lead inside too.
-                PathSafety.assertDanglingLinkContained(local, lexicalTarget)
+                PathSafety.assertDanglingLinkContained(request.local, lexicalTarget)
             }
         } else {
             // The only expected entry is fileName. Strip a literal "./" (tar's bare-filename prefix), not every
             // leading dot, or a dotfile such as ".env" is refused.
-            if (entry.name.removePrefix("./") != fileName) {
+            if (entry.name.removePrefix("./") != request.fileName) {
                 throw SecurityException("Unexpected tar entry '${entry.name}' for single-file download")
             }
-            PathSafety.assertSingleFileTarget(local)
-            local
+            PathSafety.assertSingleFileTarget(request.local)
+            request.local
         }
 
     /** Normalizes [target]'s mode; on any failure removes what was written and refuses [entry]. See [TarStreams.extract]. */
