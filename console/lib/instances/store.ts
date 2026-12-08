@@ -44,7 +44,7 @@ function seedDefault(): InstancesState {
   };
 }
 
-/** Deletes a token the single-instance console left under the bare `appConfig.auth.tokenKey`, which nothing reads. @removeIn 1.48.0 */
+/** Deletes a token the single-instance console left under the bare `appConfig.auth.tokenKey`, which nothing reads. @removeIn 1.49.0 */
 function deleteBareToken(): void {
   localStorage.removeItem(appConfig.auth.tokenKey);
 }
