@@ -74,13 +74,15 @@ class TarEntryCapTest {
         mode: DownloadMode = DownloadMode.OVERWRITE,
     ) = TarStreams.extract(
         input,
-        dst,
-        mode,
-        remoteIsDir = true,
-        fileName = ".",
-        sourceLabel = "test",
-        maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
-        maxEntries = maxEntries,
+        TarExtractRequest(
+            local = dst,
+            mode = mode,
+            remoteIsDir = true,
+            fileName = ".",
+            sourceLabel = "test",
+            maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+            maxEntries = maxEntries,
+        ),
     )
 
     /** Every path below [dst], directories and files alike. */
@@ -107,6 +109,25 @@ class TarEntryCapTest {
         extract(ByteArrayInputStream(emptyFiles(8)), dst, maxEntries = 8)
 
         assertEquals(8, pathsUnder(dst))
+    }
+
+    @Test
+    fun `a request built without maxEntries refuses a tar one entry past the shared cap (CWE-770)`() {
+        // The entries share one directory name, so the run costs the entry count and not half a million files on disk;
+        // `past` is the one entry past the cap, and it must never reach the destination.
+        val names = generateSequence { "d/" }.take(TarStreams.MAX_EXTRACTED_ENTRIES) + sequenceOf("past")
+        val dst = destination()
+
+        val refusal =
+            assertThrows<TransferTooLargeException> {
+                TarStreams.extract(
+                    ByteArrayInputStream(tarOf(names)),
+                    TarExtractRequest(dst, DownloadMode.OVERWRITE, true, ".", "test", TarStreams.DEFAULT_MAX_EXTRACTED_BYTES),
+                )
+            }
+
+        assertTrue("${TarStreams.MAX_EXTRACTED_ENTRIES} tar entries" in refusal.message.orEmpty(), refusal.message)
+        assertTrue(Files.notExists(dst.resolve("past")), "the entry past the cap was extracted")
     }
 
     @Test
@@ -208,7 +229,7 @@ class TarEntryCapTest {
             .createDirectories()
             .resolve("f")
             .writeText("x")
-        val packed = ByteArrayOutputStream().also { TarStreams.pack(it, src) }.toByteArray()
+        val packed = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src)) }.toByteArray()
         val dst = destination()
 
         extract(ByteArrayInputStream(packed), dst, TarStreams.MAX_EXTRACTED_ENTRIES)

@@ -20,6 +20,7 @@ import homer.app.runners.Runner
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.RunnerSession
 import homer.app.runners.RunnerSessionParams
+import homer.app.runners.TarPackRequest
 import homer.app.runners.TarStreams
 import homer.app.runners.external.ExternalRunnerDomain
 import homer.app.runners.external.OpResult
@@ -102,7 +103,7 @@ private class FakeSession(
         calls += "upload:$remoteRelative"
         // Stands in for the kubernetes transport: its sync packs the source, and
         // TarStreams.pack refuses a symlinked one.
-        if (packOnUpload) TarStreams.pack(OutputStream.nullOutputStream(), local)
+        if (packOnUpload) TarStreams.pack(OutputStream.nullOutputStream(), TarPackRequest(local))
     }
 
     override suspend fun download(

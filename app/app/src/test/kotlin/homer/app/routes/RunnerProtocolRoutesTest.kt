@@ -646,7 +646,7 @@ class RunnerProtocolRoutesTest {
             .ByteArrayOutputStream()
             .also {
                 homer.app.runners.TarStreams
-                    .pack(it, dir)
+                    .pack(it, homer.app.runners.TarPackRequest(dir))
             }.toByteArray()
 
     @Test
@@ -668,12 +668,14 @@ class RunnerProtocolRoutesTest {
                 val extracted = tmp.resolve("extracted").createDirectories()
                 homer.app.runners.TarStreams.extract(
                     tar.bodyAsChannel().toInputStream(),
-                    extracted,
-                    DownloadMode.OVERWRITE,
-                    remoteIsDir = true,
-                    fileName = ".",
-                    sourceLabel = "test",
-                    maxDecompressedBytes = homer.app.runners.TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                    homer.app.runners.TarExtractRequest(
+                        extracted,
+                        DownloadMode.OVERWRITE,
+                        remoteIsDir = true,
+                        fileName = ".",
+                        sourceLabel = "test",
+                        maxDecompressedBytes = homer.app.runners.TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                    ),
                 )
                 assertEquals("hi", extracted.resolve("hello.txt").readText())
                 complete(sid, OpResult(op.opId))
@@ -1015,12 +1017,14 @@ class RunnerProtocolRoutesTest {
                             runCatching {
                                 homer.app.runners.TarStreams.extract(
                                     response.bodyAsChannel().toInputStream(),
-                                    extracted,
-                                    DownloadMode.OVERWRITE,
-                                    remoteIsDir = true,
-                                    fileName = ".",
-                                    sourceLabel = "test",
-                                    maxDecompressedBytes = homer.app.runners.TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                                    homer.app.runners.TarExtractRequest(
+                                        extracted,
+                                        DownloadMode.OVERWRITE,
+                                        remoteIsDir = true,
+                                        fileName = ".",
+                                        sourceLabel = "test",
+                                        maxDecompressedBytes = homer.app.runners.TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                                    ),
                                 )
                             }
                         assertTrue(read.isFailure, "a fetch past the deadline must not deliver the whole tar")

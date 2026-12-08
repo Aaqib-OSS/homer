@@ -46,35 +46,32 @@ object TarStreams {
     internal const val OWNER_EXECUTE_BIT = 64
 
     /**
-     * Writes [local] as a gzip'd tar to [out] and closes [out]; a directory contributes its contents, a regular
-     * file one entry named [singleFileEntryName] (default: its file name). A set [maxBytes] refuses the pack with a
-     * fixed reason once that many tar bytes would be written, so it stops before the far side refuses it (ADR-0047 rule 4).
+     * Writes [TarPackRequest.local] as a gzip'd tar to [out] and closes [out]; a directory contributes its contents,
+     * a regular file one entry named `singleFileEntryName` (default: its file name). A set `maxBytes` refuses the pack
+     * with a fixed reason once that many tar bytes would be written, so it stops before the far side refuses it (ADR-0047 rule 4).
      */
     fun pack(
         out: OutputStream,
-        local: Path,
-        excludes: List<String> = emptyList(),
-        omitDirEntries: Set<String> = emptySet(),
-        singleFileEntryName: String? = null,
-        maxBytes: Long? = null,
+        request: TarPackRequest,
     ) {
+        val local = request.local
         // A symlink at the source itself is checked nowhere else — isDirectory()/isRegularFile()
         // below follow it and addFile would stream the target's bytes (ADR-0047 rule 2, CWE-59).
         if (Files.isSymbolicLink(local)) {
             throw SecurityException("pack source '$local' is a symlink")
         }
         val gzip = GzipCompressorOutputStream(out)
-        TarArchiveOutputStream(if (maxBytes == null) gzip else BoundedOutputStream(gzip, maxBytes)).use { tar ->
+        TarArchiveOutputStream(if (request.maxBytes == null) gzip else BoundedOutputStream(gzip, request.maxBytes)).use { tar ->
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             when {
                 local.isDirectory() -> {
-                    UploadWalk.entries(local, excludes).forEach { addEntry(tar, it, omitDirEntries) }
+                    UploadWalk.entries(local, request.excludes).forEach { addEntry(tar, it, request.omitDirEntries) }
                 }
 
                 local.isRegularFile() -> {
                     // Refused, not skipped: a single file was named explicitly, so an empty tar would hide it.
                     if (PathSafety.isHardLinked(local)) throw SecurityException("pack source '$local' is hard-linked")
-                    addFile(tar, local, singleFileEntryName ?: local.name)
+                    addFile(tar, local, request.singleFileEntryName ?: local.name)
                 }
 
                 else -> {
@@ -106,29 +103,25 @@ object TarStreams {
         }
     }
 
-    // Extracts a gzip'd tar from [input] into [local] within [maxDecompressedBytes] decompressed and expanded (CWE-409), [maxEntries]
-    // entries and recorded paths, and bounded entry names (CWE-770; ADR-0047 rule 4). A refused entry leaves a partial tree in [local].
+    /**
+     * Extracts a gzip'd tar from [input] into [TarExtractRequest.local] within its `maxDecompressedBytes` decompressed
+     * and expanded (CWE-409), its `maxEntries` entries and recorded paths, and bounded entry names (CWE-770; ADR-0047 rule 4).
+     * A refused entry leaves a partial tree in the destination.
+     */
     fun extract(
         input: InputStream,
-        local: Path,
-        mode: DownloadMode,
-        remoteIsDir: Boolean,
-        fileName: String,
-        sourceLabel: String,
-        maxDecompressedBytes: Long,
-        posixViewLookup: ((Path, Boolean) -> PosixFileAttributeView?)? = null,
-        maxEntries: Int = MAX_EXTRACTED_ENTRIES,
+        request: TarExtractRequest,
     ): Set<Path>? {
-        val materialized = BoundedPathSet(maxEntries)
-        val decompressed = BoundedInputStream(GzipCompressorInputStream(input), maxDecompressedBytes)
-        BoundedTarInputStream(decompressed, maxDecompressedBytes).use { tar ->
+        val materialized = BoundedPathSet(request.maxEntries)
+        val decompressed = BoundedInputStream(GzipCompressorInputStream(input), request.maxDecompressedBytes)
+        BoundedTarInputStream(decompressed, request.maxDecompressedBytes).use { tar ->
             generateSequence { tar.nextEntry }.forEachIndexed { index, entry ->
-                if (index >= maxEntries) throw entryCapExceeded(maxEntries)
+                if (index >= request.maxEntries) throw entryCapExceeded(request.maxEntries)
                 if (!entryNameWithinBounds(entry.name)) throw entryNameTooLong()
-                TarExtraction.extractEntry(tar, entry, remoteIsDir, local, fileName, mode, materialized, sourceLabel, posixViewLookup)
+                TarExtraction.extractEntry(tar, entry, request, materialized)
             }
         }
-        return materialized.takeIf { mode == DownloadMode.MIRROR && remoteIsDir }
+        return materialized.takeIf { request.mode == DownloadMode.MIRROR && request.remoteIsDir }
     }
 
     /** The refusal of a tar past [maxEntries] entries; the byte bound's exception, so both map to `413`. */
