@@ -72,7 +72,7 @@ internal fun Route.apiV1Routes(deps: ApiDeps) {
             dispatchRoutes(dispatchDeps)
             continuationRoutes(dispatchDeps)
 
-            streamingRoute(processEventBroadcaster, logTailService, authorizer, processManager, llmEventStreamService)
+            streamingRoute(processEventBroadcaster, logTailService, StreamGate(authorizer), processManager, llmEventStreamService)
 
             runRoutes(runRouteDeps())
         }

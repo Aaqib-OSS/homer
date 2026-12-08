@@ -111,7 +111,11 @@ internal class WorkspacePurgeService(
         artifactsDir: Path,
     ): Int {
         val result =
-            ArtifactRetention.prune(workspaceRoot, artifactsDir, process.retainArtifacts, maxRetainedArtifactBytes)
+            ArtifactRetention.prune(
+                workspaceRoot,
+                artifactsDir,
+                ArtifactRetention.RetentionPolicy(process.retainArtifacts, maxRetainedArtifactBytes),
+            )
         if (result.keptFiles == 0) {
             // Every match can have overflowed the cap: record retainedTruncated even though
             // this clears artifactsDir like the nothing-matched case. See ADR-0053.

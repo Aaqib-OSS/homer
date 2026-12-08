@@ -51,21 +51,26 @@ private const val HEARTBEAT_MS = 15_000L
  */
 private const val PROCESS_STATUS_SSE_EVENT = "process.status"
 
+/** The access check and the app-wide concurrent-stream limiter every stream route shares (ADR-0014). */
+data class StreamGate(
+    val authorizer: Authorizer,
+    val sseLimiter: SseConnectionLimiter = SseConnectionLimiter(),
+)
+
 fun Route.streamingRoute(
     broadcaster: ProcessEventBroadcaster,
     logTailService: LogTailService,
-    authorizer: Authorizer,
+    gate: StreamGate,
     processManager: ProcessManager,
     llmEventStreamService: LlmEventStreamService,
-    sseLimiter: SseConnectionLimiter = SseConnectionLimiter(),
 ) {
     // One limiter for the app lifetime (streamingRoute is registered once), holding both the
     // per-caller and the server-wide concurrent-stream caps.
     route("/stream") {
-        processEventsStreamRoute(sseLimiter, broadcaster, authorizer, processManager)
-        agentEventsStreamRoute(sseLimiter, broadcaster, authorizer)
-        processLogsStreamRoute(sseLimiter, logTailService, authorizer, processManager)
-        llmEventsStreamRoute(sseLimiter, llmEventStreamService, authorizer, processManager)
+        processEventsStreamRoute(gate.sseLimiter, broadcaster, gate.authorizer, processManager)
+        agentEventsStreamRoute(gate.sseLimiter, broadcaster, gate.authorizer)
+        processLogsStreamRoute(gate.sseLimiter, logTailService, gate.authorizer, processManager)
+        llmEventsStreamRoute(gate.sseLimiter, llmEventStreamService, gate.authorizer, processManager)
     }
 }
 

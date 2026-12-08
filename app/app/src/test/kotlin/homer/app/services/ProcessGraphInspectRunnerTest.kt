@@ -1,6 +1,7 @@
 package homer.app.services
 
 import homer.app.fixtures.awaitProcessExit
+import homer.app.infra.GraphCommand
 import homer.app.infra.GraphSubprocessOutcome
 import homer.app.infra.MAX_GRAPH_STDERR_BYTES
 import homer.app.infra.MAX_GRAPH_STDOUT_BYTES
@@ -247,9 +248,12 @@ class ProcessGraphInspectRunnerTest {
 
             val outcome =
                 runBoundedGraphSubprocess(
-                    python = python.toString(),
-                    args = listOf("inspect", "--module", "pkg.mod", "--json"),
-                    env = emptyMap(),
+                    command =
+                        GraphCommand(
+                            python = python.toString(),
+                            args = listOf("inspect", "--module", "pkg.mod", "--json"),
+                            env = emptyMap(),
+                        ),
                     timeout = 10.seconds,
                     startProcess = { CloseTrackingProcess(it.start()).also { p -> started = p } },
                 )
@@ -271,9 +275,12 @@ class ProcessGraphInspectRunnerTest {
 
             val outcome =
                 runBoundedGraphSubprocess(
-                    python = python.toString(),
-                    args = listOf("state", "--module", "pkg.mod", "--thread", "thread-1"),
-                    env = emptyMap(),
+                    command =
+                        GraphCommand(
+                            python = python.toString(),
+                            args = listOf("state", "--module", "pkg.mod", "--thread", "thread-1"),
+                            env = emptyMap(),
+                        ),
                     timeout = 1.seconds,
                     startProcess = { CloseTrackingProcess(it.start()).also { p -> started = p } },
                 )
@@ -294,9 +301,12 @@ class ProcessGraphInspectRunnerTest {
 
             val outcome =
                 runBoundedGraphSubprocess(
-                    python = python.toString(),
-                    args = listOf("inspect", "--module", "pkg.mod", "--json"),
-                    env = emptyMap(),
+                    command =
+                        GraphCommand(
+                            python = python.toString(),
+                            args = listOf("inspect", "--module", "pkg.mod", "--json"),
+                            env = emptyMap(),
+                        ),
                     timeout = 15.seconds,
                     startProcess = { CloseTrackingProcess(it.start()).also { p -> started = p } },
                 )
@@ -325,9 +335,12 @@ class ProcessGraphInspectRunnerTest {
                 val job =
                     launch(Dispatchers.IO) {
                         runBoundedGraphSubprocess(
-                            python = python.toString(),
-                            args = listOf("state", "--module", "pkg.mod", "--thread", "thread-1"),
-                            env = emptyMap(),
+                            command =
+                                GraphCommand(
+                                    python = python.toString(),
+                                    args = listOf("state", "--module", "pkg.mod", "--thread", "thread-1"),
+                                    env = emptyMap(),
+                                ),
                             timeout = 5.seconds,
                             startProcess = { CloseTrackingProcess(it.start()).also { p -> started.complete(p) } },
                         )

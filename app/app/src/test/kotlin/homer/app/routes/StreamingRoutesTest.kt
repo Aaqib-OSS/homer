@@ -238,10 +238,9 @@ class StreamingRoutesTest {
                     streamingRoute(
                         broadcaster = mockk(relaxed = true),
                         logTailService = mockk(relaxed = true),
-                        authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
+                        gate = StreamGate(Authorizer(emptyMap(), emptyMap(), enabled = false), limiter),
                         processManager = mockk(relaxed = true),
                         llmEventStreamService = mockk(relaxed = true),
-                        sseLimiter = limiter,
                     )
                 }
             }

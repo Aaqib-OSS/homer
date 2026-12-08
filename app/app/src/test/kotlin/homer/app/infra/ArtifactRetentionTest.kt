@@ -1,5 +1,6 @@
 package homer.app.infra
 
+import homer.app.infra.ArtifactRetention.RetentionPolicy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -58,8 +59,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("decision.json", "sub/*.md"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("decision.json", "sub/*.md"), Long.MAX_VALUE),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 2, truncated = false), result)
@@ -83,9 +83,8 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("decision.json", "*.md", "cmd_0.out"),
                 // Exactly fits decision.json (10B) + summary.md (10B), not cmd_0.out (1KB).
-                maxBytes = 20,
+                policy = RetentionPolicy(listOf("decision.json", "*.md", "cmd_0.out"), 20),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 2, truncated = true), result)
@@ -104,8 +103,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("nothing-matches-*"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("nothing-matches-*"), Long.MAX_VALUE),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = false), result)
@@ -127,8 +125,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("*.json"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("*.json"), Long.MAX_VALUE),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 1, truncated = false), result)
@@ -147,9 +144,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("*.json"),
-                maxBytes = 1_000_000,
-                maxWalkEntries = 3,
+                policy = RetentionPolicy(listOf("*.json"), 1_000_000, maxWalkEntries = 3),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = true), result)
@@ -180,9 +175,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("*.json"),
-                maxBytes = 1_000_000,
-                maxWalkEntries = 6,
+                policy = RetentionPolicy(listOf("*.json"), 1_000_000, maxWalkEntries = 6),
                 beforeDeleteWalk = { Files.writeString(layout.artifactsDir.resolve("late.txt"), "late") },
             )
 
@@ -224,9 +217,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = artifactsDir,
-                globs = listOf("decision.json"),
-                maxBytes = Long.MAX_VALUE,
-                maxWalkEntries = 5,
+                policy = RetentionPolicy(listOf("decision.json"), Long.MAX_VALUE, maxWalkEntries = 5),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 1, truncated = false), result)
@@ -247,8 +238,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = artifactsDirWithRedundantSegment,
-                globs = listOf("decision.json"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("decision.json"), Long.MAX_VALUE),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 1, truncated = false), result)
@@ -269,8 +259,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = narrowRoot,
                 artifactsDir = artifactsDir,
-                globs = listOf("*.json"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("*.json"), Long.MAX_VALUE),
             )
         }
 
@@ -288,8 +277,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = layout.artifactsDir,
-                globs = listOf("*.json"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("*.json"), Long.MAX_VALUE),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = false), result)
@@ -304,8 +292,7 @@ class ArtifactRetentionTest {
             ArtifactRetention.prune(
                 workspaceRoot = root,
                 artifactsDir = Path.of("artifacts"),
-                globs = listOf("*.json"),
-                maxBytes = Long.MAX_VALUE,
+                policy = RetentionPolicy(listOf("*.json"), Long.MAX_VALUE),
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = false), result)
