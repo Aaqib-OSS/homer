@@ -68,6 +68,7 @@ class ContinuationServiceTest {
         assertFalse("tok-secret-value" in text)
         assertTrue("API_TOKEN" in text)
     }
+
     private val repo = mockk<ContinuationRepository>(relaxed = true)
     private val questions = mockk<QuestionsService>()
     private val agents = mockk<AgentsService>()
@@ -300,8 +301,12 @@ class ContinuationServiceTest {
             val noBlock = mockk<Agent>().also { every { it.dispatch } returns null }
             val disabled = mockk<Agent>().also { every { it.dispatch } returns AgentDispatchConfig(enabled = false) }
             every { agents.agents } returns mapOf("noblock" to noBlock, "disabled" to disabled)
-            assertFailsWith<AgentNotDispatchableException> { service().create(ContinuationRegistration(7, "noblock", emptyMap(), "HMR_LG_RESUME", null), 42, null) }
-            assertFailsWith<AgentNotDispatchableException> { service().create(ContinuationRegistration(7, "disabled", emptyMap(), "HMR_LG_RESUME", null), 42, null) }
+            assertFailsWith<AgentNotDispatchableException> {
+                service().create(ContinuationRegistration(7, "noblock", emptyMap(), "HMR_LG_RESUME", null), 42, null)
+            }
+            assertFailsWith<AgentNotDispatchableException> {
+                service().create(ContinuationRegistration(7, "disabled", emptyMap(), "HMR_LG_RESUME", null), 42, null)
+            }
         }
 
     @Test
@@ -313,7 +318,9 @@ class ContinuationServiceTest {
             every { agents.agents } returns mapOf("h" to agent)
             coEvery { repo.create(any(), any()) } returns null
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
+                service(
+                    DispatchConfig(maxPending = 1),
+                ).create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             }
         }
 
@@ -411,7 +418,12 @@ class ContinuationServiceTest {
             val stored = slot<Continuation>()
             coEvery { repo.create(capture(stored), any()) } returns 11
 
-            val id = realResolverService().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null), 42, null)
+            val id =
+                realResolverService().create(
+                    ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null),
+                    42,
+                    null,
+                )
 
             assertEquals(11, id)
             // Nothing inherited is persisted: the row keeps the caller's params and the fire
@@ -427,7 +439,11 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessInfo(7) } returns originRow()
 
             assertFailsWith<ValidationException> {
-                realResolverService().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null), 42, null)
+                realResolverService().create(
+                    ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null),
+                    42,
+                    null,
+                )
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
@@ -442,7 +458,11 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessInfo(7) } returns originRow(agentName = "asker")
 
             assertFailsWith<ValidationException> {
-                realResolverService().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null), 42, null)
+                realResolverService().create(
+                    ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null),
+                    42,
+                    null,
+                )
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }

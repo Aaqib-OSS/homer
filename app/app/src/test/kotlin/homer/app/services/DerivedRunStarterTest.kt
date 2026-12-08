@@ -87,7 +87,18 @@ class DerivedRunStarterTest {
                 ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker", rootProcessId = null)
             coEvery { runStarter.start(any(), any(), any(), any()) } returns 99
 
-            starter().startInheriting(OriginRun(7, "asker", null) { processManager.getProcessInfo(7) }, dispatchable, emptyMap(), "HMR_LG_RESUME", { "{}" }, emptySet(), "continuation", "Continuation")
+            starter().startInheriting(
+                OriginRun(7, "asker", null) {
+                    processManager.getProcessInfo(7)
+                },
+                dispatchable,
+                emptyMap(),
+                "HMR_LG_RESUME",
+                { "{}" },
+                emptySet(),
+                "continuation",
+                "Continuation",
+            )
 
             coVerify {
                 runStarter.start(
@@ -112,11 +123,33 @@ class DerivedRunStarterTest {
                 ProcessInfo(id = 3, status = ProcessStatus.FINISHED, agentName = "other", owner = "bob")
             every { authorizer.canSee("alice", "bob", "other") } returns false
 
-            starter().startInheriting(OriginRun(7, "asker", "alice") { processManager.getProcessInfo(7) }, dispatchable, emptyMap(), "p", { "{}" }, emptySet(), "dispatch", "Dispatch")
+            starter().startInheriting(
+                OriginRun(7, "asker", "alice") {
+                    processManager.getProcessInfo(7)
+                },
+                dispatchable,
+                emptyMap(),
+                "p",
+                { "{}" },
+                emptySet(),
+                "dispatch",
+                "Dispatch",
+            )
             assertNull(request.captured.rootProcessId)
 
             every { authorizer.canSee("alice", "bob", "other") } returns true
-            starter().startInheriting(OriginRun(7, "asker", "alice") { processManager.getProcessInfo(7) }, dispatchable, emptyMap(), "p", { "{}" }, emptySet(), "dispatch", "Dispatch")
+            starter().startInheriting(
+                OriginRun(7, "asker", "alice") {
+                    processManager.getProcessInfo(7)
+                },
+                dispatchable,
+                emptyMap(),
+                "p",
+                { "{}" },
+                emptySet(),
+                "dispatch",
+                "Dispatch",
+            )
             assertEquals(3, request.captured.rootProcessId)
         }
 
@@ -154,7 +187,18 @@ class DerivedRunStarterTest {
 
             starter(
                 AgentInputResolver(),
-            ).startInheriting(OriginRun(7, "h", null) { processManager.getProcessInfo(7) }, graph, emptyMap(), "p", { "{}" }, emptySet(), "continuation", "Continuation")
+            ).startInheriting(
+                OriginRun(7, "h", null) {
+                    processManager.getProcessInfo(7)
+                },
+                graph,
+                emptyMap(),
+                "p",
+                { "{}" },
+                emptySet(),
+                "continuation",
+                "Continuation",
+            )
 
             assertEquals("the subject", request.captured.resolveInputs.invoke()["SUMMARY"])
         }
@@ -165,7 +209,18 @@ class DerivedRunStarterTest {
             coEvery { runStarter.start(any(), any(), any(), any()) } throws ServerDrainingException()
 
             assertFailsWith<ServerDrainingException> {
-                starter().startInheriting(OriginRun(7, "asker", null) { processManager.getProcessInfo(7) }, dispatchable, emptyMap(), "p", { "{}" }, emptySet(), "dispatch", "Dispatch")
+                starter().startInheriting(
+                    OriginRun(7, "asker", null) {
+                        processManager.getProcessInfo(7)
+                    },
+                    dispatchable,
+                    emptyMap(),
+                    "p",
+                    { "{}" },
+                    emptySet(),
+                    "dispatch",
+                    "Dispatch",
+                )
             }
         }
 

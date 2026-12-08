@@ -700,7 +700,13 @@ class ContinuationRoutesTest {
             val ids =
                 runBlocking {
                     h.questions.registerProcess(7, "asker")
-                    (1..3).map { h.continuations.create(ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null), watched, null) }
+                    (1..3).map {
+                        h.continuations.create(
+                            ContinuationRegistration(7, "handler", emptyMap(), "HMR_LG_RESUME", null),
+                            watched,
+                            null,
+                        )
+                    }
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions

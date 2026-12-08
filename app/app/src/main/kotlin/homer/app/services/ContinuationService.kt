@@ -108,9 +108,7 @@ internal class ContinuationService(
      * Checks everything [create] does before its insert, throwing what [create] would. A caller starting a
      * sub first must call it, so a 4xx leaves no untracked run. See ADR-0023, ADR-0026, ADR-0039.
      */
-    suspend fun validate(
-        registration: ContinuationRegistration,
-    ) {
+    suspend fun validate(registration: ContinuationRegistration) {
         gate.check(registration)
     }
 
@@ -146,8 +144,7 @@ internal class ContinuationService(
     suspend fun validateJoin(
         registration: ContinuationRegistration,
         subAgents: List<String>,
-    ): Unit =
-        gate.validateJoin(registration, subAgents)
+    ): Unit = gate.validateJoin(registration, subAgents)
 
     /**
      * Registers a JOIN over the started subs in [watches], resuming [ContinuationRegistration.target] once

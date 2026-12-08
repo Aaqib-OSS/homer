@@ -114,7 +114,11 @@ class DispatchRoutesTest {
             val token = runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(DispatchRegistration(7, "handler", "answer", emptyMap(), null), "Which region?", listOf("us", "eu"))
+                    h.dispatchRecords.create(
+                        DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                        "Which region?",
+                        listOf("us", "eu"),
+                    )
                 }
 
             mountApiV1Routes {
@@ -216,7 +220,11 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(DispatchRegistration(7, "handler", "answer", emptyMap(), null), "Which region?", listOf("us", "eu"))
+                    h.dispatchRecords.create(
+                        DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                        "Which region?",
+                        listOf("us", "eu"),
+                    )
                 }
 
             mountApiV1Routes {
@@ -251,7 +259,11 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(DispatchRegistration(7, "handler", "answer", emptyMap(), null), "Which region?", listOf("us", "eu"))
+                    h.dispatchRecords.create(
+                        DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                        "Which region?",
+                        listOf("us", "eu"),
+                    )
                 }
 
             mountApiV1Routes {
@@ -373,7 +385,14 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val ids =
                 runBlocking {
-                    (1..3).map { h.dispatchRecords.create(DispatchRegistration(7, "handler", "answer", emptyMap(), null), "Q$it?", emptyList()).dispatchId }
+                    (1..3).map {
+                        h.dispatchRecords
+                            .create(
+                                DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                                "Q$it?",
+                                emptyList(),
+                            ).dispatchId
+                    }
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions

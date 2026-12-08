@@ -7,10 +7,10 @@ import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.TestFixtures.firstText
 import homer.app.fixtures.all
 import homer.app.fixtures.passthroughDispatchRecordService
+import homer.app.models.DispatchRegistration
 import homer.app.models.NewRunRecord
 import homer.app.models.QuestionsConfig
 import homer.app.models.RunMessagesConfig
-import homer.app.models.DispatchRegistration
 import homer.app.services.persistence.RunMessagesRepository
 import io.mockk.coEvery
 import io.mockk.coVerify

@@ -28,9 +28,7 @@ internal class ContinuationRegistrationGate(
      * returns the owner the row records. A caller starting a sub first must call it, so a 4xx leaves no
      * untracked run. See ADR-0023, ADR-0026, ADR-0039.
      */
-    suspend fun check(
-        registration: ContinuationRegistration,
-    ): String? = checkRegistration(registration).owner
+    suspend fun check(registration: ContinuationRegistration): String? = checkRegistration(registration).owner
 
     /**
      * [check], a sub count of 1..`maxJoinSubs`, and every sub agent's dispatchability and hop authorization.
@@ -60,9 +58,7 @@ internal class ContinuationRegistrationGate(
      * nothing (`watchedProcessId` 0): the origin's live agent and the owner the check returned, with
      * the TTL counted from now.
      */
-    suspend fun pendingContinuation(
-        registration: ContinuationRegistration,
-    ): Continuation {
+    suspend fun pendingContinuation(registration: ContinuationRegistration): Continuation {
         val checked = checkRegistration(registration)
         val now = tuning.nowSec()
         return Continuation(
@@ -86,9 +82,7 @@ internal class ContinuationRegistrationGate(
     }
 
     /** The shared gate [DispatchTargetGate.check] over the origin's live registration, [ContinuationRegistration.resumeParam] validated first. */
-    private suspend fun checkRegistration(
-        registration: ContinuationRegistration,
-    ): Registration {
+    private suspend fun checkRegistration(registration: ContinuationRegistration): Registration {
         val live = questionsService.liveRegistration(registration.originProcessId)
         validatePayloadParam(registration.resumeParam, "resumeParam", registration.params)
         val effectiveTtl = registration.ttlSec ?: tuning.dispatch.defaultTtlSec
