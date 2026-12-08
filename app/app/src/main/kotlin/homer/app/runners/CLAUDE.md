@@ -11,7 +11,7 @@ examples under one contract.
 Part of the code this contract is written against lives in the
 [`runner-protocol`](../../../../../../../runner-protocol/) module instead, under these same
 `homer.app.*` packages: the protocol DTOs (`RunnerProtocol`, `RunnerOp`, `ClaimResponse`, …), the
-tar pack/apply code (`TarStreams`, `TarExtraction`, `UploadWalk`, `BoundedTarInputStream`),
+tar pack/apply code (`TarStreams`, `TarExtraction`, `TarRequests`, `UploadWalk`, `BoundedTarInputStream`),
 `DownloadMode`, `PathSafety`, `ProcessGroupSupport`, `Dumpability`, `coRunCatching`,
 `RunnerTagValidation` and `isHttpsOrLoopbackHttpUrl` — the module `:app` and `:homer-runner` both
 depend on (ADR-0119). Edit them in `app/runner-protocol/src/main/kotlin/homer/app/...` and run
@@ -42,8 +42,9 @@ normalized is refused (both the link and, for a write-through dangling
 link, the destination the write landed on are deleted, the extract
 failed) rather than left with its pre-existing mode — a non-POSIX
 target, which has no mode to normalize, still extracts bytes-only. A tar-backed
-`download` also packs under a byte budget: `TarStreams.pack` takes an optional
-`maxBytes`, and the reference instance sets it to `TarStreams.MAX_PACKED_BYTES`
+`download` also packs under a byte budget: `TarStreams.pack` takes a `TarPackRequest`
+(`TarRequests`), whose optional `maxBytes` the reference instance sets to
+`TarStreams.MAX_PACKED_BYTES`
 (1 GiB, the same ceiling an extraction spends), failing the op with a fixed
 reason past it and deleting the temporary archive (ADR-0047 rule 4, CWE-400). Only the
 local runner keeps all of those no-ops; ssh implements the transfer primitives
