@@ -81,13 +81,14 @@ as a premature abstraction; a field added to either spec must be added to
 
 **A lost Kubernetes exec channel** is diagnosed in
 `KubernetesShellExecutor.exitCodeOf` after `failIfPodStopped`: a pod
-Kubernetes stopped keeps its own reason. A loss on a running pod kills the
+Kubernetes stopped keeps its own termination reason. A loss on a running pod
+kills the
 leftover command pod-wide (`killInsidePod`, ADR-0041), failing the step
 `ExecChannelLost` — never a reattach: a running command is killed, not waited
 for. An env-file upload is re-sent on a lost channel, and
 `retryUnstartedExec: true` re-execs a command whose launcher took no claim
 (the `mkdir` proves nothing ran); anything else kills; the termination
-carries `launched` and the `execLoss` (ADR-0103).
+carries `launched` and the recorded `execLoss` (ADR-0103).
 
 Every run reaches a runner through the claim queue (ADR-0066):
 `RunnerRegistry.forAgent(agent)` returns a `QueuedRunner` whose
