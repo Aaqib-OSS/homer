@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.seconds
 /** What a lost exec channel records, ending by ending, and that the step's own behaviour is untouched (ADR-0103). */
 class KubernetesExecLossTest {
     @Test
-    fun `every ending is recorded with its kind, its close details and one sink call`(
+    fun `every ending is recorded, and none of them changes the step's decision`(
         @TempDir tmp: Path,
     ) = runTest {
         for (ending in endings()) {
@@ -47,35 +47,20 @@ class KubernetesExecLossTest {
             assertEquals(listOf(ending.kind), recorded.map { it.kind }, "one sink call per loss: ${ending.kind}")
             assertEquals(ending.closeCode, seen.single().execLoss?.closeCode, "the close code: ${ending.kind}")
             assertEquals(ending.status, seen.single().execLoss?.status != null, "whether the pod's status was kept: ${ending.kind}")
+            assertEquals(EXEC_CHANNEL_LOST, thrown.reason, "the loss is still a loss: ${ending.kind}")
+            assertEquals(EXEC_CHANNEL_LOST, seen.single().reason, "the termination still names the loss: ${ending.kind}")
+            assertEquals(seen.single().message, thrown.message, "the step error is the termination's own sentence: ${ending.kind}")
+            assertTrue(
+                thrown.message.orEmpty().contains("exec channel to pod pod-1 was lost while the pod was running"),
+                "the message still names the case (${ending.kind}): ${thrown.message}",
+            )
+            assertTrue(
+                thrown.message.orEmpty().contains("ended without an exit status"),
+                "the message still says the channel ended without a status (${ending.kind}): ${thrown.message}",
+            )
+            assertNull(seen.single().launched, "without the opt-in the loss states no launch: ${ending.kind}")
+            assertTrue(KILL_ARGV in pod.started, "the leftover command is still killed pod-wide (${ending.kind}): ${pod.started}")
         }
-    }
-
-    @Test
-    fun `a recorded loss changes nothing the step decides`(
-        @TempDir tmp: Path,
-    ) = runTest {
-        val seen = mutableListOf<PodTermination>()
-        val recorded = mutableListOf<ExecLoss>()
-        val pod = LostPod(endings().first { it.kind == "failure_status_no_exit" })
-
-        val thrown =
-            assertThrows<PodFailedDuringExecutionException> {
-                pod.executor(runningPodApi(), seen).cmd(request(), output(tmp, recorded))
-            }
-
-        assertEquals(EXEC_CHANNEL_LOST, thrown.reason)
-        assertEquals(EXEC_CHANNEL_LOST, seen.single().reason)
-        assertEquals(seen.single().message, thrown.message, "the step error is the termination's own sentence")
-        assertTrue(
-            thrown.message.orEmpty().contains("exec channel to pod pod-1 was lost while the pod was running"),
-            "the message still names the case: ${thrown.message}",
-        )
-        assertTrue(
-            thrown.message.orEmpty().contains("ended without an exit status"),
-            "the message still says the channel ended without a status: ${thrown.message}",
-        )
-        assertNull(seen.single().launched, "without the opt-in the loss states no launch")
-        assertTrue(KILL_ARGV in pod.started, "the leftover command is still killed pod-wide: ${pod.started}")
     }
 
     @Test
