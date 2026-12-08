@@ -81,7 +81,7 @@ as a premature abstraction; a field added to either spec must be added to
 
 **A lost Kubernetes exec channel** is diagnosed in
 `KubernetesShellExecutor.exitCodeOf`, after `failIfPodStopped`: a pod
-Kubernetes stopped keeps its own termination reason. A loss on a
+Kubernetes stopped keeps its own reason. A loss on a
 running pod kills the leftover command pod-wide (`killInsidePod`, ADR-0041)
 and fails the step `ExecChannelLost` — never a reattach: a command still
 running is killed, not waited for. An env-file upload is re-sent when
