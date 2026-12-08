@@ -27,6 +27,7 @@ import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -726,6 +727,36 @@ class KubernetesWorkspaceSyncTest {
 
         assertEquals("private file upload to '/w/.homer/env' failed while streaming (still running): IOException", e.message)
         verify { dying.destroyForcibly() }
+    }
+
+    @Test
+    fun `a lost upload channel carries how it ended, and the message is unchanged`() {
+        val probe = ExecEndingProbe()
+        probe.closed(1006, "gone")
+        val dying =
+            ObservedExecProcess(
+                mockk<Process>(relaxed = true) {
+                    every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                    every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                    every { outputStream } returns
+                        object : java.io.OutputStream() {
+                            override fun write(b: Int) = throw java.io.IOException("exec channel closed")
+                        }
+                    every { waitFor(any<Long>(), any<TimeUnit>()) } answers {
+                        waitUnfinished(firstArg(), secondArg())
+                        false
+                    }
+                },
+                probe,
+            )
+        val sync = KubernetesWorkspaceSync(KubernetesExecClient { _, _, _, _ -> dying }, "ns", "pod-1")
+
+        val e = assertFailsWith<LostTransferChannelException> { sync.writePrivateFile("/w/.homer/env/a1.env", "s3cr3t-Ab9".toByteArray()) }
+
+        assertEquals("private file upload to '/w/.homer/env' failed while streaming (still running): IOException", e.message)
+        val ending = assertNotNull(e.ending)
+        assertEquals(ExecLossKind.NO_STATUS_CLOSE, ending.classify())
+        assertEquals(1006, ending.closeCode)
     }
 
     @Test

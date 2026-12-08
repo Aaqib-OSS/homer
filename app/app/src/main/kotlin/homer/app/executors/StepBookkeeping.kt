@@ -4,6 +4,7 @@ import homer.app.EnvConstants
 import homer.app.SpanAttributes
 import homer.app.exceptions.CommandExecutionException
 import homer.app.infra.DefaultTextCompiler
+import homer.app.infra.ExecLossSink
 import homer.app.infra.FileOperations
 import homer.app.infra.ResultToEnvMapper
 import homer.app.infra.SecretRedactor
@@ -13,10 +14,12 @@ import homer.app.infra.Workspace
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.CommandResult
+import homer.app.models.ExecLoss
 import homer.app.models.ExecutionInfo
 import homer.app.models.StopReason
 import homer.app.models.kind
 import homer.app.runners.RunnerSession
+import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.context.Context
 import java.nio.file.Path
@@ -77,6 +80,37 @@ internal fun startCommandSpan(
     commandSpan.setAttribute("command.label", command.label)
     session.metadata.forEach { (key, value) -> commandSpan.setAttribute(key, value) }
     return commandSpan
+}
+
+/**
+ * The sink recording a runner's lost exec channel on [this] span: one event per loss, and the loss's fields as
+ * attributes, where a later loss overwrites the fields it carries — an attribute OTel merges, never clears (ADR-0103).
+ */
+internal fun Span.execLossSink(): ExecLossSink = ExecLossSink { loss -> recordExecLoss(loss) }
+
+private fun Span.recordExecLoss(loss: ExecLoss) {
+    val attributes = execLossAttributes(loss)
+    addEvent(SpanAttributes.EXEC_LOSS_EVENT, attributes)
+    setAllAttributes(attributes)
+}
+
+private fun execLossAttributes(loss: ExecLoss): Attributes {
+    val builder = Attributes.builder()
+    builder.put(SpanAttributes.EXEC_LOSS_KIND, loss.kind)
+    loss.closeCode?.let { builder.put(SpanAttributes.EXEC_LOSS_CLOSE_CODE, it.toLong()) }
+    builder.put(SpanAttributes.EXEC_LOSS_CLOSE_REASON, loss.closeReason)
+    loss.status?.let {
+        builder.put(SpanAttributes.EXEC_LOSS_STATUS, it.status)
+        builder.put(SpanAttributes.EXEC_LOSS_STATUS_REASON, it.reason)
+        builder.put(SpanAttributes.EXEC_LOSS_STATUS_MESSAGE, it.message)
+        builder.put(SpanAttributes.EXEC_LOSS_STATUS_CAUSES, it.causes.joinToString("; "))
+    }
+    builder.put(SpanAttributes.EXEC_LOSS_CHANNEL_OPEN_MS, loss.channelOpenMs)
+    builder.put(SpanAttributes.EXEC_LOSS_STDOUT_BYTES, loss.stdoutBytes)
+    builder.put(SpanAttributes.EXEC_LOSS_STDERR_BYTES, loss.stderrBytes)
+    builder.put(SpanAttributes.EXEC_LOSS_STDIN_CLOSED, loss.stdinClosed)
+    loss.stdinClosedBeforeEndMs?.let { builder.put(SpanAttributes.EXEC_LOSS_STDIN_CLOSED_BEFORE_END_MS, it) }
+    return builder.build()
 }
 
 /** The command's `when` predicate evaluated on [session] against the current env; null when it has none. */

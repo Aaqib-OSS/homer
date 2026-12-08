@@ -91,6 +91,21 @@ the leftover command is killed pod-wide first, as decided above. A real exit cod
   the pod-wide kill. Its step fails either way; the kill reaches only the run's own earlier
   leftovers, since the pod is the run's own.
 
+### Note (2026-12-08): the three endings are recorded, not only collapsed
+
+The three endings above are no longer indistinguishable in the record. Homer opens the exec
+websocket itself — client-java's listener is handed neither the close code nor the status frame —
+and records which of them happened as `homer.exec.loss_kind` on the step's `command_execution_N`
+span: `no_status_close`, `unparsable_status`, `failure_status_no_exit` or `client_closed`. The same
+record rides the run's `runner.termination` as `execLoss`, with the close code and reason, the
+`v1.Status` frame the pod sent, the channel's open time, its stdout and stderr byte counts and
+whether Homer closed its stdin. Every text field is redacted and one-lined before it is stored, so
+no env value and no exec URL reaches a span, a log or the status API.
+
+This changes what is recorded, not what is decided: a negative exit value is still a lost channel,
+the leftover command is still killed pod-wide, and the step still fails `ExecChannelLost`. No
+reattach, retry or recovery path was added.
+
 ## Amendment (2026-12-07): a loss before the command started is retried, opt-in
 
 Most of the observed losses are not the case this decision was written for. An env-file upload

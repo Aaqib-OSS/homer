@@ -169,7 +169,10 @@ fun RunnerState.toResponse(
                     events = it.events,
                 )
             },
-        termination = this.termination?.let { PodTerminationResponse(reason = it.reason, message = it.message, launched = it.launched) },
+        termination =
+            this.termination?.let {
+                PodTerminationResponse(reason = it.reason, message = it.message, launched = it.launched, execLoss = it.execLoss)
+            },
         jobName = this.jobName,
     )
 

@@ -1,5 +1,8 @@
 package homer.app.runners.kubernetes
 
+import homer.app.apiJson
+import homer.app.models.ExecLoss
+import homer.app.models.ExecLossStatus
 import homer.app.models.PodTermination
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.Codepoint
@@ -19,6 +22,7 @@ import io.kubernetes.client.openapi.models.V1PodStatus
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 import java.net.SocketTimeoutException
 import java.time.OffsetDateTime
@@ -183,5 +187,52 @@ class PodTerminationTest {
     @Test
     fun `summary of another reason is message and reason`() {
         assertEquals("m (OOMKilled)", PodTermination("OOMKilled", "m").summary(10800))
+    }
+
+    @Test
+    fun `a termination with a recorded loss round-trips it whole`() {
+        val termination =
+            PodTermination(
+                reason = EXEC_CHANNEL_LOST,
+                message = "m",
+                launched = false,
+                execLoss =
+                    ExecLoss(
+                        kind = "failure_status_no_exit",
+                        closeCode = 1006,
+                        closeReason = "gone",
+                        status =
+                            ExecLossStatus(
+                                status = "Failure",
+                                reason = "InternalError",
+                                message = "boom",
+                                causes = listOf("Cause: see ***"),
+                            ),
+                        channelOpenMs = 12,
+                        stdoutBytes = 3,
+                        stderrBytes = 4,
+                        stdinClosed = true,
+                        stdinClosedBeforeEndMs = 5,
+                    ),
+            )
+
+        assertEquals(termination, apiJson.decodeFromString(PodTermination.serializer(), apiJson.encodeToString(termination)))
+    }
+
+    @Test
+    fun `a termination without a loss carries an explicit null`() {
+        val encoded = apiJson.encodeToJsonElement(PodTermination.serializer(), PodTermination(EXEC_CHANNEL_LOST, "m"))
+
+        assertEquals("null", encoded.jsonObject["execLoss"].toString())
+    }
+
+    @Test
+    fun `a termination stored before the loss field existed still decodes`() {
+        val stored = """{"reason":"ExecChannelLost","message":"m","launched":true}"""
+
+        assertEquals(
+            PodTermination(EXEC_CHANNEL_LOST, "m", launched = true),
+            apiJson.decodeFromString(PodTermination.serializer(), stored),
+        )
     }
 }

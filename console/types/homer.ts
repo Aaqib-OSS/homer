@@ -77,7 +77,17 @@ export interface PodStartupFailure { reason: string; message: string; events: st
 
 // Pod Termination (the pod was stopped by Kubernetes, or the exec channel into it was lost).
 // `launched` is set only on ExecChannelLost: false = never started, true = it did, null = unknown (ADR-0103).
-export interface PodTermination { reason: string; message: string; launched?: boolean | null }
+export interface PodTermination { reason: string; message: string; launched?: boolean | null; execLoss?: ExecLoss | null }
+
+// Why one Kubernetes exec channel ended without an exit status: `kind` is `no_status_close`, `unparsable_status`,
+// `failure_status_no_exit` or `client_closed`. Every text field is redacted server-side (ADR-0103, ADR-0047 rule 7).
+export interface ExecLoss {
+  kind: string; closeCode?: number | null; closeReason?: string; status?: ExecLossStatus | null; channelOpenMs?: number;
+  stdoutBytes?: number; stderrBytes?: number; stdinClosed?: boolean; stdinClosedBeforeEndMs?: number | null;
+}
+
+// The `v1.Status` frame a lost exec channel carried: the pod's own answer, as far as it got (ADR-0103).
+export interface ExecLossStatus { status?: string; reason?: string; message?: string; causes?: string[] }
 
 // Runner State (per-process)
 export interface RunnerState {

@@ -1,6 +1,7 @@
 package homer.app.infra
 
 import homer.app.models.CommandResult
+import homer.app.models.ExecLoss
 import java.nio.file.Path
 import kotlin.time.Duration
 
@@ -38,4 +39,16 @@ data class ExecOutput(
     val stdOut: Path,
     val stdErr: Path,
     val stdOutFilter: OutputLineFilter? = null,
+    /** Where the runner reports a lost exec channel; [ExecLossSink.NONE] for a runner that cannot lose one (ADR-0103). */
+    val execLoss: ExecLossSink = ExecLossSink.NONE,
 )
+
+/** Where a runner reports why an exec channel ended without an exit status; the step's span records it (ADR-0103). */
+fun interface ExecLossSink {
+    fun record(loss: ExecLoss)
+
+    companion object {
+        /** The sink of every runner that cannot lose an exec channel: it records nothing. */
+        val NONE: ExecLossSink = ExecLossSink { }
+    }
+}
