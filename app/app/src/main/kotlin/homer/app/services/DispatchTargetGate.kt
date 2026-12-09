@@ -2,6 +2,7 @@ package homer.app.services
 
 import homer.app.exceptions.ValidationException
 import homer.app.infra.AgentInputResolver
+import homer.app.models.DispatchRegistration
 import homer.app.services.QuestionsService.Question
 import homer.app.services.QuestionsService.QuestionStatus
 import org.slf4j.Logger
@@ -19,25 +20,40 @@ internal class DispatchTargetGate(
     private val processManager: ProcessManager,
     private val logger: Logger,
 ) {
-    /** Throws on the first failed gate; returns the origin run's owner, which the dispatch row records. */
+    /** The registration a passed gate resolved: its origin agent, owner and effective TTL, for the row. */
+    data class GatedDispatch(
+        val registration: DispatchRegistration,
+        val originAgentName: String,
+        val owner: String?,
+        val effectiveTtl: Int,
+    )
+
+    /** Throws on the first failed gate; returns the step outcome the dispatch row records. */
     suspend fun check(
-        originProcessId: Int,
+        registration: DispatchRegistration,
         originAgentName: String,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
         effectiveTtl: Int,
         label: String,
-    ): String? {
-        val origin = processManager.getProcessInfo(originProcessId)
+    ): GatedDispatch {
+        val origin = processManager.getProcessInfo(registration.originProcessId)
         val owner = origin?.owner
-        val target = authorizer.dispatchableTarget(agentsService, owner, originAgentName, agent)
-        val inherited = inheritedOriginInputs({ origin }, originAgentName, owner, target, label, logger)
-        agentInputResolver.validateSatisfiable(target, params.keys + answerParam + inherited.params.keys)
+        val target =
+            authorizer.dispatchableTarget(agentsService, owner, originAgentName, registration.agent)
+        val inherited =
+            inheritedOriginInputs(
+                OriginRun(registration.originProcessId, originAgentName, owner) { origin },
+                target,
+                label,
+                logger,
+            )
+        agentInputResolver.validateSatisfiable(
+            target,
+            registration.params.keys + registration.answerParam + inherited.params.keys,
+        )
         if (effectiveTtl <= 0) {
             throw ValidationException("ttlSec must be > 0; got $effectiveTtl", "ttlSec")
         }
-        return owner
+        return GatedDispatch(registration, originAgentName, owner, effectiveTtl)
     }
 
     /**
@@ -67,36 +83,32 @@ internal class DispatchTargetGate(
      * secret snapshot is captured only here, so the two create paths cannot capture it differently.
      */
     fun dispatchRow(
+        gated: GatedDispatch,
         questionId: String,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
-        originProcessId: Int,
-        originAgentName: String,
-        effectiveTtl: Int,
         now: Long,
-        owner: String?,
         kind: DispatchKind = DispatchKind.SINGLE,
-    ): Dispatch =
-        Dispatch(
+    ): Dispatch {
+        val registration = gated.registration
+        return Dispatch(
             id = 0,
             questionId = questionId,
             status = DispatchStatus.PENDING,
-            agentName = agent,
-            answerParam = answerParam,
-            params = params,
-            originProcessId = originProcessId,
-            originAgentName = originAgentName,
-            expiresAt = now + effectiveTtl,
+            agentName = registration.agent,
+            answerParam = registration.answerParam,
+            params = registration.params,
+            originProcessId = registration.originProcessId,
+            originAgentName = gated.originAgentName,
+            expiresAt = now + gated.effectiveTtl,
             createdAt = now,
-            owner = owner,
+            owner = gated.owner,
             // Captured now, read at fire: a value collected under `secret: true` must not become a
             // trace tag or an unredacted API field once the flag is flipped. See ADR-0052.
-            secretInputKeys = agentsService.agents[agent]?.secretEnvNames,
+            secretInputKeys = agentsService.agents[registration.agent]?.secretEnvNames,
             // paramName counterpart of secretInputKeys — see Dispatch.secretParamNames.
-            secretParamNames = agentsService.agents[agent]?.secretParamNames,
+            secretParamNames = agentsService.agents[registration.agent]?.secretParamNames,
             kind = kind,
         )
+    }
 
     /**
      * The answer [question] is served with, given its dispatch row [dispatch] — the batch a page already

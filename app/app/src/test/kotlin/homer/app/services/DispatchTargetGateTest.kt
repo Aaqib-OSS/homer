@@ -6,6 +6,7 @@ import homer.app.exceptions.ValidationException
 import homer.app.fixtures.AgentFixtures
 import homer.app.infra.AgentInputResolver
 import homer.app.models.AgentDispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.Param
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
@@ -41,7 +42,10 @@ class DispatchTargetGateTest {
         ttlSec: Int = 60,
         params: Map<String, String> = emptyMap(),
         answerParam: String = "answer",
-    ): String? = gate().check(7, "asker", "h", answerParam, params, ttlSec, "Dispatch")
+    ): String? =
+        gate()
+            .check(DispatchRegistration(7, "h", answerParam, params, ttlSec), "asker", ttlSec, "Dispatch")
+            .owner
 
     @Test
     fun `check refuses an unauthorized hop as an unknown agent`() =
@@ -74,7 +78,7 @@ class DispatchTargetGateTest {
             val refused =
                 assertFailsWith<ValidationException> {
                     DispatchTargetGate(authorizer, agents, AgentInputResolver(), processManager, LoggerFactory.getLogger("t"))
-                        .check(7, "asker", "h", "answer", emptyMap(), 60, "Dispatch")
+                        .check(DispatchRegistration(7, "h", "answer", emptyMap(), 60), "asker", 60, "Dispatch")
                 }
 
             assertEquals("params", refused.field)

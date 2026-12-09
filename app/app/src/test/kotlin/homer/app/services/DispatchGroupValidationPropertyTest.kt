@@ -9,6 +9,7 @@ import homer.app.infra.AgentInputResolver
 import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
 import homer.app.models.DispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.QuestionsConfig
 import homer.app.services.persistence.DispatchRepository
 import homer.app.services.persistence.DispatchRepository.GroupCreateOutcome
@@ -74,7 +75,7 @@ class DispatchGroupValidationPropertyTest {
             checkAll(Arb.int(1..12), Arb.int(0..20)) { maxGroupSize, n ->
                 val specs = List(n) { DispatchGroupService.QuestionSpec("q$it") }
                 val call: suspend () -> DispatchGroupService.CreateResult = {
-                    service(maxGroupSize).create(7, specs, "h", "answer", emptyMap(), null)
+                    service(maxGroupSize).create(DispatchRegistration(7, "h", "answer", emptyMap(), null), specs)
                 }
 
                 if (n == 0) {
@@ -123,7 +124,7 @@ class DispatchGroupValidationPropertyTest {
             checkAll(Arb.list(Arb.string(0..12), 1..4)) { texts ->
                 val specs = texts.map { DispatchGroupService.QuestionSpec(it) }
                 val call: suspend () -> DispatchGroupService.CreateResult = {
-                    svc.create(7, specs, "h", "answer", emptyMap(), null)
+                    svc.create(DispatchRegistration(7, "h", "answer", emptyMap(), null), specs)
                 }
 
                 if (texts.any { it.isBlank() || it.length > 8 }) {

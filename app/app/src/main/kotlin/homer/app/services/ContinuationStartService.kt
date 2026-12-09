@@ -38,27 +38,20 @@ internal class ContinuationStartService(
         // `params` go to the sub, `continueParams` and the thread id to the resumed parent, so the
         // LangGraph interrupt id reaches the parent. See ADR-0023.
         val continuationParams = continuationRunParams(request.continueThread, request.continueParams)
-        continuations.validate(
-            originProcessId = originProcessId,
-            target = continueAgent,
-            resumeParam = request.resumeParam,
-            params = continuationParams,
-            ttlSec = request.ttlSec,
-        )
+        val registration =
+            ContinuationRegistration(
+                originProcessId = originProcessId,
+                target = continueAgent,
+                params = continuationParams,
+                resumeParam = request.resumeParam,
+                ttlSec = request.ttlSec,
+            )
+        continuations.validate(registration)
         val resultTransformer = request.resultJsonPath?.let { path -> jsonPathResult(path, request.resumeParam) }
         val (dispatchedProcessId, continuationId) =
             killStartedOnFailure { started ->
                 val subId = dispatchService.dispatchNow(originProcessId, request.agent, request.params).also { started += it }
-                subId to
-                    continuations.create(
-                        originProcessId = originProcessId,
-                        watchedProcessId = subId,
-                        target = continueAgent,
-                        params = continuationParams,
-                        resumeParam = request.resumeParam,
-                        resultTransformer = resultTransformer,
-                        ttlSec = request.ttlSec,
-                    )
+                subId to continuations.create(registration, subId, resultTransformer)
             }
         return CreateRunResponse(dispatchedProcessId, continuationId)
     }
@@ -72,27 +65,20 @@ internal class ContinuationStartService(
         request: CreateJoinRequest,
     ): CreateJoinResponse {
         val continuationParams = continuationRunParams(request.continueThread, request.continueParams)
-        continuations.validateJoin(
-            originProcessId = originProcessId,
-            target = request.continueAgent,
-            subAgents = request.subs.map { it.agent },
-            resumeParam = request.resumeParam,
-            params = continuationParams,
-            ttlSec = request.ttlSec,
-        )
+        val registration =
+            ContinuationRegistration(
+                originProcessId = originProcessId,
+                target = request.continueAgent,
+                params = continuationParams,
+                resumeParam = request.resumeParam,
+                ttlSec = request.ttlSec,
+            )
+        continuations.validateJoin(registration, request.subs.map { it.agent })
         request.subs.forEach { dispatchService.validateDispatchNow(originProcessId, it.agent, it.params) }
         val (watches, continuationId) =
             killStartedOnFailure { started ->
                 val watches = request.subs.map { sub -> startJoinSub(originProcessId, sub, request.resumeParam, started) }
-                watches to
-                    continuations.createJoin(
-                        originProcessId = originProcessId,
-                        watches = watches,
-                        target = request.continueAgent,
-                        params = continuationParams,
-                        resumeParam = request.resumeParam,
-                        ttlSec = request.ttlSec,
-                    )
+                watches to continuations.createJoin(registration, watches)
             }
         return CreateJoinResponse(watches.map { it.watchedProcessId }, continuationId)
     }

@@ -10,6 +10,7 @@ import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
 import homer.app.models.CreateDispatchResponse
 import homer.app.models.DispatchListResponse
+import homer.app.models.DispatchRegistration
 import homer.app.models.DispatchResponse
 import homer.app.models.ErrorResponse
 import homer.app.models.QuestionsListResponse
@@ -98,7 +99,7 @@ class DispatchRoutesTest {
             texts: List<String>,
             params: Map<String, String> = emptyMap(),
         ): DispatchGroupService.CreateResult =
-            groups.create(7, texts.map { DispatchGroupService.QuestionSpec(it) }, "handler", "answer", params, null)
+            groups.create(DispatchRegistration(7, "handler", "answer", params, null), texts.map { DispatchGroupService.QuestionSpec(it) })
     }
 
     private fun expectedBody(msg: String): String = apiJson.encodeToString(ErrorResponse(msg = msg))
@@ -113,7 +114,11 @@ class DispatchRoutesTest {
             val token = runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(
+                        DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                        "Which region?",
+                        listOf("us", "eu"),
+                    )
                 }
 
             mountApiV1Routes {
@@ -215,7 +220,11 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(
+                        DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                        "Which region?",
+                        listOf("us", "eu"),
+                    )
                 }
 
             mountApiV1Routes {
@@ -250,7 +259,11 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(7, "Which region?", listOf("us", "eu"), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(
+                        DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                        "Which region?",
+                        listOf("us", "eu"),
+                    )
                 }
 
             mountApiV1Routes {
@@ -280,7 +293,7 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val created =
                 runBlocking {
-                    h.dispatchRecords.create(7, "Which region?", emptyList(), "handler", "answer", emptyMap(), null)
+                    h.dispatchRecords.create(DispatchRegistration(7, "handler", "answer", emptyMap(), null), "Which region?", emptyList())
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions
@@ -372,7 +385,14 @@ class DispatchRoutesTest {
             runBlocking { h.questions.registerProcess(7, "asker") }
             val ids =
                 runBlocking {
-                    (1..3).map { h.dispatchRecords.create(7, "Q$it?", emptyList(), "handler", "answer", emptyMap(), null).dispatchId }
+                    (1..3).map {
+                        h.dispatchRecords
+                            .create(
+                                DispatchRegistration(7, "handler", "answer", emptyMap(), null),
+                                "Q$it?",
+                                emptyList(),
+                            ).dispatchId
+                    }
                 }
             mountApiV1Routes {
                 every { questionsService } returns h.questions

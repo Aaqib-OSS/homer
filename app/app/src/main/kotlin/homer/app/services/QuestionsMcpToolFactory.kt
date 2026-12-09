@@ -4,6 +4,7 @@ import homer.app.infra.coRunCatching
 import homer.app.infra.runTool
 import homer.app.infra.toolError
 import homer.app.infra.toolResult
+import homer.app.models.DispatchRegistration
 import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -330,7 +331,19 @@ internal class QuestionsMcpToolFactory(
                     .orEmpty()
             val params = args.stringParams()
             val ttlSec = args.ttlSecArg()
-            val result = dispatchRecordService.create(processId, text, options, agent, answerParam, params, ttlSec)
+            val result =
+                dispatchRecordService.create(
+                    registration =
+                        DispatchRegistration(
+                            originProcessId = processId,
+                            agent = agent,
+                            answerParam = answerParam,
+                            params = params,
+                            ttlSec = ttlSec,
+                        ),
+                    text = text,
+                    options = options,
+                )
             CallToolResult(
                 content =
                     listOf(

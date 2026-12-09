@@ -7,6 +7,7 @@ import homer.app.exceptions.TooManyOpenQuestionsException
 import homer.app.exceptions.TooManyPendingDispatchesException
 import homer.app.exceptions.ValidationException
 import homer.app.infra.validatePayloadParam
+import homer.app.models.DispatchRegistration
 import homer.app.services.QuestionsService.Question
 import homer.app.services.persistence.DispatchRepository
 import kotlinx.serialization.builtins.ListSerializer
@@ -43,17 +44,13 @@ internal class DispatchGroupService(
     )
 
     /**
-     * Registers [questions] as one GROUP dispatch to [agent]. The size bounds are checked before any
-     * other gate and any row, so a refused group leaves nothing behind. The group counts against the
-     * global PENDING cap and the origin process's open-question cap. See ADR-0109.
+     * Registers [questions] as one GROUP dispatch to [DispatchRegistration.agent]. The size bounds are
+     * checked before any other gate and any row, so a refused group leaves nothing behind. The group
+     * counts against the global PENDING cap and the origin process's open-question cap. See ADR-0109.
      */
     suspend fun create(
-        originProcessId: Int,
+        registration: DispatchRegistration,
         questions: List<QuestionSpec>,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
     ): CreateResult {
         if (questions.isEmpty()) {
             throw ValidationException("A dispatch group needs at least one question", "questions")
@@ -61,38 +58,39 @@ internal class DispatchGroupService(
         if (questions.size > tuning.dispatch.maxGroupSize) {
             throw DispatchGroupTooLargeException(tuning.dispatch.maxGroupSize)
         }
-        val registration = questionsService.liveRegistration(originProcessId)
-        validatePayloadParam(answerParam, "answerParam", params)
+        val live = questionsService.liveRegistration(registration.originProcessId)
+        validatePayloadParam(registration.answerParam, "answerParam", registration.params)
         questions.forEach { questionsService.validateQuestionInput(it.text, it.options) }
-        val effectiveTtl = ttlSec ?: tuning.dispatch.defaultTtlSec
-        val owner = targetGate.check(originProcessId, registration.agentName, agent, answerParam, params, effectiveTtl, "Dispatch group")
+        val effectiveTtl = registration.ttlSec ?: tuning.dispatch.defaultTtlSec
+        val gated =
+            targetGate.check(
+                registration = registration,
+                originAgentName = live.agentName,
+                effectiveTtl = effectiveTtl,
+                label = "Dispatch group",
+            )
         val now = tuning.nowSec()
-        val members = questions.map { targetGate.questionRow(originProcessId, registration.agentName, it.text, it.options, now) }
+        val members =
+            questions.map { targetGate.questionRow(registration.originProcessId, live.agentName, it.text, it.options, now) }
         val dispatch =
             targetGate.dispatchRow(
+                gated = gated,
                 // A sentinel, not a question id: `dispatches.question_id` is uniquely indexed and a
                 // GROUP row names no single question. See ADR-0109.
                 questionId = GROUP_QUESTION_ID_PREFIX + UUID.randomUUID(),
-                agent = agent,
-                answerParam = answerParam,
-                params = params,
-                originProcessId = originProcessId,
-                originAgentName = registration.agentName,
-                effectiveTtl = effectiveTtl,
                 now = now,
-                owner = owner,
                 kind = DispatchKind.GROUP,
             )
         val dispatchId = insertGroup(members, dispatch)
         // Ids and counts only: the questions' text is workspace-controlled. ADR-0047 rule 7.
         logger.info(
             "Process {} registered dispatch group {} of {} question(s) -> agent '{}'",
-            originProcessId,
+            registration.originProcessId,
             dispatchId,
             members.size,
-            agent,
+            registration.agent,
         )
-        members.forEach { broadcaster.emit(ProcessEvent.QuestionAsked(originProcessId, it.id, registration.agentName)) }
+        members.forEach { broadcaster.emit(ProcessEvent.QuestionAsked(registration.originProcessId, it.id, live.agentName)) }
         return CreateResult(dispatchId, members.map { it.id })
     }
 

@@ -202,9 +202,12 @@ internal class DispatchService(
         answer: String,
     ): Int =
         derivedRunStarter.startInheriting(
-            originProcessId = dispatch.originProcessId,
-            originAgentName = dispatch.originAgentName,
-            owner = dispatch.owner,
+            origin =
+                derivedRunStarter.originRun(
+                    id = dispatch.originProcessId,
+                    agentName = dispatch.originAgentName,
+                    owner = dispatch.owner,
+                ),
             agent = agent,
             params = dispatch.params,
             payloadParam = dispatch.answerParam,

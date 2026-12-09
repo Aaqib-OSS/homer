@@ -116,9 +116,12 @@ internal class ContinuationFireService(
         try {
             val processId =
                 derivedRunStarter.startInheriting(
-                    originProcessId = continuation.originProcessId,
-                    originAgentName = continuation.originAgentName,
-                    owner = continuation.owner,
+                    origin =
+                        derivedRunStarter.originRun(
+                            id = continuation.originProcessId,
+                            agentName = continuation.originAgentName,
+                            owner = continuation.owner,
+                        ),
                     agent = agent,
                     params = continuation.params,
                     payloadParam = continuation.resumeParam,

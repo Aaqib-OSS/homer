@@ -5,6 +5,7 @@ import homer.app.exceptions.DispatchNotFoundException
 import homer.app.exceptions.DispatchNotPendingException
 import homer.app.exceptions.TooManyPendingDispatchesException
 import homer.app.infra.validatePayloadParam
+import homer.app.models.DispatchRegistration
 import homer.app.models.RecordPageRequest
 import homer.app.services.persistence.DispatchRepository
 import homer.app.services.persistence.RecordPage
@@ -29,38 +30,34 @@ internal class DispatchRecordService(
 
     /** Registers one question and the dispatch to fire once it is answered. */
     suspend fun create(
-        originProcessId: Int,
+        registration: DispatchRegistration,
         text: String,
         options: List<String>,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
     ): CreateResult {
-        val registration = questionsService.liveRegistration(originProcessId)
-        validatePayloadParam(answerParam, "answerParam", params)
+        val live = questionsService.liveRegistration(registration.originProcessId)
+        validatePayloadParam(registration.answerParam, "answerParam", registration.params)
         questionsService.validateQuestionInput(text, options)
-        val effectiveTtl = ttlSec ?: tuning.dispatch.defaultTtlSec
-        val owner = targetGate.check(originProcessId, registration.agentName, agent, answerParam, params, effectiveTtl, "Dispatch")
-        val now = tuning.nowSec()
-        val question = targetGate.questionRow(originProcessId, registration.agentName, text, options, now)
-        val dispatch =
-            targetGate.dispatchRow(
-                questionId = question.id,
-                agent = agent,
-                answerParam = answerParam,
-                params = params,
-                originProcessId = originProcessId,
-                originAgentName = registration.agentName,
+        val effectiveTtl = registration.ttlSec ?: tuning.dispatch.defaultTtlSec
+        val gated =
+            targetGate.check(
+                registration = registration,
+                originAgentName = live.agentName,
                 effectiveTtl = effectiveTtl,
-                now = now,
-                owner = owner,
+                label = "Dispatch",
             )
+        val now = tuning.nowSec()
+        val question = targetGate.questionRow(registration.originProcessId, live.agentName, text, options, now)
+        val dispatch = targetGate.dispatchRow(gated, question.id, now)
         val dispatchId =
             repository.create(question, dispatch, tuning.dispatch.maxPending)
                 ?: throw TooManyPendingDispatchesException(tuning.dispatch.maxPending)
-        logger.info("Process {} registered dispatch {} -> agent '{}'", originProcessId, dispatchId, agent)
-        broadcaster.emit(ProcessEvent.QuestionAsked(originProcessId, question.id, registration.agentName))
+        logger.info(
+            "Process {} registered dispatch {} -> agent '{}'",
+            registration.originProcessId,
+            dispatchId,
+            registration.agent,
+        )
+        broadcaster.emit(ProcessEvent.QuestionAsked(registration.originProcessId, question.id, live.agentName))
         return CreateResult(dispatchId, question.id)
     }
 

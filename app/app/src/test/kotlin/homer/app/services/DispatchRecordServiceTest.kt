@@ -13,6 +13,7 @@ import homer.app.models.AgentContinuationConfig
 import homer.app.models.AgentDispatchConfig
 import homer.app.models.Command
 import homer.app.models.DispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.Param
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
@@ -58,15 +59,7 @@ class DispatchRecordServiceTest {
         runTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = true)
             assertFailsWith<QuestionsClosedForProcessException> {
-                service().create(
-                    7,
-                    text = "q",
-                    options = emptyList(),
-                    agent = "h",
-                    answerParam = "answer",
-                    params = emptyMap(),
-                    ttlSec = null,
-                )
+                service().create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             }
         }
 
@@ -77,7 +70,7 @@ class DispatchRecordServiceTest {
                 QuestionsService.Registration("asker", closed = false)
             every { agents.agents } returns emptyMap()
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().create(7, "q", emptyList(), "missing", "answer", emptyMap(), null)
+                service().create(DispatchRegistration(7, "missing", "answer", emptyMap(), null), "q", emptyList())
             }
         }
 
@@ -92,10 +85,10 @@ class DispatchRecordServiceTest {
             val disabled = mockk<Agent>().also { every { it.dispatch } returns AgentDispatchConfig(enabled = false) }
             every { agents.agents } returns mapOf("noblock" to noBlock, "disabled" to disabled)
             assertFailsWith<AgentNotDispatchableException> {
-                service().create(7, "q", emptyList(), "noblock", "answer", emptyMap(), null)
+                service().create(DispatchRegistration(7, "noblock", "answer", emptyMap(), null), "q", emptyList())
             }
             assertFailsWith<AgentNotDispatchableException> {
-                service().create(7, "q", emptyList(), "disabled", "answer", emptyMap(), null)
+                service().create(DispatchRegistration(7, "disabled", "answer", emptyMap(), null), "q", emptyList())
             }
         }
 
@@ -109,15 +102,7 @@ class DispatchRecordServiceTest {
             every { agents.agents } returns mapOf("h" to agent)
             coEvery { repo.create(any(), any(), any()) } returns null
             assertFailsWith<TooManyPendingDispatchesException> {
-                service(DispatchConfig(maxPending = 1)).create(
-                    7,
-                    "q",
-                    emptyList(),
-                    "h",
-                    "answer",
-                    emptyMap(),
-                    null,
-                )
+                service(DispatchConfig(maxPending = 1)).create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             }
         }
 
@@ -133,7 +118,7 @@ class DispatchRecordServiceTest {
             // Without this, answerParam is the second injection vector: the operator's
             // answer text would land in the target's PATH.
             assertFailsWith<ValidationException> {
-                service().create(7, "q", emptyList(), "h", "PATH", emptyMap(), null)
+                service().create(DispatchRegistration(7, "h", "PATH", emptyMap(), null), "q", emptyList())
             }
         }
 
@@ -164,7 +149,7 @@ class DispatchRecordServiceTest {
                     ValidationException("question input refused", field)
                 val refused =
                     assertFailsWith<ValidationException> {
-                        service().create(7, text, options, "h", "answer", emptyMap(), null)
+                        service().create(DispatchRegistration(7, "h", "answer", emptyMap(), null), text, options)
                     }
                 assertEquals(field, refused.field)
             }
@@ -186,27 +171,27 @@ class DispatchRecordServiceTest {
 
             val zero =
                 assertFailsWith<ValidationException> {
-                    service().create(7, "q", emptyList(), "h", "answer", emptyMap(), ttlSec = 0)
+                    service().create(DispatchRegistration(7, "h", "answer", emptyMap(), 0), "q", emptyList())
                 }
             assertEquals("ttlSec", zero.field)
             coVerify(exactly = 0) { repo.create(any(), any(), any()) }
 
             // ttlSec = 1 is the accepted side of the boundary.
-            service().create(7, "q", emptyList(), "h", "answer", emptyMap(), ttlSec = 1)
+            service().create(DispatchRegistration(7, "h", "answer", emptyMap(), 1), "q", emptyList())
             assertEquals(1001L, stored.captured.expiresAt)
 
             // A caller-supplied ttl wins over the default: only that branch can produce
             // 1060 here, since the configured default would store 1300.
             service(DispatchConfig(defaultTtlSec = 300))
-                .create(7, "q", emptyList(), "h", "answer", emptyMap(), ttlSec = 60)
+                .create(DispatchRegistration(7, "h", "answer", emptyMap(), 60), "q", emptyList())
             assertEquals(1060L, stored.captured.expiresAt)
             service(DispatchConfig(defaultTtlSec = 300))
-                .create(7, "q", emptyList(), "h", "answer", emptyMap(), ttlSec = null)
+                .create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             assertEquals(1300L, stored.captured.expiresAt)
 
             // No ttl and the stock config: the dispatch expires after seven days.
             service()
-                .create(7, "q", emptyList(), "h", "answer", emptyMap(), ttlSec = null)
+                .create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             assertEquals(1000L + 604_800, stored.captured.expiresAt)
         }
 
@@ -228,7 +213,7 @@ class DispatchRecordServiceTest {
             val stored = slot<Dispatch>()
             coEvery { repo.create(any(), capture(stored), any()) } returns 5
 
-            service().create(7, "q", emptyList(), "h", "answer", emptyMap(), null)
+            service().create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
 
             assertEquals(setOf("API_TOKEN"), stored.captured.secretInputKeys)
             assertEquals(setOf("token"), stored.captured.secretParamNames)
@@ -246,7 +231,7 @@ class DispatchRecordServiceTest {
             every { agents.agents } returns mapOf("h" to agent)
             coEvery { repo.create(any(), any(), any()) } returns 5
 
-            val result = service().create(7, "q", emptyList(), "h", "HMR_LG_RESUME", emptyMap(), null)
+            val result = service().create(DispatchRegistration(7, "h", "HMR_LG_RESUME", emptyMap(), null), "q", emptyList())
 
             assertEquals(5, result.dispatchId)
         }
@@ -276,7 +261,7 @@ class DispatchRecordServiceTest {
                     tuning = DispatchTuning(nowSec = { 1000L }),
                 )
             assertFailsWith<ValidationException> {
-                service.create(7, "q", emptyList(), "h", answerParam = "answer", params = mapOf("other" to "x"), ttlSec = null)
+                service.create(DispatchRegistration(7, "h", "answer", mapOf("other" to "x"), null), "q", emptyList())
             }
             coVerify(exactly = 0) { repo.create(any(), any(), any()) }
         }
@@ -316,13 +301,13 @@ class DispatchRecordServiceTest {
             // The origin run already carries TICKET_ID, so the required input is satisfiable
             // without the caller passing it. ADR-0101.
             every { agents.agents } returns mapOf("h" to inheriting)
-            service.create(7, "q", emptyList(), "h", "answer", emptyMap(), null)
+            service.create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             coVerify(exactly = 1) { repo.create(any(), any(), any()) }
 
             // The same target with the flag off is unsatisfiable, exactly as before.
             every { agents.agents } returns mapOf("h" to inheriting.copy(continuation = null))
             assertFailsWith<ValidationException> {
-                service.create(7, "q", emptyList(), "h", "answer", emptyMap(), null)
+                service.create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             }
         }
 
@@ -339,7 +324,7 @@ class DispatchRecordServiceTest {
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().create(7, "q", emptyList(), "h", "answer", emptyMap(), null)
+                service().create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
             }
             coVerify(exactly = 0) { repo.create(any(), any(), any()) }
         }
@@ -357,7 +342,7 @@ class DispatchRecordServiceTest {
             val dispatchSlot = slot<Dispatch>()
             coEvery { repo.create(any(), capture(dispatchSlot), any()) } returns 5
 
-            service().create(7, "q", emptyList(), "h", "answer", emptyMap(), null)
+            service().create(DispatchRegistration(7, "h", "answer", emptyMap(), null), "q", emptyList())
 
             assertEquals("ci", dispatchSlot.captured.owner)
         }

@@ -214,6 +214,17 @@ class ContinuationFireServiceTest {
         }
 
     @Test
+    fun `the fire reads the origin row through the shared starter`() =
+        runTest {
+            resolvedParams(inheritingAgent())
+            coEvery { processManager.getProcessInfo(7) } returns originInfo()
+
+            fires.fire(pending().copy(originAgentName = "h", owner = "op"), ProcessStatus.FINISHED)
+
+            coVerify(atLeast = 1) { processManager.getProcessInfo(7) }
+        }
+
+    @Test
     fun `a lost claim starts nothing`() =
         runTest {
             coEvery { repo.claim(5) } returns false
