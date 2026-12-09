@@ -34,6 +34,16 @@ class GraphSubprocessEnvTest {
         )
 
     @Test
+    fun `the command's env values never reach its toString`() {
+        val command = GraphCommand("/usr/bin/python", listOf("state"), mapOf("HOMER_DB_PASSWORD" to "hunter2"))
+
+        val rendered = command.toString()
+
+        assertTrue("HOMER_DB_PASSWORD" in rendered, "the env names stay useful for a log")
+        assertFalse("hunter2" in rendered, "an env value may be a secret")
+    }
+
+    @Test
     fun `a secret-shaped server variable is not in the subprocess env`() {
         val env = graphSubprocessEnv(secrets + ("PATH" to "/usr/bin"), emptyMap())
 
@@ -103,9 +113,12 @@ class GraphSubprocessEnvTest {
 
             val outcome =
                 runBoundedGraphSubprocess(
-                    python = python.toString(),
-                    args = listOf("inspect", "--module", "pkg.mod", "--json"),
-                    env = mapOf("PYTHONPATH" to "/app/agents/demo"),
+                    command =
+                        GraphCommand(
+                            python = python.toString(),
+                            args = listOf("inspect", "--module", "pkg.mod", "--json"),
+                            env = mapOf("PYTHONPATH" to "/app/agents/demo"),
+                        ),
                     timeout = 10.seconds,
                     serverEnv = secrets + mapOf("LC_ALL" to "C.UTF-8", "PATH" to "/usr/bin:/bin"),
                 )
@@ -122,9 +135,12 @@ class GraphSubprocessEnvTest {
 
             val outcome =
                 runBoundedGraphSubprocess(
-                    python = executable("exec /usr/bin/env").toString(),
-                    args = listOf("inspect", "--module", "pkg.mod", "--json"),
-                    env = emptyMap(),
+                    command =
+                        GraphCommand(
+                            python = executable("exec /usr/bin/env").toString(),
+                            args = listOf("inspect", "--module", "pkg.mod", "--json"),
+                            env = emptyMap(),
+                        ),
                     timeout = 10.seconds,
                 )
 
@@ -144,9 +160,12 @@ class GraphSubprocessEnvTest {
             var childEnv: Map<String, String> = emptyMap()
 
             runBoundedGraphSubprocess(
-                python = executable("exit 0").toString(),
-                args = listOf("state", "--module", "pkg.mod", "--thread", "thread-1"),
-                env = mapOf("HOMER_LG_STATE_DIR" to "/srv/state"),
+                command =
+                    GraphCommand(
+                        python = executable("exit 0").toString(),
+                        args = listOf("state", "--module", "pkg.mod", "--thread", "thread-1"),
+                        env = mapOf("HOMER_LG_STATE_DIR" to "/srv/state"),
+                    ),
                 timeout = 10.seconds,
                 startProcess = { builder -> builder.start().also { childEnv = builder.environment().toMap() } },
             )

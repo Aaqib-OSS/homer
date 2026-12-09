@@ -1,5 +1,6 @@
 package homer.app.infra
 
+import homer.app.infra.SignedRequest
 import homer.app.models.HmacAlgorithm
 import homer.app.models.HmacEncoding
 import homer.app.models.HmacKeyConfig
@@ -7,6 +8,8 @@ import org.junit.jupiter.api.Test
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class HmacVerifierTest {
@@ -36,10 +39,10 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("vikunja" to cfg),
-                method = "POST",
-                path = "/api/v1/agent/x",
-                headers = { headers[it] },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/api/v1/agent/x", headers = {
+                        headers[it]
+                    }, rawBody = body),
             )
 
         assertTrue(result is HmacVerifier.Result.Authenticated, "expected Authenticated, got $result")
@@ -63,22 +66,32 @@ class HmacVerifierTest {
         val accepted =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                query = query,
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", query = query, headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertTrue(accepted is HmacVerifier.Result.Authenticated, "matching query must verify, got $accepted")
 
         val tampered =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                query = "agent=deploy&env=EVIL",
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", query = "agent=deploy&env=EVIL", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertTrue(tampered is HmacVerifier.Result.Rejected, "a modified query must fail when {{query}} is signed")
     }
@@ -93,10 +106,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = """{"x":2}""".toByteArray(),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = """{"x":2}""".toByteArray()),
             )
 
         assertEquals(HmacVerifier.Result.Rejected("hmac: no matching key"), result)
@@ -108,10 +127,10 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { null },
-                rawBody = byteArrayOf(),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        null
+                    }, rawBody = byteArrayOf()),
             )
         assertEquals(HmacVerifier.Result.Rejected("hmac: no matching key"), result)
     }
@@ -130,10 +149,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("gh" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Hub-Signature-256") sig else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Hub-Signature-256"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertTrue(result is HmacVerifier.Result.Authenticated)
     }
@@ -147,10 +172,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("gh" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertEquals(HmacVerifier.Result.Rejected("hmac: no matching key"), result)
     }
@@ -182,10 +213,7 @@ class HmacVerifierTest {
         val result =
             v.verify(
                 keys = mapOf("stripe" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { headers[it] },
-                rawBody = body,
+                request = SignedRequest(method = "POST", path = "/p", headers = { headers[it] }, rawBody = body),
             )
         assertTrue(result is HmacVerifier.Result.Authenticated)
     }
@@ -209,10 +237,13 @@ class HmacVerifierTest {
         val result =
             v.verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { mapOf("X-Sig" to sig, "X-Ts" to tsSec.toString())[it] },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        mapOf(
+                            "X-Sig" to sig,
+                            "X-Ts" to tsSec.toString(),
+                        )[it]
+                    }, rawBody = body),
             )
         assertEquals(HmacVerifier.Result.Rejected("hmac: no matching key"), result)
     }
@@ -226,10 +257,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = linkedMapOf("a" to cfgA, "b" to cfgB),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sigB else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sigB
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertTrue(result is HmacVerifier.Result.Authenticated && result.keyId == "b")
     }
@@ -240,10 +277,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") "zzzz-not-hex" else null },
-                rawBody = byteArrayOf(),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            "zzzz-not-hex"
+                        } else {
+                            null
+                        }
+                    }, rawBody = byteArrayOf()),
             )
         assertEquals(HmacVerifier.Result.Rejected("hmac: no matching key"), result)
     }
@@ -262,10 +305,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertTrue(result is HmacVerifier.Result.Authenticated)
     }
@@ -287,8 +336,22 @@ class HmacVerifierTest {
             )
         val v = HmacVerifier(nowMs = { tsSec * 1000 + 1_000 }, replayCache = HmacReplayCache(nowMs = { tsSec * 1000 + 1_000 }))
         val headers = mapOf("X-Sig" to sig, "X-Ts" to tsSec.toString())
-        val first = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
-        val second = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
+        val first =
+            v.verify(
+                keys = mapOf("k" to cfg),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        headers[it]
+                    }, rawBody = body),
+            )
+        val second =
+            v.verify(
+                keys = mapOf("k" to cfg),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        headers[it]
+                    }, rawBody = body),
+            )
         assertTrue(first is HmacVerifier.Result.Authenticated, "first use should authenticate, got $first")
         assertEquals(HmacVerifier.Result.Rejected("hmac: signature replayed within the freshness window"), second)
     }
@@ -316,10 +379,13 @@ class HmacVerifierTest {
         fun call(sig: String) =
             v.verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { mapOf("X-Sig" to sig, "X-Ts" to tsSec.toString())[it] },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        mapOf(
+                            "X-Sig" to sig,
+                            "X-Ts" to tsSec.toString(),
+                        )[it]
+                    }, rawBody = body),
             )
         assertTrue(call(sigLower) is HmacVerifier.Result.Authenticated, "first use should authenticate")
         assertTrue(call(sigUpper) is HmacVerifier.Result.Rejected, "re-cased replay must be rejected")
@@ -335,8 +401,22 @@ class HmacVerifierTest {
         val cfg = HmacKeyConfig(secret = secret, signatureHeader = "X-Sig")
         val v = HmacVerifier(nowMs = { 1_700_000_000_000L }, replayCache = HmacReplayCache(nowMs = { 1_700_000_000_000L }))
         val headers = mapOf("X-Sig" to sig)
-        val first = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
-        val second = v.verify(keys = mapOf("k" to cfg), method = "POST", path = "/p", headers = { headers[it] }, rawBody = body)
+        val first =
+            v.verify(
+                keys = mapOf("k" to cfg),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        headers[it]
+                    }, rawBody = body),
+            )
+        val second =
+            v.verify(
+                keys = mapOf("k" to cfg),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        headers[it]
+                    }, rawBody = body),
+            )
         assertTrue(first is HmacVerifier.Result.Authenticated)
         assertTrue(second is HmacVerifier.Result.Authenticated, "no timestamp -> no dedup, got $second")
     }
@@ -363,10 +443,10 @@ class HmacVerifierTest {
         return HmacVerifier(nowMs = { nowMillis }, replayCache = cache)
             .verify(
                 keys = mapOf("k" to timestampedConfig()),
-                method = "POST",
-                path = "/p",
-                headers = { headers[it] },
-                rawBody = "x".toByteArray(),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        headers[it]
+                    }, rawBody = "x".toByteArray()),
             )
     }
 
@@ -401,10 +481,16 @@ class HmacVerifierTest {
         val missing =
             HmacVerifier(nowMs = { 0L }).verify(
                 keys = mapOf("k" to timestampedConfig()),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = "x".toByteArray(),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = "x".toByteArray()),
             )
         assertEquals(noMatch, (missing as HmacVerifier.Result.Rejected).reason)
     }
@@ -415,10 +501,16 @@ class HmacVerifierTest {
         val result =
             HmacVerifier(nowMs = { 1_700_000_000_000L }).verify(
                 keys = mapOf("k" to timestampedConfig()),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sig else null },
-                rawBody = "x".toByteArray(),
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig
+                        } else {
+                            null
+                        }
+                    }, rawBody = "x".toByteArray()),
             )
         assertEquals(HmacVerifier.Result.Rejected(noMatch), result)
     }
@@ -464,10 +556,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") sig + "0" else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            sig + "0"
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertEquals(HmacVerifier.Result.Rejected(noMatch), result)
     }
@@ -487,10 +585,16 @@ class HmacVerifierTest {
         val result =
             verifier().verify(
                 keys = mapOf("k" to cfg),
-                method = "POST",
-                path = "/p",
-                headers = { if (it == "X-Sig") forged else null },
-                rawBody = body,
+                request =
+                    SignedRequest(method = "POST", path = "/p", headers = {
+                        if (it ==
+                            "X-Sig"
+                        ) {
+                            forged
+                        } else {
+                            null
+                        }
+                    }, rawBody = body),
             )
         assertEquals(HmacVerifier.Result.Rejected(noMatch), result)
     }
@@ -508,11 +612,14 @@ class HmacVerifierTest {
         body: ByteArray,
     ) = verifier().verify(
         keys = mapOf("k" to fullTemplate),
-        method = "POST",
-        path = "/api/x",
-        query = "a=1",
-        headers = { mapOf("X-Sig" to sig, "X-Ts" to "1700000000")[it] },
-        rawBody = body,
+        request =
+            SignedRequest(
+                method = "POST",
+                path = "/api/x",
+                query = "a=1",
+                headers = { mapOf("X-Sig" to sig, "X-Ts" to "1700000000")[it] },
+                rawBody = body,
+            ),
     )
 
     @Test
@@ -538,5 +645,53 @@ class HmacVerifierTest {
         val sigFF = hex(sign("s", "HmacSHA256", prefix + byteArrayOf(0xFF.toByte())))
         assertEquals(HmacVerifier.Result.Authenticated("k"), verifyFull(sigFF, byteArrayOf(0xFF.toByte())))
         assertEquals(HmacVerifier.Result.Rejected(noMatch), verifyFull(sigFF, byteArrayOf(0xFE.toByte())))
+    }
+
+    @Test
+    fun `the signed request's toString carries neither the body nor a header value`() {
+        val request =
+            SignedRequest(
+                method = "POST",
+                path = "/api/x",
+                query = "a=1",
+                headers = { if (it == "X-Sig") "secret-signature" else null },
+                rawBody = "secret-body".toByteArray(),
+            )
+
+        val rendered = request.toString()
+
+        assertFalse("secret-body" in rendered)
+        assertFalse("secret-signature" in rendered)
+        assertFalse(request.headers("X-Sig")!! in rendered)
+    }
+
+    @Test
+    fun `signed requests compare by their signed parts, body bytes included`() {
+        val body = byteArrayOf(1, 2, 3)
+        val request =
+            SignedRequest(
+                method = "POST",
+                path = "/api/x",
+                query = "a=1",
+                headers = { if (it == "X-Sig") "sig" else null },
+                rawBody = body,
+            )
+        val same =
+            SignedRequest(
+                method = "POST",
+                path = "/api/x",
+                query = "a=1",
+                headers = { null },
+                rawBody = body.copyOf(),
+            )
+
+        assertEquals(request, request)
+        assertEquals(request, same)
+        assertEquals(request.hashCode(), same.hashCode())
+        assertFalse(request.equals("POST /api/x"))
+        assertNotEquals(request, same.copy(method = "GET"))
+        assertNotEquals(request, same.copy(path = "/api/y"))
+        assertNotEquals(request, same.copy(query = "a=2"))
+        assertNotEquals(request, same.copy(rawBody = byteArrayOf(1, 2, 4)))
     }
 }

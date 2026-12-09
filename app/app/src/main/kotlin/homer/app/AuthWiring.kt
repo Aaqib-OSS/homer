@@ -7,6 +7,7 @@ import homer.app.auth.principalFor
 import homer.app.infra.HmacReplayCache
 import homer.app.infra.HmacVerifier
 import homer.app.infra.PasswordVerifier
+import homer.app.infra.SignedRequest
 import homer.app.models.AuthConfig
 import homer.app.models.AuthConfig.Bearer
 import homer.app.routes.ApiDeps
@@ -92,11 +93,14 @@ internal fun io.ktor.server.auth.AuthenticationConfig.buildHmacProvider(
             val result =
                 hmacVerifier.verify(
                     keys = scheme.keys,
-                    method = call.request.httpMethod.value,
-                    path = call.request.path(),
-                    query = call.request.queryString(),
-                    headers = { name -> call.request.headers[name] },
-                    rawBody = body,
+                    request =
+                        SignedRequest(
+                            method = call.request.httpMethod.value,
+                            path = call.request.path(),
+                            query = call.request.queryString(),
+                            headers = { name -> call.request.headers[name] },
+                            rawBody = body,
+                        ),
                 )
             when (result) {
                 is HmacVerifier.Result.Rejected -> {

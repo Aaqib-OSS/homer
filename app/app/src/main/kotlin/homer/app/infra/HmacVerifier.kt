@@ -11,6 +11,29 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
+/** One inbound request's signed parts: the method, path, raw query, header lookup and body. */
+data class SignedRequest(
+    val method: String,
+    val path: String,
+    // Raw query string without the leading '?', bound only when a template uses {{query}}.
+    val query: String = "",
+    val headers: (String) -> String?,
+    val rawBody: ByteArray,
+) {
+    // The body and headers may carry secrets; keep them out of logs and failure text (ADR-0047 rule 7).
+    override fun toString(): String = "SignedRequest(method=$method, path=$path, query=$query)"
+
+    // Arrays compare by identity in a generated data-class equals; use their content (detekt ArrayInDataClass).
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is SignedRequest && method == other.method && path == other.path && query == other.query &&
+                    rawBody.contentEquals(other.rawBody)
+            )
+
+    override fun hashCode(): Int = 31 * (31 * (31 * method.hashCode() + path.hashCode()) + query.hashCode()) + rawBody.contentHashCode()
+}
+
 /**
  * Verifies inbound HMAC body signatures against the configured keys; the first key whose MAC matches
  * wins. With a [replayCache] and a `timestampHeader`, a signature already seen in its window is a replay (ADR-0010).
@@ -31,22 +54,17 @@ class HmacVerifier(
 
     fun verify(
         keys: Map<String, HmacKeyConfig>,
-        method: String,
-        path: String,
-        // Raw query string without the leading '?', bound only when a template uses {{query}}.
-        query: String = "",
-        headers: (String) -> String?,
-        rawBody: ByteArray,
+        request: SignedRequest,
     ): Result {
         for ((keyId, cfg) in keys) {
-            val provided = headers(cfg.signatureHeader) ?: continue
+            val provided = request.headers(cfg.signatureHeader) ?: continue
             val unprefixed =
                 when {
                     cfg.prefix.isEmpty() -> provided
                     provided.startsWith(cfg.prefix) -> provided.substring(cfg.prefix.length)
                     else -> continue
                 }
-            val expectedBytes = computeMac(cfg, method, path, query, headers, rawBody) ?: continue
+            val expectedBytes = computeMac(cfg, request) ?: continue
             val providedBytes =
                 runCatching { decode(unprefixed, cfg.encoding) }.getOrNull() ?: continue
             if (MessageDigest.isEqual(expectedBytes, providedBytes)) return acceptUnlessReplayed(keyId, cfg, expectedBytes)
@@ -74,23 +92,19 @@ class HmacVerifier(
 
     private fun computeMac(
         cfg: HmacKeyConfig,
-        method: String,
-        path: String,
-        query: String,
-        headers: (String) -> String?,
-        body: ByteArray,
+        request: SignedRequest,
     ): ByteArray? {
-        val tsRaw = cfg.timestampHeader?.let { headers(it) }
+        val tsRaw = cfg.timestampHeader?.let { request.headers(it) }
         if (cfg.timestampHeader != null) {
             val tsMillis = parseTimestampMillis(tsRaw) ?: return null
             if (abs(nowMs() - tsMillis) / 1000 > cfg.replayToleranceSec) return null
         }
         val values =
             mapOf(
-                "body" to body,
-                "method" to method.uppercase().toByteArray(Charsets.UTF_8),
-                "path" to path.toByteArray(Charsets.UTF_8),
-                "query" to query.toByteArray(Charsets.UTF_8),
+                "body" to request.rawBody,
+                "method" to request.method.uppercase().toByteArray(Charsets.UTF_8),
+                "path" to request.path.toByteArray(Charsets.UTF_8),
+                "query" to request.query.toByteArray(Charsets.UTF_8),
                 "timestamp" to (tsRaw ?: "").toByteArray(Charsets.UTF_8),
             )
         val mac =

@@ -46,9 +46,11 @@ class ProcessGraphStateRunner : GraphStateRunner {
             // See the ADR-0073 amendment.
             outcomeResult(
                 runBoundedGraphSubprocess(
-                    python = python,
-                    args = listOf("state", "--module", module, "--thread", threadId),
-                    env = env,
+                    GraphCommand(
+                        python = python,
+                        args = listOf("state", "--module", module, "--thread", threadId),
+                        env = env,
+                    ),
                     timeout = timeout,
                 ),
                 timeout,

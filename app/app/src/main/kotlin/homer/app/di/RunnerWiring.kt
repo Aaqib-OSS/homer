@@ -75,6 +75,7 @@ private fun registeredRunners(
     k8sInstanceId: String,
 ): List<RegisteredRunner> =
     buildList {
+        val host = KubernetesRunnerHost(stateSink, tracer, k8sInstanceId)
         // Local commands reach Homer's own API (homer-ask helper, RunAgent) on the loopback unless the operator
         // already provides HMR_API_URL via globalEnv / agent env.
         if (appConfig.server.localRunner.enabled) {
@@ -94,7 +95,7 @@ private fun registeredRunners(
                 is RunnerConfig.Kubernetes -> {
                     add(
                         RegisteredRunner(
-                            buildKubernetesRunner(alias, cfg, stateSink, tracer, k8sInstanceId, secretNames),
+                            buildKubernetesRunner(alias, cfg, host, secretNames),
                             tags = cfg.tags.toSet(),
                             concurrency = cfg.concurrency,
                         ),
@@ -116,12 +117,17 @@ private fun registeredRunners(
         }
     }
 
+/** The server-side infra every Kubernetes runner reports to: state sink, tracing and instance identity. */
+private data class KubernetesRunnerHost(
+    val stateSink: RunnerStateSink,
+    val tracer: Tracer,
+    val instanceId: String,
+)
+
 private fun buildKubernetesRunner(
     alias: String,
     cfg: RunnerConfig.Kubernetes,
-    stateSink: RunnerStateSink,
-    tracer: Tracer,
-    instanceId: String,
+    host: KubernetesRunnerHost,
     sysEnvBackedEnvNames: Set<String> = emptySet(),
 ): KubernetesRunner {
     val apiClient: ApiClient =
@@ -138,9 +144,9 @@ private fun buildKubernetesRunner(
         alias = alias,
         config = cfg,
         clients = KubernetesClients(api = api, execClient = execClient, batchApi = batchApiFor(cfg, apiClient)),
-        settings = KubernetesRunnerSettings(instanceId = instanceId, sysEnvBackedEnvNames = sysEnvBackedEnvNames),
-        stateSink = stateSink,
-        tracer = tracer,
+        settings = KubernetesRunnerSettings(instanceId = host.instanceId, sysEnvBackedEnvNames = sysEnvBackedEnvNames),
+        stateSink = host.stateSink,
+        tracer = host.tracer,
     )
 }
 

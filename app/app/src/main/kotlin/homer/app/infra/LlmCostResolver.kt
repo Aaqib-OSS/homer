@@ -71,8 +71,9 @@ class LlmCostResolver(
         // See ADR-0061, ADR-0047 rule 2.
         if (!SESSION_ID_PATTERN.matches(sessionId)) return fallback(cliCostUsd, "invalid session id")
         val url = responsePricing.config.url.replace(SessionSpendConfig.SESSION_ID_PLACEHOLDER, sessionId.encodeURLPathPart())
+        val lookup = SessionSpendLookup(url, expectedCalls, startedAtMs, endedAtMs)
 
-        return pollForCost(cliCostUsd, expectedCalls) { attempt(responsePricing, http, url, expectedCalls, startedAtMs, endedAtMs) }
+        return pollForCost(cliCostUsd, expectedCalls) { attempt(responsePricing, http, lookup) }
     }
 
     /**
@@ -157,14 +158,19 @@ class LlmCostResolver(
         return ResolvedCost(best.cost, CostSource.SESSION, reason)
     }
 
+    /** One session-spend request: the resolved URL, the expected call count and the poll's window. */
+    private data class SessionSpendLookup(
+        val url: String,
+        val expectedCalls: Int?,
+        val startedAtMs: Long?,
+        val endedAtMs: Long?,
+    )
+
     @Suppress("SuspendFunSwallowedCancellation") // failureFor rethrows a caller's cancellation
     private suspend fun attempt(
         pricing: SessionSpendPricing,
         http: HttpClient,
-        url: String,
-        expectedCalls: Int?,
-        startedAtMs: Long?,
-        endedAtMs: Long?,
+        lookup: SessionSpendLookup,
     ): SessionSpendOutcome {
         val cfg = pricing.config
         // `execute`'s block is not inlined, so its early exits are signalled through this variable.
@@ -175,7 +181,7 @@ class LlmCostResolver(
                 withTimeout(cfg.timeoutMs) {
                     // prepareGet + execute releases the response on every exit from the block.
                     http
-                        .prepareGet(url) {
+                        .prepareGet(lookup.url) {
                             cfg.headers.forEach { (k, v) -> header(k, v) }
                         }.execute { response ->
                             if (!response.status.isSuccess()) {
@@ -194,7 +200,7 @@ class LlmCostResolver(
                 return failureFor(e)
             }
         val body: String = rawBody ?: return SessionSpendOutcome.Failed(httpFailureReason ?: "lookup failed")
-        return pricing.price(body, expectedCalls, startedAtMs, endedAtMs)
+        return pricing.price(body, lookup.expectedCalls, lookup.startedAtMs, lookup.endedAtMs)
     }
 
     /**

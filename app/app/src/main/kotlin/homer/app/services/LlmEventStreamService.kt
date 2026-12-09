@@ -78,6 +78,30 @@ data class LlmArtifact(
     val prompt: String? = null,
 )
 
+/** The command whose artifact one tail follows: its process, command index and attempt artifact. */
+internal data class LlmFollowTarget(
+    val processId: Int,
+    val cmdIndex: Int,
+    val artifact: LlmArtifact,
+)
+
+/** Where a tail starts: the byte offset, the event index to skip on that line, and whether to replay the prompt. */
+internal data class TailStart(
+    val lineOffset: Long,
+    val skipThroughEventIndex: Int = -1,
+    val emitPrompt: Boolean = false,
+) {
+    companion object {
+        /** A resume from [from]: its line and event, or the beginning with the prompt when there is none. */
+        fun resuming(from: StreamCursor?): TailStart =
+            TailStart(
+                lineOffset = from?.lineOffset ?: 0L,
+                skipThroughEventIndex = from?.eventIndex ?: -1,
+                emitPrompt = from == null,
+            )
+    }
+}
+
 /** The restart path's rows for one command: its own row, and whether a later command has one. */
 private data class PersistedRows(
     val own: Boolean,
@@ -263,13 +287,9 @@ class LlmEventStreamService(
         // Only a follow that starts this attempt at its beginning re-injects the prompt; a resume
         // inside it must neither duplicate the prompt nor skip it.
         followFile(
-            processId,
-            cmdIndex,
-            artifact,
+            LlmFollowTarget(processId, cmdIndex, artifact),
             liveness,
-            from?.lineOffset ?: 0L,
-            from?.eventIndex ?: -1,
-            emitPrompt = from == null,
+            TailStart.resuming(from),
         ) {
             newerAttemptStarted(processId, cmdIndex, artifact.attemptIndex) || laterCommandStarted(processId, cmdIndex)
         }
@@ -291,36 +311,32 @@ class LlmEventStreamService(
     ): Boolean = persistedLater || (processManager.latestCommandArtifacts(processId)?.first ?: -1) > cmdIndex
 
     /**
-     * Emits the translated events of every complete line of [artifact] from [startOffset], skipping events
-     * <= [skipThroughEventIndex] of the line starting there, then drains and returns the offset after the
-     * last consumed newline. Polls until the run ends or [stopWhen] holds; [emitPrompt] goes first.
+     * Emits translated events of [LlmFollowTarget.artifact] from [TailStart.lineOffset] (after the
+     * optional [TailStart.emitPrompt]), skipping events at or before [TailStart.skipThroughEventIndex],
+     * then drains and returns the offset after the last newline; polls until the run ends or [stopWhen].
      */
     internal suspend fun FlowCollector<LlmStreamEvent>.followFile(
-        processId: Int,
-        cmdIndex: Int,
-        artifact: LlmArtifact,
+        target: LlmFollowTarget,
         liveness: RunLiveness,
-        startOffset: Long,
-        skipThroughEventIndex: Int = -1,
-        emitPrompt: Boolean = false,
+        start: TailStart,
         stopWhen: suspend () -> Boolean = { false },
     ): Long {
         val tail =
             LlmLineTail(
-                processId,
-                cmdIndex,
-                artifact,
-                harnesses.getValue(artifact.kind),
+                target.processId,
+                target.cmdIndex,
+                target.artifact,
+                harnesses.getValue(target.artifact.kind),
                 logger,
-                LlmResumePoint(startOffset, skipThroughEventIndex),
+                LlmResumePoint(start.lineOffset, start.skipThroughEventIndex),
             )
-        if (emitPrompt) tail.emitPrompt(this)
+        if (start.emitPrompt) tail.emitPrompt(this)
         var file: SeekableByteChannel? = null
         // A refused file stays refused: the follow then only waits for its usual end.
         var refused = false
         val openIfPresent = {
-            if (file == null && !refused && Files.exists(artifact.path, LinkOption.NOFOLLOW_LINKS)) {
-                file = open(processId, cmdIndex, artifact)
+            if (file == null && !refused && Files.exists(target.artifact.path, LinkOption.NOFOLLOW_LINKS)) {
+                file = open(target.processId, target.cmdIndex, target.artifact)
                 refused = file == null
             }
         }

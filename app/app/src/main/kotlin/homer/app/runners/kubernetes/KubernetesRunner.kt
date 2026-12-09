@@ -97,7 +97,7 @@ class KubernetesRunner(
                 val shell = newShell(params, podName, states, openStartMs)
                 span?.setAttribute("pod.start_duration_ms", settings.clock() - openStartMs)
                 span?.setStatus(StatusCode.OK)
-                newSession(params, podName, jobName, shell, sessionEnv, podCreatedAtSec)
+                newSession(params, ProvisionedPod(podName, jobName, podCreatedAtSec), shell, sessionEnv)
             } catch (e: PodStartupException) {
                 span?.setAttribute("pod.startup_failure.reason", e.reason)
                 span?.recordException(e)
@@ -211,17 +211,22 @@ class KubernetesRunner(
         }
     }
 
+    /** The pod (or Job) one session runs in, as provisioning left it: its name, its Job and its creation time. */
+    private data class ProvisionedPod(
+        val podName: String,
+        val jobName: String?,
+        val createdAtSec: Long,
+    )
+
     /** Wraps the ready pod in its session: tar-over-exec sync and the remote path layout (ADR-0043). */
     private fun newSession(
         params: RunnerSessionParams,
-        podName: String,
-        jobName: String?,
+        provisioned: ProvisionedPod,
         shell: KubernetesShellExecutor,
         sessionEnv: Map<String, String>,
-        podCreatedAtSec: Long,
     ): RunnerSession =
         KubernetesRunnerSession(
-            pod = PodRef(namespace = config.namespace, name = podName),
+            pod = PodRef(namespace = config.namespace, name = provisioned.podName),
             api = clients.api,
             shell = shell,
             lifecycle =
@@ -230,13 +235,13 @@ class KubernetesRunner(
                     keepPodTtlSeconds = config.keepPodTtlSeconds,
                     maxRunSeconds = config.maxRunSeconds,
                     gracefulStopSeconds = config.gracefulStopSeconds,
-                    podCreatedAtEpochSec = podCreatedAtSec,
-                    jobName = jobName,
+                    podCreatedAtEpochSec = provisioned.createdAtSec,
+                    jobName = provisioned.jobName,
                     batchApi = clients.batchApi,
                     tracer = tracer,
                     parentContext = params.parentContext,
                 ),
-            sync = KubernetesWorkspaceSync(clients.execClient, config.namespace, podName),
+            sync = KubernetesWorkspaceSync(clients.execClient, config.namespace, provisioned.podName),
             spec =
                 KubernetesSessionSpec(
                     runnerAlias = alias,
