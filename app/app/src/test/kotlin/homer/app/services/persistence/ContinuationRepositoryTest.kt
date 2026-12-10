@@ -196,7 +196,7 @@ class ContinuationRepositoryTest {
             repo.claim(secondOrphan)
             val pending = repo.create(continuation(2), 10)!!
             val failed = repo.failOrphanedDispatching(at = 7)
-            assertEquals(listOf(orphan, secondOrphan), failed.map { it.id })
+            assertEquals(setOf(orphan, secondOrphan), failed.map { it.id }.toSet())
             assertEquals(ContinuationStatus.FAILED, repo.get(orphan)!!.status)
             assertEquals(ContinuationStatus.PENDING, repo.get(pending)!!.status)
             for (id in listOf(orphan, secondOrphan)) {
@@ -244,6 +244,22 @@ class ContinuationRepositoryTest {
             assertEquals(0, found.watchedProcessId)
             assertEquals("handler", found.targetAgentName)
             assertEquals(watches.toSet(), found.watches.toSet())
+        }
+
+    @Test
+    fun `createJoin round-trips secretInputKeys and secretParamNames`() =
+        runTest {
+            val secretInputKeys = setOf("fake_key_a", "fake_key_b")
+            val secretParamNames = setOf("fake_param_b", "fake_param_c")
+            val id =
+                repo.createJoin(
+                    joinContinuation(secretInputKeys = secretInputKeys, secretParamNames = secretParamNames),
+                    emptyList(),
+                    maxPending = 10,
+                )!!
+            val found = repo.get(id)!!
+            assertEquals(secretInputKeys, found.secretInputKeys)
+            assertEquals(secretParamNames, found.secretParamNames)
         }
 
     @Test

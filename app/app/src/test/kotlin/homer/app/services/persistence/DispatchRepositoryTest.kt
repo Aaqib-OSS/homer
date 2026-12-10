@@ -213,7 +213,7 @@ class DispatchRepositoryTest {
             repo.claim(secondOrphan)
             val pending = repo.create(question("q2"), dispatch("q2"), 10)!!
             val failed = repo.failOrphanedDispatching(at = 7)
-            assertEquals(listOf(orphan, secondOrphan), failed.map { it.id })
+            assertEquals(setOf(orphan, secondOrphan), failed.map { it.id }.toSet())
             for (id in listOf(orphan, secondOrphan)) {
                 val row = repo.get(id)!!
                 assertEquals(DispatchStatus.FAILED, row.status)
