@@ -42,6 +42,8 @@ class ContinuationRepositoryTest {
         expiresAt: Long? = null,
         transformer: ResultEnvParam? = null,
         owner: String? = null,
+        secretInputKeys: Set<String>? = null,
+        secretParamNames: Set<String>? = null,
     ) = Continuation(
         id = 0,
         watchedProcessId = watched,
@@ -54,6 +56,8 @@ class ContinuationRepositoryTest {
         originAgentName = "asker",
         expiresAt = expiresAt,
         createdAt = 1,
+        secretInputKeys = secretInputKeys,
+        secretParamNames = secretParamNames,
         owner = owner,
     )
 
@@ -75,6 +79,21 @@ class ContinuationRepositoryTest {
         runTest {
             val id = repo.create(continuation(42, owner = "ci"), maxPending = 10)!!
             assertEquals("ci", repo.get(id)!!.owner)
+        }
+
+    @Test
+    fun `create round-trips secretInputKeys and secretParamNames`() =
+        runTest {
+            val secretInputKeys = setOf("fake_key_a", "fake_key_b")
+            val secretParamNames = setOf("fake_param_b", "fake_param_c")
+            val id =
+                repo.create(
+                    continuation(42, secretInputKeys = secretInputKeys, secretParamNames = secretParamNames),
+                    maxPending = 10,
+                )!!
+            val found = repo.get(id)!!
+            assertEquals(secretInputKeys, found.secretInputKeys)
+            assertEquals(secretParamNames, found.secretParamNames)
         }
 
     @Test
@@ -122,6 +141,18 @@ class ContinuationRepositoryTest {
         }
 
     @Test
+    fun `markFailed stores the error text and firedAt`() =
+        runTest {
+            val id = repo.create(continuation(7), 10)!!
+            assertTrue(repo.claim(id))
+            assertTrue(repo.markFailed(id, "boom-test", at = 6))
+            val failed = repo.get(id)!!
+            assertEquals(ContinuationStatus.FAILED, failed.status)
+            assertEquals("boom-test", failed.error)
+            assertEquals(6, failed.firedAt)
+        }
+
+    @Test
     fun `markDispatched and markFailed only transition from DISPATCHING`() =
         runTest {
             val id = repo.create(continuation(7), 10)!!
@@ -161,16 +192,25 @@ class ContinuationRepositoryTest {
         runTest {
             val orphan = repo.create(continuation(1), 10)!!
             repo.claim(orphan)
+            val secondOrphan = repo.create(continuation(3), 10)!!
+            repo.claim(secondOrphan)
             val pending = repo.create(continuation(2), 10)!!
             val failed = repo.failOrphanedDispatching(at = 7)
-            assertEquals(listOf(orphan), failed.map { it.id })
+            assertEquals(listOf(orphan, secondOrphan), failed.map { it.id })
             assertEquals(ContinuationStatus.FAILED, repo.get(orphan)!!.status)
             assertEquals(ContinuationStatus.PENDING, repo.get(pending)!!.status)
+            for (id in listOf(orphan, secondOrphan)) {
+                val row = repo.get(id)!!
+                assertEquals("Interrupted during dispatch by a server restart", row.error)
+                assertEquals(7, row.firedAt)
+            }
         }
 
     private fun joinContinuation(
         expiresAt: Long? = null,
         owner: String? = null,
+        secretInputKeys: Set<String>? = null,
+        secretParamNames: Set<String>? = null,
     ) = Continuation(
         id = 0,
         watchedProcessId = 0,
@@ -183,6 +223,8 @@ class ContinuationRepositoryTest {
         originAgentName = "asker",
         expiresAt = expiresAt,
         createdAt = 1,
+        secretInputKeys = secretInputKeys,
+        secretParamNames = secretParamNames,
         kind = ContinuationKind.JOIN,
         owner = owner,
     )
