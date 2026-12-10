@@ -209,11 +209,19 @@ class DispatchRepositoryTest {
         runTest {
             val orphan = repo.create(question("q1"), dispatch("q1"), 10)!!
             repo.claim(orphan)
+            val secondOrphan = repo.create(question("q3"), dispatch("q3"), 10)!!
+            repo.claim(secondOrphan)
             val pending = repo.create(question("q2"), dispatch("q2"), 10)!!
             val failed = repo.failOrphanedDispatching(at = 7)
-            assertEquals(listOf(orphan), failed.map { it.id })
-            assertEquals(DispatchStatus.FAILED, repo.get(orphan)!!.status)
+            assertEquals(listOf(orphan, secondOrphan), failed.map { it.id })
+            for (id in listOf(orphan, secondOrphan)) {
+                val row = repo.get(id)!!
+                assertEquals(DispatchStatus.FAILED, row.status)
+                assertEquals("Interrupted during dispatch by a server restart", row.error)
+                assertEquals(7, row.dispatchedAt)
+            }
             assertNull(QuestionsRepository(db).get("q1"))
+            assertNull(QuestionsRepository(db).get("q3"))
             // The still-PENDING dispatch and its question are untouched.
             assertEquals(DispatchStatus.PENDING, repo.get(pending)!!.status)
             assertEquals(QuestionStatus.OPEN, QuestionsRepository(db).get("q2")!!.status)
