@@ -330,6 +330,36 @@ describe('useLlmEventStream', () => {
     expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
   });
 
+  it('CWE-400 measures the payload field of each event kind, not the whole event', () => {
+    const payload = 'x'.repeat(MAX_LLM_EVENT_CHARS + 1);
+    const cases: { event: LlmEvent; field: (clipped: LlmEvent) => unknown }[] = [
+      {
+        event: { type: 'assistant_message', messageId: 'm1', model: null, text: payload, subagent: false },
+        field: (clipped) => (clipped as { text: string }).text,
+      },
+      {
+        event: { type: 'turn_end', status: { type: 'success' }, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, costUsd: null, model: null, durationMs: null, durationApiMs: null, numTurns: 1, resultText: payload },
+        field: (clipped) => (clipped as { resultText: string }).resultText,
+      },
+      {
+        event: { type: 'transient_error', message: payload },
+        field: (clipped) => (clipped as { message: string }).message,
+      },
+      {
+        event: { type: 'prompt', text: payload },
+        field: (clipped) => (clipped as { text: string }).text,
+      },
+    ];
+    for (const { event, field } of cases) {
+      const { event: clipped, size } = clipLlmEvent(event);
+      const note = String(field(clipped));
+      expect(clipped.type).toBe(event.type);
+      expect(note.slice(0, 1)).toBe('[');
+      expect(Number(note.slice(1, note.indexOf(' ')))).toBe(MAX_LLM_EVENT_CHARS + 1);
+      expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
+    }
+  });
+
   it('CWE-400 keeps the typed event when the payload is exactly MAX_LLM_EVENT_CHARS of JSON', () => {
     // A payload at the cap takes the note, but the event keeps its kind rather
     // than degrading to a generic transient-error note.
