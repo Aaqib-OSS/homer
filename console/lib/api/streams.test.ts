@@ -47,6 +47,12 @@ function reportedCount(clipped: LlmEvent): number {
   return Number(note.slice(1, note.indexOf(' ')));
 }
 
+// The count a transient-error fallback's note reports, the `<n>` of `[<n> characters…]`.
+function transientCount(event: LlmEvent): number {
+  const note = (event as { message: string }).message;
+  return Number(note.slice(1, note.indexOf(' ')));
+}
+
 // The walk counts a comma after every element, the last included, and a key's quotes
 // plus colon, so it reports JSON.stringify's length plus one per non-empty container.
 function walkedJsonSize(value: unknown): number {
@@ -660,6 +666,44 @@ describe('useLlmEventStream', () => {
     expect(result.current.events).toHaveLength(0); // not yet flushed to state
   });
 
+  it('CWE-400 aborts an array walk at the cap instead of measuring the rest', () => {
+    // The first element already passes the cap, so the walk stops there; a full
+    // walk would keep counting the remaining elements (ADR-0070).
+    const output = ['x'.repeat(MAX_LLM_EVENT_CHARS - 2), 'x'.repeat(MAX_LLM_EVENT_CHARS - 2), 'z'];
+    const event: LlmEvent = { type: 'tool_result', id: 't1', output, isError: false };
+    expect(reportedCount(clipLlmEvent(event).event)).toBe(MAX_LLM_EVENT_CHARS + 3);
+  });
+
+  it('CWE-400 aborts an object walk at the cap instead of measuring the rest', () => {
+    // The first key already passes the cap, so the walk stops there; a full walk
+    // would keep counting the remaining keys (ADR-0070).
+    const input = { a: 'x'.repeat(MAX_LLM_EVENT_CHARS - 2), b: 'x'.repeat(MAX_LLM_EVENT_CHARS - 2), c: 'z' };
+    const event: LlmEvent = { type: 'tool_call', id: 't1', name: 'Bash', input, messageId: null };
+    expect(reportedCount(clipLlmEvent(event).event)).toBe(MAX_LLM_EVENT_CHARS + 7);
+  });
+
+  it('CWE-400 accepts an identity scalar of exactly MAX_LLM_EVENT_CHARS', () => {
+    // The scalar gate is `size > MAX`, so an id serializing to exactly the cap is
+    // kept; the oversized whole event still degrades to the fallback note.
+    const event: LlmEvent = { type: 'tool_call', id: 'i'.repeat(MAX_LLM_EVENT_CHARS - 2), name: 'Bash', input: {}, messageId: null };
+    const clipped = clipLlmEvent(event);
+    expect(clipped.event.type).toBe('transient_error');
+    expect(transientCount(clipped.event)).toBeGreaterThan(MAX_LLM_EVENT_CHARS);
+  });
+
+  it('CWE-400 reports an identity scalar one character past the cap', () => {
+    const event: LlmEvent = { type: 'tool_call', id: 'i'.repeat(MAX_LLM_EVENT_CHARS - 1), name: 'Bash', input: {}, messageId: null };
+    const clipped = clipLlmEvent(event);
+    expect(clipped.event.type).toBe('transient_error');
+    expect(transientCount(clipped.event)).toBe(MAX_LLM_EVENT_CHARS + 1);
+  });
+
+  it('CWE-20 skips a null identity scalar without throwing', () => {
+    const event = { type: 'tool_call', id: null, name: 'Bash', input: {}, messageId: null } as unknown as LlmEvent;
+    expect(() => clipLlmEvent(event)).not.toThrow();
+    expect(clipLlmEvent(event).event).toEqual(event);
+  });
+
   it('CWE-20 degrades a frame carrying a null or absent event instead of aborting onEvent', async () => {
     // `event: null` is valid JSON and a frame can omit the field; both must land
     // on the transient-error note and let the stream continue.
@@ -869,11 +913,11 @@ describe('boundedStringSize', () => {
 
   it('sizes plain strings just below, at and above the cap like the walk', () => {
     const cap = 10;
-    const lengths = [cap - 2, cap - 1, cap, cap + 1];
+    const lengths = [cap - 3, cap - 2, cap - 1, cap, cap + 1];
     const sizes = lengths.map((n) => boundedStringSize('y'.repeat(n), cap));
     // Plain lengths up to cap - 2 are sized s.length + 2; from length cap - 1 up
     // — where cap - 1 + 2 already reaches cap + 1 — the result is cap + 1.
-    expect(sizes).toEqual([cap, cap + 1, cap + 1, cap + 1]);
+    expect(sizes).toEqual([cap - 1, cap, cap + 1, cap + 1, cap + 1]);
     expect(sizes).toEqual(lengths.map((n) => walkedStringSize('y'.repeat(n), cap)));
   });
 
@@ -904,6 +948,20 @@ describe('boundedStringSize', () => {
     expect(boundedStringSize('', 0)).toBe(2);
     expect(boundedStringSize('a', 1)).toBe(3);
     expect(boundedStringSize('"', 1)).toBe(4);
+  });
+
+  it('sizes strings at the cap for caps 2 and 3 like the walk', () => {
+    const cases: [string, number, number][] = [
+      ['ab', 2, 3],
+      ['a', 2, 3],
+      ['a', 3, 3],
+      ['ab', 3, 4],
+      ['abc', 3, 4],
+    ];
+    for (const [s, cap, size] of cases) {
+      expect(boundedStringSize(s, cap)).toBe(size);
+      expect(boundedStringSize(s, cap)).toBe(walkedStringSize(s, cap));
+    }
   });
 
   it('counts a surrogate pair at the first low surrogate 0xdc00 as one unit', () => {
