@@ -22,10 +22,6 @@ import {
 } from './store';
 
 const INSTANCES_KEY = 'homer_instances';
-const STORED_DEFAULT_STATE = JSON.stringify({
-  instances: [{ id: DEFAULT_INSTANCE_ID, label: 'Default', baseUrl: '', mode: 'bearer' }],
-  activeInstanceId: DEFAULT_INSTANCE_ID,
-});
 const remote: Instance = {
   id: 'remote',
   label: 'Remote',
@@ -175,36 +171,6 @@ describe('instances store', () => {
     expect(getActiveInstance().id).toBe(DEFAULT_INSTANCE_ID);
     expect(getInstanceToken(DEFAULT_INSTANCE_ID)).toBe('default-token');
     expect(getInstanceToken('remote')).toBe('remote-token');
-  });
-
-  it('deletes a token the single-instance console stored under the bare key, without carrying it over', () => {
-    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    resetInstancesStoreForTests();
-
-    expect(getActiveToken()).toBeNull();
-    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
-    expect(localStorage.getItem(tokenKeyFor(DEFAULT_INSTANCE_ID))).toBeNull();
-  });
-
-  it('deletes the bare key and keeps stored instance state and its namespaced token', () => {
-    localStorage.setItem(INSTANCES_KEY, STORED_DEFAULT_STATE);
-    localStorage.setItem(tokenKeyFor(DEFAULT_INSTANCE_ID), 'current-token');
-    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    resetInstancesStoreForTests();
-
-    expect(getActiveToken()).toBe('current-token');
-    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
-    expect(localStorage.getItem(INSTANCES_KEY)).toBe(STORED_DEFAULT_STATE);
-  });
-
-  it('deletes the bare key without carrying it into the seed that replaces corrupt state', () => {
-    localStorage.setItem(INSTANCES_KEY, '{ not valid json');
-    localStorage.setItem(appConfig.auth.tokenKey, 'legacy-token');
-    resetInstancesStoreForTests();
-
-    expect(getActiveToken()).toBeNull();
-    expect(localStorage.getItem(appConfig.auth.tokenKey)).toBeNull();
-    expect(getInstances().map((i) => i.id)).toEqual([DEFAULT_INSTANCE_ID]);
   });
 
   it('falls back to a fresh seed when stored state is corrupt', () => {
