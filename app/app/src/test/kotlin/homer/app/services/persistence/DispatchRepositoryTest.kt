@@ -45,7 +45,23 @@ class DispatchRepositoryTest {
         qid: String,
         expiresAt: Long? = null,
         owner: String? = null,
-    ) = Dispatch(0, qid, DispatchStatus.PENDING, "handler", "answer", mapOf("p1" to "v1"), 1, "asker", expiresAt, 1, owner = owner)
+        secretInputKeys: Set<String>? = null,
+        secretParamNames: Set<String>? = null,
+    ) = Dispatch(
+        0,
+        qid,
+        DispatchStatus.PENDING,
+        "handler",
+        "answer",
+        mapOf("p1" to "v1"),
+        1,
+        "asker",
+        expiresAt,
+        1,
+        owner = owner,
+        secretInputKeys = secretInputKeys,
+        secretParamNames = secretParamNames,
+    )
 
     @Test
     fun `create inserts question and dispatch atomically and returns id`() =
@@ -63,6 +79,22 @@ class DispatchRepositoryTest {
         runTest {
             val id = repo.create(question("q1"), dispatch("q1", owner = "ci"), maxPending = 10)!!
             assertEquals("ci", repo.get(id)!!.owner)
+        }
+
+    @Test
+    fun `create round-trips secretInputKeys and secretParamNames`() =
+        runTest {
+            val secretInputKeys = setOf("fake_key_a", "fake_key_b")
+            val secretParamNames = setOf("fake_param_b", "fake_param_c")
+            val id =
+                repo.create(
+                    question("q1"),
+                    dispatch("q1", secretInputKeys = secretInputKeys, secretParamNames = secretParamNames),
+                    maxPending = 10,
+                )!!
+            val found = repo.get(id)!!
+            assertEquals(secretInputKeys, found.secretInputKeys)
+            assertEquals(secretParamNames, found.secretParamNames)
         }
 
     @Test
@@ -110,6 +142,7 @@ class DispatchRepositoryTest {
             val d = repo.get(id)!!
             assertEquals(DispatchStatus.DISPATCHED, d.status)
             assertEquals(42, d.dispatchedProcessId)
+            assertEquals(5, d.dispatchedAt)
             assertFalse(repo.markFailed(id, "x", at = 6))
             assertEquals(DispatchStatus.DISPATCHED, repo.get(id)!!.status)
         }
@@ -176,11 +209,19 @@ class DispatchRepositoryTest {
         runTest {
             val orphan = repo.create(question("q1"), dispatch("q1"), 10)!!
             repo.claim(orphan)
+            val secondOrphan = repo.create(question("q3"), dispatch("q3"), 10)!!
+            repo.claim(secondOrphan)
             val pending = repo.create(question("q2"), dispatch("q2"), 10)!!
             val failed = repo.failOrphanedDispatching(at = 7)
-            assertEquals(listOf(orphan), failed.map { it.id })
-            assertEquals(DispatchStatus.FAILED, repo.get(orphan)!!.status)
+            assertEquals(setOf(orphan, secondOrphan), failed.map { it.id }.toSet())
+            for (id in listOf(orphan, secondOrphan)) {
+                val row = repo.get(id)!!
+                assertEquals(DispatchStatus.FAILED, row.status)
+                assertEquals("Interrupted during dispatch by a server restart", row.error)
+                assertEquals(7, row.dispatchedAt)
+            }
             assertNull(QuestionsRepository(db).get("q1"))
+            assertNull(QuestionsRepository(db).get("q3"))
             // The still-PENDING dispatch and its question are untouched.
             assertEquals(DispatchStatus.PENDING, repo.get(pending)!!.status)
             assertEquals(QuestionStatus.OPEN, QuestionsRepository(db).get("q2")!!.status)
@@ -247,6 +288,8 @@ class DispatchRepositoryTest {
         expiresAt: Long? = null,
         originProcessId: Int = 1,
         sentinel: String = "group:sentinel",
+        secretInputKeys: Set<String>? = null,
+        secretParamNames: Set<String>? = null,
     ) = Dispatch(
         0,
         sentinel,
@@ -258,6 +301,8 @@ class DispatchRepositoryTest {
         "asker",
         expiresAt,
         1,
+        secretInputKeys = secretInputKeys,
+        secretParamNames = secretParamNames,
         kind = DispatchKind.GROUP,
     )
 
@@ -266,9 +311,15 @@ class DispatchRepositoryTest {
         maxPending: Int = 10,
         maxOpenPerProcess: Int = 10,
         sentinel: String = "group:sentinel",
+        secretInputKeys: Set<String>? = null,
+        secretParamNames: Set<String>? = null,
     ) = repo.createGroup(
         ids.map { question(it) },
-        groupDispatch(sentinel = sentinel),
+        groupDispatch(
+            sentinel = sentinel,
+            secretInputKeys = secretInputKeys,
+            secretParamNames = secretParamNames,
+        ),
         maxPending,
         maxOpenPerProcess,
     )
@@ -291,6 +342,25 @@ class DispatchRepositoryTest {
             assertEquals(listOf("m1", "m2", "m3"), repo.groupMembers(id).map { it.questionId })
             assertTrue(repo.groupMembers(id).all { it.answer == null })
             assertEquals(3, listOf("m1", "m2", "m3").count { QuestionsRepository(db).get(it) != null })
+        }
+
+    @Test
+    fun `createGroup round-trips secretInputKeys and secretParamNames`() =
+        runTest {
+            val secretInputKeys = setOf("fake_key_a", "fake_key_b")
+            val secretParamNames = setOf("fake_param_b", "fake_param_c")
+            val id =
+                (
+                    createGroup(
+                        listOf("m1", "m2"),
+                        secretInputKeys = secretInputKeys,
+                        secretParamNames = secretParamNames,
+                    ) as GroupCreateOutcome.Created
+                ).dispatchId
+            val group = repo.get(id)!!
+            assertEquals(DispatchKind.GROUP, group.kind)
+            assertEquals(secretInputKeys, group.secretInputKeys)
+            assertEquals(secretParamNames, group.secretParamNames)
         }
 
     @Test

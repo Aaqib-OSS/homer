@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-21
 deciders: Lukáš Vlk
-amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03, 2026-12-04
+amended: 2026-09-23, 2026-09-30, 2026-10-06, 2026-10-16, 2026-11-05, 2026-11-20, 2026-11-21, 2026-11-25, 2026-11-26, 2026-11-30, 2026-12-01, 2026-12-03, 2026-12-04, 2026-12-10
 ---
 # ADR-0047: Security is a design input, and these are the boundaries it defends
 
@@ -574,6 +574,24 @@ back before it opens, a new descriptor-checked path through `LocalFileOperations
 string. That is not worth a second mechanism: the summary is a diagnostic, the eval-error names the
 failing expression, and the log holds the stream. The cap is a fixed constant, not configuration,
 for the reason the 2026-11-26 amendment gives.
+
+## Amendment (2026-12-10): the console's bare-token cleanup is removed, its residual accepted
+
+The multi-instance console deleted the single-instance console's bearer token from the bare
+`homer_auth_token` localStorage key on every load, so a browser that had carried a pre-1.44.0
+token lost it. The cleanup had a `@removeIn 1.49.0` compatibility marker (ADR-0117), and the
+removal takes it now: 1.49.0 opens no bare key at all — nothing reads it and nothing deletes it.
+The namespaced per-instance keys `homer_auth_token::{instanceId}` are unchanged.
+
+The residual is accepted, not fixed. A browser that last ran a console older than 1.44.0 and
+jumps straight to 1.49.0 or later keeps a token under the bare key indefinitely, where script
+running in the console's origin can read it (CWE-922). That crosses no principal: the reader is
+already in the user's own browser and can act as the user without the token, the token is a
+bearer the backend may have expired, and every console from 1.44.0 through 1.48.0 deleted the
+key on load (from 1.46.0 without copying it into the default instance), so only a browser that
+skipped all five releases is affected. A survey of the five deployments on 2026-12-08
+found consoles at 1.44.0–1.47.0 and none exposed to a browser that old. `SECURITY.md` carries
+the row as AR-20.
 
 ## Pros and Cons of the Options
 
