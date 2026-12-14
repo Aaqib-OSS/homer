@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Homer
+
+- **Security: the `!<langgraph>` runtime no longer ships orjson** — `homer-app` and its slim variant move to langsmith 0.16.12 and langgraph-sdk 0.4.17, which use meteorjson 3.13.0 in place of orjson 3.13.0 and its four unfixed advisories.
+
 ## [1.48.0] - 2026-12-08
 
 ### Homer
