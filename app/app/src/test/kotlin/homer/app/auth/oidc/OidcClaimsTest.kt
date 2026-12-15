@@ -79,6 +79,27 @@ class OidcClaimsTest {
     }
 
     @Test
+    fun `a mapping on a claim the access gate does not read still matches`() {
+        val access = OidcAccessRule("groups", listOf("staff"))
+        val mappings = listOf(OidcMapping("realm_access.roles", "admins", role = "admin"))
+        val claims =
+            mapOf(
+                "groups" to listOf("staff"),
+                "realm_access" to mapOf("roles" to listOf("admins")),
+            )
+        assertIs<OidcAuthority.Granted>(
+            evaluateAuthority(
+                mapOf("groups" to setOf("staff"), "realm_access.roles" to setOf("admins")),
+                access,
+                mappings,
+            ),
+        )
+        assertIs<OidcAuthority.Granted>(
+            evaluateAuthority(referencedClaimValues(claims, access, mappings), access, mappings),
+        )
+    }
+
+    @Test
     fun `claim values match exactly`() {
         val access = OidcAccessRule("groups", listOf("Staff"))
         val mappings = listOf(OidcMapping("groups", "admins", role = "admin"))
@@ -125,7 +146,9 @@ class OidcClaimsTest {
             )
         val authority =
             evaluateAuthority(mapOf("groups" to setOf("staff", "readers", "runners")), access, mappings)
-        assertEquals(OidcAuthority.Granted(admin = false, grants = listOf(readAgents, runAgents)), authority)
+        val granted = assertIs<OidcAuthority.Granted>(authority)
+        assertFalse(granted.admin)
+        assertEquals(listOf(readAgents, runAgents), granted.grants)
     }
 
     @Test
