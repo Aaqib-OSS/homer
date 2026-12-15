@@ -2,7 +2,8 @@
 status: accepted
 date: 2026-05-18
 deciders: Lukáš Vlk
-amended: 2026-08-11, 2026-10-09, 2026-10-25, 2026-11-20
+amended: 2026-08-11, 2026-10-09, 2026-10-25, 2026-11-20, 2026-12-15
+superseded-by: ADR-0120
 ---
 # ADR-0011: Cookie-based console authentication (username + password)
 
@@ -258,3 +259,13 @@ saved instance's mode says, and shows no toggle. With it set, the initial mode i
 saved instance's, else bearer, because that setting marks a bearer-only backend that cannot accept a
 password. This is the form only: the API client still follows the active instance's saved mode, and the
 seeded default instance is bearer when `auth.mode` is bearer.
+
+## Amendment (2026-12-15): the OIDC session cookie is encrypted
+
+[ADR-0120](0120-oidc-browser-login.md) adds an OIDC browser login whose session cookie
+carries a refresh token. A credential in the cookie is a secret the holder must not read,
+so the OIDC cookie is encrypted (AES-256-GCM) instead of only signed: invariant 3's
+"HMAC, not encryption" is amended for that cookie alone, and the password cookie keeps
+its signed plaintext payload. The OIDC keys are derived by HKDF from `sessionSecret`,
+with `sessionSecretPrevious` for rotation, rather than reusing the MAC-only
+`MultiKeyMacTransformer` of invariant 4.
