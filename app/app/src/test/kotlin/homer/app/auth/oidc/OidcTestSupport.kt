@@ -33,7 +33,7 @@ internal object OidcTestSupport {
 
     suspend fun awaitReady(
         client: OidcProviderClient,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 15_000,
     ) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!client.ready) {

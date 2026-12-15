@@ -8,8 +8,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -58,6 +60,35 @@ class IdpHttpBoundsTest {
             jobs.awaitAll().forEach { result -> assertIs<OidcFailure.Unavailable>(result.exceptionOrNull()) }
             server.enqueue(respond(400, """{"error":"invalid_grant"}"""))
             assertIs<OidcFailure.Rejected>(expectFailure { client.exchangeCode("code", VERIFIER, "nonce") })
+        }
+
+    @Test
+    fun `revoke is skipped without a permit and sends no request`() =
+        runBlocking<Unit> {
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        if (request.target.contains(".well-known")) {
+                            respond(200, metadata(revocation = true))
+                        } else {
+                            stall()
+                        }
+                }
+            val client = launchClient(server, httpTimeoutMs = 10_000)
+            OidcTestSupport.awaitReady(client, timeoutMs = 15_000)
+            val before = server.requestCount
+            val jobs =
+                (1..16).map {
+                    async(Dispatchers.Default) {
+                        runCatching { client.exchangeCode("code", VERIFIER, "nonce") }
+                    }
+                }
+            OidcTestSupport.awaitCondition { server.requestCount >= before + 16 }
+            client.revoke("refresh-token")
+            Thread.sleep(100)
+            assertEquals(before + 16, server.requestCount)
+            jobs.forEach { it.cancel() }
+            jobs.forEach { job -> runCatching { job.await() } }
         }
 
     @Test
