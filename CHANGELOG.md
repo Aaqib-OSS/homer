@@ -6,6 +6,11 @@
 
 - **Security: the `!<langgraph>` runtime no longer ships orjson** — `homer-app` and its slim variant move to langsmith 0.16.12 and langgraph-sdk 0.4.17, which use meteorjson 3.13.0 in place of orjson 3.13.0 and its four unfixed advisories.
 
+### Console
+
+- **Changed: large workflow graphs stay readable** — Exit nodes are drawn next to each source, untaken routes are dimmed on run graphs, and the graph can be zoomed. See [ADR-0073](docs/adr/0073-langgraph-topology-is-structured-data.md).
+- **Fixed: workflow graph edges cut off at the canvas edge** — The SVG viewBox now covers every node, edge, label and self-loop.
+
 ## [1.48.0] - 2026-12-08
 
 ### Homer
