@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 4;
@@ -34,6 +34,7 @@ export function fitScale(graphWidth: number, cardWidth: number): number {
 export function useGraphZoom(
   graphWidth: number,
   cardWidth: number,
+  wheelTarget: RefObject<Element | null>,
 ): {
   scale: number;
   zoomIn: () => void;
@@ -54,6 +55,22 @@ export function useGraphZoom(
     event.preventDefault();
     setState((s) => ({ ...s, scale: clampScale(s.scale + (event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP)) }));
   }, []);
+
+  // React registers wheel listeners as passive, so preventDefault() would be
+  // ignored there; bind the same handler natively as non-passive.
+  const onWheelRef = useRef(onWheel);
+  useEffect(() => {
+    onWheelRef.current = onWheel;
+  }, [onWheel]);
+  useEffect(() => {
+    const element = wheelTarget.current;
+    if (!element) return;
+    const handler = (event: Event) => {
+      if (event instanceof WheelEvent) onWheelRef.current(event);
+    };
+    element.addEventListener('wheel', handler, { passive: false });
+    return () => element.removeEventListener('wheel', handler);
+  }, [wheelTarget]);
 
   return { scale: state.scale, zoomIn, zoomOut, reset, onWheel };
 }

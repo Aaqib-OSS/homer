@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   clampScale,
@@ -39,7 +40,7 @@ describe('fitScale / clampScale', () => {
 
 describe('useGraphZoom', () => {
   it('opens fitted to width and resets back to fit', () => {
-    const { result } = renderHook(() => useGraphZoom(1600, 800));
+    const { result } = renderHook(() => useGraphZoom(1600, 800, { current: null }));
     expect(result.current.scale).toBe(0.5);
     act(() => result.current.zoomIn());
     expect(result.current.scale).toBe(0.75);
@@ -48,7 +49,7 @@ describe('useGraphZoom', () => {
   });
 
   it('never exceeds the clamp on repeated zoom in/out and wheel', () => {
-    const { result } = renderHook(() => useGraphZoom(1000, 1000));
+    const { result } = renderHook(() => useGraphZoom(1000, 1000, { current: null }));
     for (let i = 0; i < 50; i++) {
       act(() => result.current.zoomIn());
       act(() => result.current.onWheel(wheel({ ctrlKey: true, deltaY: -1 })));
@@ -62,7 +63,7 @@ describe('useGraphZoom', () => {
   });
 
   it('ignores a wheel without Ctrl/⌘', () => {
-    const { result } = renderHook(() => useGraphZoom(1000, 1000));
+    const { result } = renderHook(() => useGraphZoom(1000, 1000, { current: null }));
     const event = wheel();
     act(() => result.current.onWheel(event));
     expect(result.current.scale).toBe(1);
@@ -70,11 +71,26 @@ describe('useGraphZoom', () => {
   });
 
   it('re-fits when the graph or card width changes', () => {
-    const { result, rerender } = renderHook(({ w }) => useGraphZoom(w, 800), {
+    const { result, rerender } = renderHook(({ w }) => useGraphZoom(w, 800, { current: null }), {
       initialProps: { w: 1600 },
     });
     expect(result.current.scale).toBe(0.5);
     rerender({ w: 800 });
     expect(result.current.scale).toBe(1);
+  });
+
+  it('binds a non-passive wheel listener to the target element', () => {
+    const target = document.createElement('div');
+    const ref = createRef<Element>();
+    Object.defineProperty(ref, 'current', { value: target, writable: true });
+    const { result, unmount } = renderHook(() => useGraphZoom(1000, 1000, ref));
+    const event = new WheelEvent('wheel', { deltaY: -1, ctrlKey: true, cancelable: true });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(result.current.scale).toBe(1.25);
+    unmount();
+    target.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, ctrlKey: true, cancelable: true }));
   });
 });

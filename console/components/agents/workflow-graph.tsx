@@ -272,7 +272,8 @@ function GraphView({
   const openNode = useOpenNode();
   const showAll = useShowAllRoutes();
   const [measureRef, cardWidth] = useContentWidth();
-  const zoom = useGraphZoom(layout.width, cardWidth);
+  const wheelTarget = useRef<SVGSVGElement | null>(null);
+  const zoom = useGraphZoom(layout.width, cardWidth, wheelTarget);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
   const isTaken = (edge: LaidOutEdge) => traversedKeys.has(edgeKey(edge.source, edge.target));
   const focusMode = layout.edges.length > FOCUS_EDGES_MIN && (traversed?.length ?? 0) > 0;
@@ -281,7 +282,7 @@ function GraphView({
     <div className="rounded-md border bg-card p-4">
       <ZoomControls measureRef={measureRef} zoom={zoom} />
       <GraphCanvas
-        canvas={{ layout, markers, zoom, dimUntaken: focusMode && !showAll.showAllRoutes }}
+        canvas={{ layout, markers, zoom, wheelTarget, dimUntaken: focusMode && !showAll.showAllRoutes }}
         edges={{ isTaken, isRaised: (edge) => touchesNode(edge, activeNodeId) }}
         nodes={{
           activeNodeId,
@@ -334,6 +335,7 @@ interface GraphCanvasProps {
     layout: GraphLayout;
     markers: { arrow: string; taken: string };
     zoom: ReturnType<typeof useGraphZoom>;
+    wheelTarget: RefObject<SVGSVGElement | null>;
     dimUntaken: boolean;
   };
   edges: { isTaken: (edge: LaidOutEdge) => boolean; isRaised: (edge: LaidOutEdge) => boolean };
@@ -368,7 +370,7 @@ function GraphCanvas(props: GraphCanvasProps) {
 }
 
 function GraphSvg({ canvas, edges, nodes }: GraphCanvasProps) {
-  const { layout, markers, zoom, dimUntaken } = canvas;
+  const { layout, markers, zoom, wheelTarget, dimUntaken } = canvas;
   const { isTaken, isRaised } = edges;
   const { activeNodeId, onActivate, onDeactivate, nodeClassName, dotsByNode } = nodes;
   const scaledWidth = layout.width * zoom.scale;
@@ -381,7 +383,7 @@ function GraphSvg({ canvas, edges, nodes }: GraphCanvasProps) {
       height={scaledHeight}
       viewBox={`0 0 ${scaledWidth} ${scaledHeight}`}
       className="block text-xs"
-      onWheel={zoom.onWheel}
+      ref={wheelTarget}
     >
       <ArrowMarkers markerId={markers.arrow} takenMarkerId={markers.taken} />
       <g transform={`scale(${zoom.scale})`}>

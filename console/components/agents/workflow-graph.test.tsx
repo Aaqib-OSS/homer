@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { WorkflowGraph } from './workflow-graph';
@@ -301,6 +301,15 @@ describe('WorkflowGraph zoom', () => {
     await user.click(screen.getByRole('button', { name: 'Zoom in' }));
     await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
     expect(Number(svg.getAttribute('width'))).toBeLessThanOrEqual(200.01);
+  });
+
+  it('zooms with Ctrl/⌘-wheel and prevents the browser default', () => {
+    const { container } = render(<WorkflowGraph topology={topology} />);
+    const svg = container.querySelector('svg[role="img"]')!;
+    const initial = Number(svg.getAttribute('width'));
+    const event = fireEvent.wheel(svg, { deltaY: -1, ctrlKey: true });
+    expect(event).toBe(false);
+    expect(Number(svg.getAttribute('width'))).toBeGreaterThan(initial);
   });
 });
 
