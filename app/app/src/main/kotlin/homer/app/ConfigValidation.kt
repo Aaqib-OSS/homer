@@ -295,7 +295,7 @@ internal fun validateSessionSecretStrength(config: AppConfig) {
         }
 }
 
-private const val MIN_SESSION_SECRET_LEN = 32
+internal const val MIN_SESSION_SECRET_LEN = 32
 
 /**
  * Fail-fast on a runner-domain token shorter than [MIN_RUNNER_TOKEN_LEN], on the resolved config like
