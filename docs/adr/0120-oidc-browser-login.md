@@ -1,0 +1,208 @@
+---
+status: accepted
+date: 2026-12-15
+deciders: Homer maintainers
+---
+# ADR-0120: OIDC browser login — Homer as confidential client, Nimbus, encrypted refresh cookie
+
+## Context and Problem Statement
+
+Homer's HTTP API has bearer tokens, HMAC body signatures and password
+sessions ([ADR-0010](0010-auth-schemes.md),
+[ADR-0011](0011-cookie-based-console-auth.md)). Teams want to sign in
+to the console with their organisation's identity provider (IdP): the
+IdP decides who a user is, and Homer's config decides what they may do.
+Homer is deployed by many organisations, so the feature must stay
+IdP-agnostic: no provider is named in code, defaults or UI. Option D of
+ADR-0011 anticipated exactly this: an OIDC-backed flow added later as a
+new `AuthConfig` variant, not a rewrite of the password flow.
+
+## Decision Drivers
+
+- [ADR-0011](0011-cookie-based-console-auth.md): no credential may be
+  readable by browser JavaScript.
+- [ADR-0016](0016-cookie-auth-csrf-protection.md): cookie-authenticated
+  requests need the CSRF guard.
+- [ADR-0037](0037-grants-authorization.md): authority is grants-based
+  and resolved through the current config.
+- [ADR-0047](0047-security-by-design-and-threat-model.md) §12 rules 1,
+  4, 5 and 7: name the trust boundary, bound every caller-multiplied
+  resource, shed rather than queue, and keep secrets out of argv, logs,
+  spans and error text.
+- The Ktor version is pinned by workarounds
+  [W-001](../workarounds.md) and [W-002](../workarounds.md); a Ktor
+  bump reopens both.
+- Revocation must take effect without a server-side session store and
+  without full-page re-logins.
+
+## Considered Options
+
+- **Where the browser flow runs:** Homer as a confidential client
+  (backend-for-frontend) vs the console as a public client holding
+  tokens and sending `Bearer <jwt>`.
+- **How a user gets authority:** claim → `role`/`grants` mapping in
+  config with a required access gate vs listing users in config.
+- **Session keep-alive:** short session with full-page re-login vs a
+  server-side refresh-token store vs an encrypted cookie carrying the
+  refresh token, renewed in the background.
+- **Library:** Ktor 3.6 `ktor-server-auth-oidc` (experimental) vs
+  Nimbus `oauth2-oidc-sdk` vs Ktor `OAuth` + `java-jwt`/`jwks-rsa` vs
+  pac4j.
+- **Claims source:** ID token vs access token.
+- **Authority outside a request** (run owners: sub-runs,
+  continuations, hooks, dispatch, MCP): a snapshot on the run vs none
+  outside a request vs last-confirmed authority per principal,
+  persisted.
+- **Without a refresh token:** allow refresh-less sessions vs refuse
+  the login.
+
+## Decision Outcome
+
+Chosen options, decision by decision:
+
+| Decision | Options | Chosen, and why |
+|---|---|---|
+| Where the browser flow runs | Homer as confidential client (backend-for-frontend) vs console as public client holding tokens and sending `Bearer <jwt>` | **Homer as confidential client.** The browser only ever holds Homer's `HttpOnly` cookie: ADR-0011 forbids credentials readable by browser JavaScript, and an XSS on a tool that runs agents with credentials would replay the token. The console change shrinks to a button. |
+| How a user gets authority | Claim → `role`/`grants` mapping in config with a required access gate vs users listed in config | **Mapping.** Membership is managed at the IdP; a user passing no rule is refused, never admitted with zero rights. |
+| Session keep-alive | Short session + full-page re-login vs server-side refresh-token store vs **encrypted cookie carrying the refresh token, renewed in the background** | **Encrypted cookie.** No page reloads, revocation within `refreshIntervalSec` (default 600 s), no server-side session state, survives restarts. |
+| Library | Ktor 3.6 `ktor-server-auth-oidc` (experimental) vs **Nimbus `oauth2-oidc-sdk`** vs Ktor `OAuth` + `java-jwt`/`jwks-rsa` vs pac4j | **Nimbus.** Stable; supports revocation and background discovery; `redirect_uri` comes from config. A spike showed the Ktor plugin works only with its sessions disabled, cannot boot while the IdP is down, builds `redirect_uri` from `X-Forwarded-*`, has no revocation, and would force a Ktor bump (reopening W-001/W-002). Hand-composing Ktor `OAuth` + a JWT library would hand-write `nonce`/`azp`/discovery/refresh. pac4j wraps Nimbus with a conflicting session model. Revisit the Ktor plugin once it is stable. |
+| Claims source | ID token vs access token | **ID token by default** (`claimsFrom: idToken`), `accessToken` optional: not every IdP issues JWT access tokens; the ID token's `aud` is always the client id. |
+| Authority outside a request (run owners: sub-runs, continuations, hooks, dispatch, MCP) | Snapshot on the run vs none outside a request vs **last-confirmed authority per principal, persisted** | **Last-confirmed authority**: written at every login and renewal, deleted when a renewal is refused, ignored after `sessionMaxAgeMin`, mapped through the *current* config. |
+| Without a refresh token | Allow refresh-less sessions vs **refuse the login** | **Refuse.** A refresh-less session either reloads every interval or loses revocation; the fix is `scopes` (`offline_access`) or `authParams`. |
+
+### Mechanism summary
+
+The later issues of #630 implement this; it is recorded here so they
+share one decision:
+
+- `AuthConfig.Oidc` (`!<oidc>`) sits inside `combined`, at most one.
+- Principals are `oidc:<principalClaim>`, with the default claim `sub`.
+- Routes: `GET /api/v1/auth/methods`,
+  `GET /api/v1/auth/oidc/login`, `GET /api/v1/auth/oidc/callback`.
+- Authorization Code + PKCE S256, with `state` and `nonce` in a
+  10-minute encrypted state cookie.
+- The session cookie is AES-256-GCM, with keys derived by HKDF from
+  `sessionSecret`; rotation uses `sessionSecretPrevious`.
+- Renewal happens every `refreshIntervalSec` (default 600 s). An
+  unreachable IdP gets grace up to `refreshGraceSec` (default 600 s);
+  an explicit refusal ends the session immediately.
+- Logout clears the cookie and revokes the refresh token, but leaves
+  the IdP session alone.
+- The [ADR-0016](0016-cookie-auth-csrf-protection.md) CSRF guard covers
+  `oidc:` principals.
+- `returnTo` is accepted only for an origin in `corsAllowedOrigins`.
+- Last-confirmed authority is ignored after `sessionMaxAgeMin`.
+
+### Trust boundary (§12 rule 1)
+
+The configured issuer becomes a trusted authority: whoever controls its
+signing keys, or its group/role claims, controls Homer authority on that
+instance. These inputs cross the boundary, each validated where named:
+
+- `code` and `state`: validated through the state cookie, PKCE and the
+  client secret.
+- Tokens: signature via JWKS, `iss`, `aud`, `azp`, `exp` and `nonce`,
+  checked at login and at every renewal.
+- Claim values: only configured claims are read. `principalClaim` must
+  be immutable at the IdP; that is the operator's responsibility.
+- `returnTo`: the origin allowlist (`corsAllowedOrigins`).
+- Session cookie: AEAD (AES-256-GCM); a tampered or foreign cookie is
+  refused.
+
+### Bounds (§12 rules 4–5)
+
+- A dedicated per-IP limiter for login and callback: 60/min.
+- At most 16 concurrent IdP calls; beyond that the answer is 503, and
+  the call is never queued.
+- IdP timeouts of 5 s and a response-size cap.
+- The session cookie must fit in 4096 bytes, or the login is refused.
+- The authority directory holds at most 10 000 principals.
+
+### Secrets (§12 rule 7)
+
+`sessionSecret`, `clientSecret` and refresh tokens stay out of argv,
+logs, spans and error bodies. This ADR deliberately shows no example
+secret values.
+
+### Consequences
+
+- Good: no token is readable by JavaScript; the browser holds only an
+  `HttpOnly` cookie.
+- Good: revocation takes effect within one refresh interval, with no
+  page reloads.
+- Good: no server-side session continuity — the encrypted cookie carries
+  it, so sessions survive restarts. The persisted last-confirmed authority
+  directory is not a session store: it holds no secret, its loss fails
+  closed, and it is a SQLite table per
+  [ADR-0020](0020-durable-state-in-sqlite.md).
+- Bad: the session cookie now carries a secret, so it is encrypted.
+  This **amends [ADR-0011](0011-cookie-based-console-auth.md)'s "HMAC,
+  not encryption"** for the OIDC cookie only; the password cookie is
+  unchanged.
+- Bad: a new trust boundary — the configured issuer.
+- Bad: a new dependency, Nimbus `oauth2-oidc-sdk` (Apache-2.0).
+
+## Pros and Cons of the Options
+
+### Console as public client holding tokens
+
+- Good: the backend stays out of the redirect flow.
+- Bad: the token is readable by browser JavaScript, which ADR-0011
+  forbids; an XSS on a console that runs agents with credentials could
+  replay it.
+- Bad: the console must implement token storage, renewal and refresh
+  instead of rendering a button.
+
+### Users listed in config
+
+- Good: no claim-mapping configuration.
+- Bad: membership would be managed in two places, and the IdP could no
+  longer decide who a user is.
+- Bad: an unlisted user would need an explicit refusal path anyway; the
+  mapping's access gate already gives that.
+
+### Short session with full-page re-login
+
+- Good: no refresh token to protect.
+- Bad: a full-page reload every interval, and revocation waits for the
+  next login.
+
+### Server-side refresh-token store
+
+- Good: the cookie stays small and revocation is a store delete.
+- Bad: server-side session state, a new persistence boundary, and
+  sessions that do not survive a restart without it.
+
+### Ktor `ktor-server-auth-oidc` plugin
+
+- Good: first-party Ktor integration.
+- Bad: experimental; the spike found it works only with its sessions
+  disabled, cannot boot while the IdP is down, builds `redirect_uri`
+  from `X-Forwarded-*`, has no revocation, and would force a Ktor bump
+  that reopens W-001/W-002.
+- Neutral: revisit once the plugin is stable.
+
+### Ktor `OAuth` + `java-jwt`/`jwks-rsa`
+
+- Good: no new server-side library beyond a JWT verifier.
+- Bad: hand-writing `nonce`, `azp`, discovery and refresh — the parts
+  that are easy to get subtly wrong.
+
+### pac4j
+
+- Good: wraps Nimbus and many other mechanisms.
+- Bad: its session model conflicts with Homer's cookie session, and it
+  adds a second abstraction over the library we would use directly.
+
+## More Information
+
+- Revisit the Ktor `ktor-server-auth-oidc` plugin once it is stable.
+- The [ADR-0112](0112-runtime-route-authorization-matrix.md) matrix
+  rows for the three auth routes land with the routes.
+- Related: [ADR-0010](0010-auth-schemes.md) (the `AuthConfig` family),
+  [ADR-0011](0011-cookie-based-console-auth.md) (cookie sessions),
+  [ADR-0016](0016-cookie-auth-csrf-protection.md) (CSRF),
+  [ADR-0037](0037-grants-authorization.md) (grants),
+  [ADR-0047](0047-security-by-design-and-threat-model.md) (security by
+  design).
+- Parent issue: #630 (OIDC login), step 1 of 11.
