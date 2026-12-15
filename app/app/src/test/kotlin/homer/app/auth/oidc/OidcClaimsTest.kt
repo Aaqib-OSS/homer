@@ -168,6 +168,7 @@ class OidcClaimsTest {
         assertFailsWith<IllegalArgumentException> { OidcAccessRule("", listOf("staff")) }
         assertFailsWith<IllegalArgumentException> { OidcAccessRule("  ", listOf("staff")) }
         assertFailsWith<IllegalArgumentException> { OidcAccessRule("realm_access..roles", listOf("staff")) }
+        assertFailsWith<IllegalArgumentException> { OidcAccessRule("groups. .roles", listOf("staff")) }
         assertFailsWith<IllegalArgumentException> { OidcAccessRule(".roles", listOf("staff")) }
         assertFailsWith<IllegalArgumentException> { OidcAccessRule("realm_access.", listOf("staff")) }
     }
@@ -193,6 +194,7 @@ class OidcClaimsTest {
     @Test
     fun `mapping rejects a blank path or an empty path segment`() {
         assertFailsWith<IllegalArgumentException> { OidcMapping("groups..x", "admins", role = "admin") }
+        assertFailsWith<IllegalArgumentException> { OidcMapping("groups. .x", "admins", role = "admin") }
         assertFailsWith<IllegalArgumentException> { OidcMapping(" ", "admins", role = "admin") }
     }
 

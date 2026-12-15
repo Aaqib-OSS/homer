@@ -125,5 +125,5 @@ private fun requireClaimPath(
     who: String,
 ) {
     require(path.isNotBlank()) { "$who.claim must not be blank." }
-    require(path.split('.').all { it.isNotEmpty() }) { "$who.claim must not have an empty path segment." }
+    require(path.split('.').all { it.isNotBlank() }) { "$who.claim must not have a blank path segment." }
 }
