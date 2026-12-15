@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { WorkflowGraph } from './workflow-graph';
 import type { LangGraphTopology } from '@/types/homer';
+import largeTopology from '@/lib/langgraph/__fixtures__/large-topology.json';
 
 const topology: LangGraphTopology = {
   nodes: [{ id: '__start__' }, { id: 'plan' }, { id: 'review' }, { id: '__end__' }],
@@ -149,7 +150,7 @@ describe('WorkflowGraph nodeDetails popover', () => {
 
   it('renders no trigger buttons without nodeDetails', () => {
     render(<WorkflowGraph topology={topology} />);
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Show runs for/ })).not.toBeInTheDocument();
   });
 
   it('only adds a trigger button for nodes with non-null nodeDetails, never start/end', () => {
@@ -176,8 +177,9 @@ describe('WorkflowGraph nodeDetails popover', () => {
     const user = userEvent.setup();
     render(<WorkflowGraph topology={topology} nodeDetails={nodeDetails} />);
 
-    await user.tab();
-    expect(screen.getByRole('button', { name: 'Show runs for plan' })).toHaveFocus();
+    const trigger = screen.getByRole('button', { name: 'Show runs for plan' });
+    for (let i = 0; i < 12 && document.activeElement !== trigger; i++) await user.tab();
+    expect(trigger).toHaveFocus();
 
     await user.keyboard('{Enter}');
     expect(screen.getByText('plan details')).toBeInTheDocument();
@@ -223,5 +225,123 @@ describe('WorkflowGraph nodeDetails popover', () => {
 
     await user.click(screen.getByRole('button', { name: 'Show runs for plan' }));
     expect(screen.getByRole('dialog', { name: 'Runs for plan' })).toBeInTheDocument();
+  });
+});
+
+
+describe('WorkflowGraph focus mode', () => {
+  const large = largeTopology as LangGraphTopology;
+  const taken = [{ source: 'n2', target: 'park_a' }];
+
+  it('dims untaken edges on a large run graph and the toggle shows all routes', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkflowGraph topology={large} traversed={taken} />);
+    const dimmed = () => container.querySelectorAll('g[data-dimmed="true"]').length;
+    expect(dimmed()).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'Show all routes' }));
+    expect(dimmed()).toBe(0);
+    expect(localStorage.getItem('homer:show-all-routes')).toBe('true');
+  });
+
+  it('raises the edges of a hovered or focused node', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkflowGraph topology={large} traversed={taken} />);
+    expect(container.querySelectorAll('g[data-dimmed="true"]').length).toBeGreaterThan(0);
+
+    await user.hover(nodeGroup(container, 'n2').querySelector('text')!);
+    expect(container.querySelectorAll('g[data-dimmed="true"]').length).toBeLessThan(
+      large.edges.length,
+    );
+    await user.unhover(nodeGroup(container, 'n2').querySelector('text')!);
+
+    nodeGroup(container, 'n2').focus();
+    expect(container.querySelectorAll('g[data-dimmed="true"]').length).toBeLessThan(
+      large.edges.length,
+    );
+  });
+
+  it('does not dim a small run graph', () => {
+    const { container } = render(
+      <WorkflowGraph topology={topology} traversed={[{ source: 'plan', target: 'review' }]} />,
+    );
+    expect(container.querySelectorAll('g[data-dimmed="true"]')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Show all routes' })).toBeNull();
+  });
+
+  it('does not dim an agent graph without a traversal', () => {
+    const { container } = render(<WorkflowGraph topology={large} />);
+    expect(container.querySelectorAll('g[data-dimmed="true"]')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Show all routes' })).toBeNull();
+  });
+});
+
+describe('WorkflowGraph zoom', () => {
+  it('zooms in and out from the controls', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkflowGraph topology={topology} />);
+    const svg = container.querySelector('svg[role="img"]')!;
+    const width = () => Number(svg.getAttribute('width'));
+
+    const initial = width();
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(width()).toBeGreaterThan(initial);
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }));
+    expect(width()).toBe(initial);
+  });
+
+  it('reset fits the graph to the measured card width', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkflowGraph topology={topology} />);
+    const svg = container.querySelector('svg[role="img"]')!;
+    const scrollBox = svg.parentElement!.parentElement!;
+    Object.defineProperty(scrollBox, 'clientWidth', { value: 200, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+    // The hook measures its box in an effect; force the fit through a re-render.
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
+    expect(Number(svg.getAttribute('width'))).toBeLessThanOrEqual(200.01);
+  });
+});
+
+describe('WorkflowGraph exit ghosts', () => {
+  const large = largeTopology as LangGraphTopology;
+
+  it('draws a ghost next to each source with the real target id', () => {
+    const { container } = render(<WorkflowGraph topology={large} />);
+    const ghosts = container.querySelectorAll('[data-ghost="true"]');
+    expect(ghosts.length).toBe(30);
+    const ghost = ghosts[0];
+    expect(ghost.getAttribute('data-ghost-of')).toBeTruthy();
+    expect(ghost.querySelector('rect')!.getAttribute('class')).toContain('stroke-dasharray');
+  });
+
+  it('highlights the real node when a ghost is hovered', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkflowGraph topology={large} traversed={[{ source: 'n2', target: 'park_a' }]} />);
+    const ghost = container.querySelector('[data-ghost-of="park_a"]')!;
+    await user.hover(ghost.querySelector('text')!);
+    const real = nodeGroup(container, 'park_a');
+    expect(real.getAttribute('data-highlighted')).toBe('true');
+  });
+
+  it('renders a hostile over-long label as truncated text on the ghost', () => {
+    const evil = '<img src=x onerror=alert(1)>' + 'x'.repeat(80);
+    const t: LangGraphTopology = {
+      nodes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: evil }],
+      edges: ['a', 'b', 'c', 'd'].map((source) => ({
+        source,
+        target: evil,
+        label: null,
+        conditional: true,
+      })),
+    };
+    const { container } = render(<WorkflowGraph topology={t} />);
+    const ghosts = container.querySelectorAll('[data-ghost="true"]');
+    expect(ghosts.length).toBe(4);
+    expect(container.querySelector('img, script')).toBeNull();
+    const text = ghosts[0].querySelector('text')!.textContent!;
+    expect(text.length).toBeLessThanOrEqual(40);
+    expect(text.endsWith('…')).toBe(true);
   });
 });

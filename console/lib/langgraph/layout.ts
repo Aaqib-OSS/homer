@@ -1,13 +1,13 @@
 import * as dagre from '@dagrejs/dagre';
 import type { LangGraphTopology } from '@/types/homer';
+import { END_ID, findExitNodes, START_ID, type Box } from './exit-nodes';
+import { fitView, type FitEdge } from './layout-fit';
 
 // The console's own render cap, independent of the backend's bound. See ADR-0073.
 export const MAX_RENDER_NODES = 200;
 const MAX_RENDER_EDGES = 300;
 const MAX_LABEL_CHARS = 40;
 
-const START = '__start__';
-const END = '__end__';
 // Label sizes are estimated (no DOM measurement) so layout stays a pure function.
 const CHAR_WIDTH = 7.5;
 const LABEL_CHAR_WIDTH = 6.5;
@@ -23,6 +23,8 @@ const LOOP_STEP = 8;
 const LOOP_SPREAD = 7;
 const LOOP_LABEL_PITCH = EDGE_LABEL_HEIGHT + 2;
 const LOOP_CLEARANCE = 8;
+// A ghost sits this far past its source's drawn box (ADR-0073).
+const GHOST_GAP = 12;
 
 export interface LaidOutNode {
   id: string;
@@ -34,6 +36,10 @@ export interface LaidOutNode {
   y: number;
   width: number;
   height: number;
+  /** True for the small copy of an exit node drawn beside one source. */
+  ghost?: boolean;
+  /** The real node id a ghost stands for; absent on real nodes. */
+  ghostOf?: string;
 }
 
 export interface LaidOutEdge {
@@ -56,24 +62,11 @@ export interface GraphLayout {
   edges: LaidOutEdge[];
 }
 
+/** An edge's geometry before the final translation into the viewBox. */
+type PendingEdge = FitEdge & EdgeMeta;
+
 export function truncateLabel(text: string): string {
   return text.length > MAX_LABEL_CHARS ? `${text.slice(0, MAX_LABEL_CHARS - 1)}…` : text;
-}
-
-/** Polyline through dagre's points, rounded at each interior bend. */
-export function smoothPath(points: Array<{ x: number; y: number }>): string {
-  if (points.length === 0) return '';
-  let d = `M${points[0].x},${points[0].y}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const p = points[i];
-    const next = points[i + 1];
-    d += ` Q${p.x},${p.y} ${(p.x + next.x) / 2},${(p.y + next.y) / 2}`;
-  }
-  if (points.length > 1) {
-    const last = points[points.length - 1];
-    d += ` L${last.x},${last.y}`;
-  }
-  return d;
 }
 
 function edgeLabelWidth(label: string | null): number {
@@ -81,10 +74,7 @@ function edgeLabelWidth(label: string | null): number {
 }
 
 /** Where the segment from `rect`'s center toward `point` leaves the rect (dagre's own intersectRect). */
-function clipToRect(
-  rect: { x: number; y: number; width: number; height: number },
-  point: { x: number; y: number },
-): { x: number; y: number } {
+function clipToRect(rect: Rect, point: { x: number; y: number }): { x: number; y: number } {
   const dx = point.x - rect.x;
   const dy = point.y - rect.y;
   if (dx === 0 && dy === 0) return { x: rect.x, y: rect.y };
@@ -99,8 +89,8 @@ function clipToRect(
 }
 
 function nodeLabel(id: string): { label: string; terminal: boolean } {
-  if (id === START) return { label: 'start', terminal: true };
-  if (id === END) return { label: 'end', terminal: true };
+  if (id === START_ID) return { label: 'start', terminal: true };
+  if (id === END_ID) return { label: 'end', terminal: true };
   return { label: truncateLabel(id), terminal: false };
 }
 
@@ -179,47 +169,76 @@ interface SelfLoop extends EdgeMeta {
   iid: string;
 }
 
+interface ExitStub extends EdgeMeta {
+  key: string;
+  /** Internal id of the source. */
+  iid: string;
+}
+
 /** A node's drawn rect, as a center point plus size. */
 type Rect = { x: number; y: number; width: number; height: number };
 
 function newGraph(): dagre.graphlib.Graph {
   const g = new dagre.graphlib.Graph({ multigraph: true });
-  g.setGraph({ rankdir: 'TB', nodesep: NODESEP, ranksep: 44, edgesep: 16, marginx: 8, marginy: 8 });
+  g.setGraph({
+    rankdir: 'TB',
+    nodesep: NODESEP,
+    ranksep: 44,
+    edgesep: 16,
+    marginx: 8,
+    marginy: 8,
+  });
   g.setDefaultEdgeLabel(() => ({}));
   return g;
 }
 
 /**
- * Adds every edge between two known nodes to `g`, keyed by its index, and sets
- * the self-loops aside (they are drawn after layout, not by dagre).
+ * Adds every edge between two known nodes to `g`, keyed by its index, sets the
+ * self-loops aside, and returns the edges that become exit stubs. An edge into
+ * an exit node is a stub unless it is the exit's own edge to `__end__`.
  */
 function addEdges(
   g: dagre.graphlib.Graph,
   topologyEdges: LangGraphTopology['edges'],
-  internalId: Map<string, string>,
+  { internalId, exitIds }: { internalId: Map<string, string>; exitIds: Set<string> },
 ) {
   const edgeMeta = new Map<string, EdgeMeta>();
   const selfLoops: SelfLoop[] = [];
+  const exitStubs: ExitStub[] = [];
   topologyEdges.forEach((edge, i) => {
     const sourceIid = internalId.get(edge.source);
     const targetIid = internalId.get(edge.target);
     if (!sourceIid || !targetIid) return;
-    const label = edge.label ? truncateLabel(edge.label) : null;
-    const key = String(i);
-    const info = { label, conditional: !!edge.conditional, source: edge.source, target: edge.target };
+    const info = edgeInfo(edge, i);
     if (sourceIid === targetIid) {
-      selfLoops.push({ key, iid: sourceIid, ...info });
+      selfLoops.push({ ...info, iid: sourceIid });
       return;
     }
-    edgeMeta.set(key, info);
-    g.setEdge(
-      sourceIid,
-      targetIid,
-      label ? { label, width: edgeLabelWidth(label), height: EDGE_LABEL_HEIGHT, labelpos: 'c' } : {},
-      key,
-    );
+    if (exitIds.has(edge.target) && !(exitIds.has(edge.source) && edge.target === END_ID)) {
+      exitStubs.push({ ...info, iid: sourceIid });
+      return;
+    }
+    edgeMeta.set(info.key, info);
+    g.setEdge(sourceIid, targetIid, edgeLabelAttr(info.label), info.key);
   });
-  return { edgeMeta, selfLoops };
+  return { edgeMeta, selfLoops, exitStubs };
+}
+
+/** The per-edge facts shared by drawn edges, loops and exit stubs. */
+function edgeInfo(edge: LangGraphTopology['edges'][number], i: number) {
+  return {
+    key: String(i),
+    label: edge.label ? truncateLabel(edge.label) : null,
+    conditional: !!edge.conditional,
+    source: edge.source,
+    target: edge.target,
+  };
+}
+
+function edgeLabelAttr(label: string | null) {
+  return label
+    ? { label, width: edgeLabelWidth(label), height: EDGE_LABEL_HEIGHT, labelpos: 'c' }
+    : {};
 }
 
 /** The drawn rect of a laid-out node: its real size at the left of its (maybe widened) dagre box. */
@@ -269,7 +288,7 @@ function laidOutEdges({
   rectOf: (iid: string) => Rect;
   grown: Map<string, unknown>;
   edgeMeta: Map<string, EdgeMeta>;
-}): LaidOutEdge[] {
+}): PendingEdge[] {
   return g.edges().map((e) => {
     const laid = g.edge(e);
     const info = edgeMeta.get(e.name!)!;
@@ -281,11 +300,8 @@ function laidOutEdges({
     }
     return {
       key: e.name!,
-      path: smoothPath(points),
-      conditional: info.conditional,
-      label: info.label,
-      source: info.source,
-      target: info.target,
+      ...info,
+      points,
       labelX: laid.x ?? 0,
       labelY: laid.y ?? 0,
       labelWidth: edgeLabelWidth(info.label),
@@ -295,38 +311,108 @@ function laidOutEdges({
 
 /**
  * The self-loops of one node, nested on its right side with their labels
- * stacked beyond the outermost loop, plus how far right those labels reach.
+ * stacked beyond the outermost loop.
  */
-function nodeLoopEdges(r: Rect, loops: SelfLoop[]): { edges: LaidOutEdge[]; extent: number } {
+function nodeLoopEdges(r: Rect, loops: SelfLoop[]): PendingEdge[] {
   const right = r.x + r.width / 2;
   const labelLeft = right + outerReach(loops.length) + 2;
   const labeledCount = loops.filter((l) => l.label).length;
   let row = 0;
-  let extent = 0;
-  const edges = loops.map((loop, i): LaidOutEdge => {
+  return loops.map((loop, i) => {
     const reach = LOOP_REACH + i * LOOP_STEP;
     const labelWidth = edgeLabelWidth(loop.label);
     const labelY = loop.label ? r.y + (row++ - (labeledCount - 1) / 2) * LOOP_LABEL_PITCH : r.y;
-    extent = Math.max(extent, labelLeft + labelWidth + 8);
     return {
       key: loop.key,
-      path:
-        `M${right},${r.y - LOOP_SPREAD}` +
-        ` C${right + reach},${r.y - 2 * LOOP_SPREAD} ${right + reach},${r.y + 2 * LOOP_SPREAD} ${right},${r.y + LOOP_SPREAD}`,
-      conditional: loop.conditional,
       label: loop.label,
+      conditional: loop.conditional,
       source: loop.source,
       target: loop.target,
+      points: [
+        { x: right, y: r.y - LOOP_SPREAD },
+        { x: right + reach, y: r.y - 2 * LOOP_SPREAD },
+        { x: right + reach, y: r.y + 2 * LOOP_SPREAD },
+        { x: right, y: r.y + LOOP_SPREAD },
+      ],
+      cubic: true,
       labelX: labelLeft + labelWidth / 2,
       labelY,
       labelWidth,
     };
   });
-  return { edges, extent };
 }
 
-/** Positions for every node and edge, or null when the graph is above the render cap. */
-export function layoutTopology(topology: LangGraphTopology): GraphLayout | null {
+function overlaps(a: Box, b: Box): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+/**
+ * One ghost per edge into an exit node, placed just past its source, plus the
+ * short stub edge. Ghost boxes avoid the real nodes and each other.
+ */
+function placeExitGhosts({
+  stubs,
+  rectOf,
+  g,
+  occupied,
+}: {
+  stubs: ExitStub[];
+  rectOf: (iid: string) => Rect;
+  g: dagre.graphlib.Graph;
+  occupied: Box[];
+}): { ghosts: LaidOutNode[]; edges: PendingEdge[] } {
+  const ghosts: LaidOutNode[] = [];
+  const edges: PendingEdge[] = [];
+  for (const stub of stubs) {
+    const source = rectOf(stub.iid);
+    const info = nodeLabel(stub.target);
+    const width = Math.max(info.terminal ? 56 : 72, info.label.length * CHAR_WIDTH + 2 * NODE_PAD_X);
+    const height = TERMINAL_HEIGHT;
+    const dagreBox = g.node(stub.iid);
+    const right = Math.max(source.x + source.width / 2, dagreBox.x + dagreBox.width / 2);
+    let x = right + GHOST_GAP;
+    const y = source.y - height / 2;
+    for (let guard = 0; guard < 100 && occupied.some((b) => overlaps({ x, y, width, height }, b)); guard++) {
+      x += width + GHOST_GAP;
+    }
+    occupied.push({ x, y, width, height });
+    ghosts.push({
+      id: `ghost:${stub.key}`,
+      label: info.label,
+      title: stub.target,
+      terminal: true,
+      x,
+      y,
+      width,
+      height,
+      ghost: true,
+      ghostOf: stub.target,
+    });
+    const start = { x: source.x + source.width / 2, y: source.y };
+    const end = { x, y: source.y };
+    edges.push({
+      key: stub.key,
+      label: stub.label,
+      conditional: stub.conditional,
+      source: stub.source,
+      target: stub.target,
+      points: [start, end],
+      labelX: (start.x + end.x) / 2,
+      labelY: source.y,
+      labelWidth: edgeLabelWidth(stub.label),
+    });
+  }
+  return { ghosts, edges };
+}
+
+/**
+ * Positions for every node and edge, or null when the graph is above the render
+ * cap. `ghostExits: false` is the pre-ghost layout, for before/after measurements.
+ */
+export function layoutTopology(
+  topology: LangGraphTopology,
+  { ghostExits = true }: { ghostExits?: boolean } = {},
+): GraphLayout | null {
   if (topology.nodes.length > MAX_RENDER_NODES || topology.edges.length > MAX_RENDER_EDGES) {
     return null;
   }
@@ -334,7 +420,8 @@ export function layoutTopology(topology: LangGraphTopology): GraphLayout | null 
   // Agent-authored ids can collide with Object.prototype keys, so dagre only
   // ever sees index-based ids (ADR-0047 rule 2, ADR-0073).
   const { internalId, realId, meta } = addNodes(g, topology.nodes);
-  const { edgeMeta, selfLoops } = addEdges(g, topology.edges, internalId);
+  const exitIds = ghostExits ? findExitNodes(topology) : new Set<string>();
+  const { edgeMeta, selfLoops, exitStubs } = addEdges(g, topology.edges, { internalId, exitIds });
   const loopsByNode = groupByNode(selfLoops);
   // Nodes whose dagre box was grown for loops; the drawn rect keeps the real size.
   const realSize = reserveLoopSpace(g, loopsByNode);
@@ -348,13 +435,16 @@ export function layoutTopology(topology: LangGraphTopology): GraphLayout | null 
 
   const rectOf = drawnRect(g, realSize);
   const nodes = laidOutNodes({ g, rectOf, realId, meta });
-  const edges = laidOutEdges({ g, rectOf, grown: realSize, edgeMeta });
-  const graph = g.graph();
-  let width = graph.width ?? 0;
-  for (const [iid, loops] of loopsByNode) {
-    const laid = nodeLoopEdges(rectOf(iid), loops);
-    edges.push(...laid.edges);
-    width = Math.max(width, laid.extent);
-  }
-  return { width, height: graph.height ?? 0, nodes, edges };
+  const edges: PendingEdge[] = [
+    ...laidOutEdges({ g, rectOf, grown: realSize, edgeMeta }),
+    ...[...loopsByNode].flatMap(([iid, loops]) => nodeLoopEdges(rectOf(iid), loops)),
+  ];
+  const occupied = nodes.map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
+  const placed = placeExitGhosts({ stubs: exitStubs, rectOf, g, occupied });
+  const allNodes = [...nodes, ...placed.ghosts];
+  edges.push(...placed.edges);
+
+  return fitView(allNodes, edges);
 }
+
+export { smoothPath } from './layout-fit';

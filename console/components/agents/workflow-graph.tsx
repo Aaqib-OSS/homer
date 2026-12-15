@@ -1,10 +1,20 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { Maximize, ZoomIn, ZoomOut } from 'lucide-react';
 import type { LangGraphEdgeRef, LangGraphTopology } from '@/types/homer';
-import { layoutTopology, type LaidOutEdge, type LaidOutNode } from '@/lib/langgraph/layout';
-import { BOTTOM_INSET, DOT_RADIUS, commandDotColor, dotRow } from '@/components/processes/workflow-dots';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { layoutTopology, type GraphLayout, type LaidOutEdge } from '@/lib/langgraph/layout';
+import { useGraphZoom } from '@/lib/hooks/use-graph-zoom';
+import { useShowAllRoutes } from '@/lib/hooks/use-show-all-routes';
+import { GraphNode, NodeRunsPopovers } from './workflow-graph-nodes';
 import { cn } from '@/lib/utils/cn';
 
 interface WorkflowGraphProps {
@@ -20,6 +30,9 @@ interface WorkflowGraphProps {
   /** Edges this run has taken, drawn green; a non-null array also shows the legend entry (ADR-0075). */
   traversed?: LangGraphEdgeRef[] | null;
 }
+
+// Above this many drawn edges a run graph dims the routes the run did not take.
+const FOCUS_EDGES_MIN = 40;
 
 // Solid = add_edge (always taken); dashed = a router's conditional edge.
 const EDGE_LEGEND: Array<[string, boolean]> = [
@@ -54,6 +67,22 @@ function useOpenNode() {
   return { openNode, setOpenNode, openNodeRef };
 }
 
+/** The content width of a scroll box, kept current as it resizes. */
+function useContentWidth(): [RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => setWidth(el.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
 function ArrowMarkers({ markerId, takenMarkerId }: { markerId: string; takenMarkerId: string }) {
   return (
     <defs>
@@ -67,20 +96,32 @@ function ArrowMarkers({ markerId, takenMarkerId }: { markerId: string; takenMark
   );
 }
 
-function GraphEdge({ edge, taken, markerId, takenMarkerId }: { edge: LaidOutEdge; taken: boolean; markerId: string; takenMarkerId: string }) {
+function edgeStrokeClass(taken: boolean, conditional: boolean): string {
+  if (taken) return 'stroke-green-600';
+  return conditional ? 'stroke-muted-foreground [stroke-dasharray:4_3]' : 'stroke-muted-foreground';
+}
+
+function GraphEdge({
+  edge,
+  taken,
+  dimmed,
+  markers,
+}: {
+  edge: LaidOutEdge;
+  taken: boolean;
+  dimmed: boolean;
+  markers: { arrow: string; taken: string };
+}) {
   return (
-    <g>
+    <g data-dimmed={dimmed ? 'true' : undefined} className={cn(dimmed && 'opacity-25')}>
       <path
         d={edge.path}
         fill="none"
         strokeWidth={taken ? 2 : 1.25}
         data-conditional={edge.conditional ? 'true' : undefined}
         data-traversed={taken ? 'true' : undefined}
-        className={cn(
-          taken ? 'stroke-green-600' : 'stroke-muted-foreground',
-          edge.conditional && '[stroke-dasharray:4_3]',
-        )}
-        markerEnd={`url(#${taken ? takenMarkerId : markerId})`}
+        className={edgeStrokeClass(taken, edge.conditional)}
+        markerEnd={`url(#${taken ? markers.taken : markers.arrow})`}
       />
       <EdgeLabel edge={edge} />
     </g>
@@ -100,125 +141,6 @@ function EdgeLabel({ edge }: { edge: LaidOutEdge }) {
   );
 }
 
-// Sub-command dots along the node box's bottom edge; a running one pulses.
-function NodeDots({ states, node }: { states: string[]; node: LaidOutNode }) {
-  return dotRow(states, node.width).map((dot, i) => (
-    <circle
-      key={i}
-      data-lg-dot=""
-      cx={dot.cx}
-      cy={node.height - BOTTOM_INSET}
-      r={DOT_RADIUS}
-      style={{ fill: commandDotColor(dot.state) }}
-    >
-      {dot.state === 'running' && (
-        <animate attributeName="opacity" values="1;0.3;1" dur="1.5s" repeatCount="indefinite" />
-      )}
-    </circle>
-  ));
-}
-
-function GraphNode({
-  node,
-  nodeClassName,
-  dotsByNode,
-}: {
-  node: LaidOutNode;
-  nodeClassName?: (id: string) => string | undefined;
-  dotsByNode?: Record<string, string[]>;
-}) {
-  return (
-    <g data-node-id={node.id} transform={`translate(${node.x},${node.y})`}>
-      <title>{node.title}</title>
-      <rect
-        width={node.width}
-        height={node.height}
-        rx={node.terminal ? node.height / 2 : 8}
-        strokeWidth={1.5}
-        className={cn(
-          node.terminal
-            ? 'fill-transparent stroke-muted-foreground [stroke-dasharray:3_3]'
-            : 'fill-card stroke-border',
-          !node.terminal && nodeClassName?.(node.id),
-        )}
-      />
-      <text
-        x={node.width / 2}
-        y={node.height / 2}
-        textAnchor="middle"
-        dominantBaseline="central"
-        className={node.terminal ? 'fill-muted-foreground' : 'fill-foreground'}
-      >
-        {node.label}
-      </text>
-      <NodeDots
-        // Own-property check: node.id is agent-authored, so an inherited member
-        // like "constructor" must not count as dots (ADR-0047 rule 2).
-        states={dotsByNode && Object.hasOwn(dotsByNode, node.id) ? dotsByNode[node.id] : []}
-        node={node}
-      />
-    </g>
-  );
-}
-
-// A transparent trigger over a node's box that opens the popover of its dispatched runs.
-function NodeRunsPopover({
-  node,
-  details,
-  openNode,
-}: {
-  node: LaidOutNode;
-  details: ReactNode;
-  openNode: ReturnType<typeof useOpenNode>;
-}) {
-  return (
-    <Popover
-      open={openNode.openNode === node.id}
-      onOpenChange={(open) =>
-        // A deferred dismiss of the prior popover lands after this open: clear
-        // only if this node is still the open one.
-        openNode.setOpenNode((prev) => (open ? node.id : prev === node.id ? null : prev))
-      }
-    >
-      <PopoverTrigger
-        type="button"
-        aria-label={`Show runs for ${node.id}`}
-        aria-haspopup="dialog"
-        className="absolute cursor-pointer rounded-lg bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
-      />
-      <PopoverContent
-        aria-label={`Runs for ${node.id}`}
-        onCloseAutoFocus={(e) => {
-          // Restore focus only on a solo close; another node's open owns focus now.
-          const current = openNode.openNodeRef.current;
-          if (current !== null && current !== node.id) e.preventDefault();
-        }}
-      >
-        {details}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-// One runs popover per non-terminal node that has details.
-function NodeRunsPopovers({
-  nodes,
-  nodeDetails,
-  openNode,
-}: {
-  nodes: LaidOutNode[];
-  nodeDetails: (id: string) => ReactNode | null;
-  openNode: ReturnType<typeof useOpenNode>;
-}) {
-  return nodes
-    .filter((node) => !node.terminal)
-    .map((node) => {
-      const details = nodeDetails(node.id);
-      if (details == null) return null;
-      return <NodeRunsPopover key={node.id} node={node} details={details} openNode={openNode} />;
-    });
-}
 
 function LegendLine({ dashed }: { dashed: boolean }) {
   return (
@@ -235,8 +157,41 @@ function LegendLine({ dashed }: { dashed: boolean }) {
   );
 }
 
-// The edge styles, plus the taken path once a traversal is known.
-function EdgeLegend({ showTaken }: { showTaken: boolean }) {
+function ZoomButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="rounded border bg-card p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {children}
+    </button>
+  );
+}
+
+// The edge styles, plus the taken path once a traversal is known, plus the
+// focus-mode toggle on large run graphs.
+function EdgeLegend({
+  showTaken,
+  focusMode,
+  showAllRoutes,
+  onToggleRoutes,
+}: {
+  showTaken: boolean;
+  focusMode: boolean;
+  showAllRoutes: boolean;
+  onToggleRoutes: () => void;
+}) {
   return (
     <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground" aria-label="edge legend">
       {EDGE_LEGEND.map(([label, dashed]) => (
@@ -253,6 +208,16 @@ function EdgeLegend({ showTaken }: { showTaken: boolean }) {
           taken path
         </span>
       )}
+      {focusMode && (
+        <button
+          type="button"
+          aria-pressed={showAllRoutes}
+          onClick={onToggleRoutes}
+          className="rounded border bg-card px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Show all routes
+        </button>
+      )}
     </div>
   );
 }
@@ -266,12 +231,7 @@ export function WorkflowGraph({
   nodeDetails,
   traversed,
 }: WorkflowGraphProps) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const markerId = `lg-arrow-${uid}`;
-  const takenMarkerId = `lg-arrow-taken-${uid}`;
   const layout = useMemo(() => layoutTopology(topology), [topology]);
-  const traversedKeys = useTraversedKeys(traversed);
-  const openNode = useOpenNode();
   if (!layout) {
     return (
       fallback ?? (
@@ -281,32 +241,176 @@ export function WorkflowGraph({
       )
     );
   }
-  const isTaken = (edge: LaidOutEdge) => traversedKeys.has(edgeKey(edge.source, edge.target));
   return (
-    <div className="overflow-x-auto rounded-md border bg-card p-4">
-      <div className="relative mx-auto" style={{ width: layout.width, height: layout.height }}>
-        <svg
-          role="img"
-          aria-label="Workflow graph"
-          width={layout.width}
-          height={layout.height}
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          className="block text-xs"
-        >
-          <ArrowMarkers markerId={markerId} takenMarkerId={takenMarkerId} />
-          {/* Taken edges render last (on top of the rest), per edge z-order. */}
-          {[...layout.edges]
-            .sort((a, b) => Number(isTaken(a)) - Number(isTaken(b)))
-            .map((edge) => (
-              <GraphEdge key={edge.key} edge={edge} taken={isTaken(edge)} markerId={markerId} takenMarkerId={takenMarkerId} />
-            ))}
-          {layout.nodes.map((node) => (
-            <GraphNode key={node.id} node={node} nodeClassName={nodeClassName} dotsByNode={dotsByNode} />
-          ))}
-        </svg>
-        {nodeDetails && <NodeRunsPopovers nodes={layout.nodes} nodeDetails={nodeDetails} openNode={openNode} />}
-      </div>
-      <EdgeLegend showTaken={Array.isArray(traversed)} />
+    <GraphView
+      layout={layout}
+      nodeClassName={nodeClassName}
+      dotsByNode={dotsByNode}
+      nodeDetails={nodeDetails}
+      traversed={traversed}
+    />
+  );
+}
+
+/** The drawn graph plus its controls, once layout succeeded. */
+function GraphView({
+  layout,
+  nodeClassName,
+  dotsByNode,
+  nodeDetails,
+  traversed,
+}: {
+  layout: GraphLayout;
+  nodeClassName?: (id: string) => string | undefined;
+  dotsByNode?: Record<string, string[]>;
+  nodeDetails?: (id: string) => ReactNode | null;
+  traversed?: LangGraphEdgeRef[] | null;
+}) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const markers = { arrow: `lg-arrow-${uid}`, taken: `lg-arrow-taken-${uid}` };
+  const traversedKeys = useTraversedKeys(traversed);
+  const openNode = useOpenNode();
+  const showAll = useShowAllRoutes();
+  const [measureRef, cardWidth] = useContentWidth();
+  const zoom = useGraphZoom(layout.width, cardWidth);
+  const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
+  const isTaken = (edge: LaidOutEdge) => traversedKeys.has(edgeKey(edge.source, edge.target));
+  const focusMode = layout.edges.length > FOCUS_EDGES_MIN && (traversed?.length ?? 0) > 0;
+
+  return (
+    <div className="rounded-md border bg-card p-4">
+      <ZoomControls measureRef={measureRef} zoom={zoom} />
+      <GraphCanvas
+        canvas={{ layout, markers, zoom, dimUntaken: focusMode && !showAll.showAllRoutes }}
+        edges={{ isTaken, isRaised: (edge) => touchesNode(edge, activeNodeId) }}
+        nodes={{
+          activeNodeId,
+          onActivate: setActiveNodeId,
+          onDeactivate: () => setActiveNodeId(null),
+          nodeClassName,
+          dotsByNode,
+          nodeDetails,
+          openNode,
+        }}
+      />
+      <EdgeLegend
+        showTaken={Array.isArray(traversed)}
+        focusMode={focusMode}
+        showAllRoutes={showAll.showAllRoutes}
+        onToggleRoutes={showAll.toggle}
+      />
     </div>
+  );
+}
+
+function touchesNode(edge: LaidOutEdge, nodeId: string | null): boolean {
+  return nodeId !== null && (edge.source === nodeId || edge.target === nodeId);
+}
+
+function ZoomControls({
+  measureRef,
+  zoom,
+}: {
+  measureRef: RefObject<HTMLDivElement | null>;
+  zoom: ReturnType<typeof useGraphZoom>;
+}) {
+  return (
+    <div ref={measureRef} className="mb-2 flex justify-end gap-1">
+      <ZoomButton label="Zoom out" onClick={zoom.zoomOut}>
+        <ZoomOut className="h-4 w-4" aria-hidden="true" />
+      </ZoomButton>
+      <ZoomButton label="Zoom in" onClick={zoom.zoomIn}>
+        <ZoomIn className="h-4 w-4" aria-hidden="true" />
+      </ZoomButton>
+      <ZoomButton label="Reset zoom" onClick={zoom.reset}>
+        <Maximize className="h-4 w-4" aria-hidden="true" />
+      </ZoomButton>
+    </div>
+  );
+}
+
+interface GraphCanvasProps {
+  canvas: {
+    layout: GraphLayout;
+    markers: { arrow: string; taken: string };
+    zoom: ReturnType<typeof useGraphZoom>;
+    dimUntaken: boolean;
+  };
+  edges: { isTaken: (edge: LaidOutEdge) => boolean; isRaised: (edge: LaidOutEdge) => boolean };
+  nodes: {
+    activeNodeId: string | null;
+    onActivate: (id: string) => void;
+    onDeactivate: () => void;
+    nodeClassName?: (id: string) => string | undefined;
+    dotsByNode?: Record<string, string[]>;
+    nodeDetails?: (id: string) => ReactNode | null;
+    openNode: ReturnType<typeof useOpenNode>;
+  };
+}
+
+/** The scroll box, its SVG and the popover triggers positioned over it. */
+function GraphCanvas(props: GraphCanvasProps) {
+  const { layout, zoom } = props.canvas;
+  const { nodeDetails, openNode } = props.nodes;
+  return (
+    <div className="overflow-auto">
+      <div
+        className="relative mx-auto"
+        style={{ width: layout.width * zoom.scale, height: layout.height * zoom.scale }}
+      >
+        <GraphSvg {...props} />
+        {nodeDetails && (
+          <NodeRunsPopovers nodes={layout.nodes} nodeDetails={nodeDetails} openNode={openNode} scale={zoom.scale} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GraphSvg({ canvas, edges, nodes }: GraphCanvasProps) {
+  const { layout, markers, zoom, dimUntaken } = canvas;
+  const { isTaken, isRaised } = edges;
+  const { activeNodeId, onActivate, onDeactivate, nodeClassName, dotsByNode } = nodes;
+  const scaledWidth = layout.width * zoom.scale;
+  const scaledHeight = layout.height * zoom.scale;
+  return (
+    <svg
+      role="img"
+      aria-label="Workflow graph"
+      width={scaledWidth}
+      height={scaledHeight}
+      viewBox={`0 0 ${scaledWidth} ${scaledHeight}`}
+      className="block text-xs"
+      onWheel={zoom.onWheel}
+    >
+      <ArrowMarkers markerId={markers.arrow} takenMarkerId={markers.taken} />
+      <g transform={`scale(${zoom.scale})`}>
+        {/* Taken edges render last (on top of the rest), per edge z-order. */}
+        {[...layout.edges]
+          .sort((a, b) => Number(isTaken(a)) - Number(isTaken(b)))
+          .map((edge) => (
+            <GraphEdge
+              key={edge.key}
+              edge={edge}
+              taken={isTaken(edge)}
+              dimmed={dimUntaken && !isTaken(edge) && !isRaised(edge)}
+              markers={markers}
+            />
+          ))}
+        {layout.nodes.map((node) => (
+          <GraphNode
+            key={`${node.ghost ? 'ghost' : 'node'}:${node.id}`}
+            node={node}
+            view={{
+              active: activeNodeId !== null && !node.ghost && node.id === activeNodeId,
+              activeId: node.ghostOf ?? node.id,
+              nodeClassName,
+              dotsByNode,
+            }}
+            activation={{ onActivate, onDeactivate }}
+          />
+        ))}
+      </g>
+    </svg>
   );
 }

@@ -288,8 +288,18 @@ it; hover for the full sentence, which the run's own page shows in full.
   shown for: …"). The
   per-sub lines sit behind the counter as a collapsible list (collapsed by
   default; the graph's dots carry the same progress). Edges the run has
-  actually taken are drawn green. Clicking a node that
-  dispatched sub-agent runs opens a popover listing them, each linking to its
+  actually taken are drawn green. On a graph with more than 40 edges the
+  untaken routes are dimmed so the taken path stands out; hovering or
+  focusing a node brings its incident edges back to full opacity, and the
+  **Show all routes** toggle beside the legend opts out (the choice is kept
+  per viewer in `localStorage`). A high fan-in exit node (one whose only
+  outgoing edge is to `__end__`, or that has none, with at least four
+  incoming edges) is drawn once as a small dashed ghost beside each source
+  and once for real; hovering a ghost highlights the real node. The graph
+  fits its canvas to everything drawn, opens fitted to the card width when
+  it is wider, and has zoom in / zoom out / reset controls plus
+  Ctrl/⌘ + wheel zoom, with the scroll box kept for panning. Clicking a node
+  that dispatched sub-agent runs opens a popover listing them, each linking to its
   agent and its process. The console draws at most 200 nodes and 300 edges
   (labels truncate at 40 characters); above that the overlay falls back to the
   node-status list. That is a console rendering cap, separate from the API's
@@ -524,7 +534,13 @@ backend has swept at least once.
      collapsed by default. Solid edges are fixed (`add_edge`), dashed ones are
      conditional (a router's choice, labelled with its route key when it has
      one); a legend under the graph explains fixed vs conditional edges. A node
-     that can route back to itself carries a small loop on its right side. A graph above the console's 200-node / 300-edge
+     that can route back to itself carries a small loop on its right side. A
+     high fan-in exit node (only outgoing edge to `__end__` or none, at least
+     four incoming edges) appears as a small dashed ghost beside each source,
+     with the real node laid out once; hovering a ghost highlights the real
+     node. The graph fits its canvas to everything drawn, opens fitted to the
+     card width when it is wider, and has zoom in / zoom out / reset controls
+     plus Ctrl/⌘ + wheel zoom, with the scroll box kept for panning. A graph above the console's 200-node / 300-edge
      drawing cap shows a "Graph could not be drawn" note instead.
    - **Run history** — a paginated table of processes created by this agent;
      the current page is kept in the URL's `offset` param
