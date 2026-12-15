@@ -45,8 +45,8 @@ app/src/main/kotlin/homer/app/   Application.kt (main, configureServer, configur
                                  Continuation, Question → response DTO); routes/ (one file per
                                  resource, mounted in order by apiV1Routes in SecuredRoutes.kt;
                                  run-start handlers in RunHandlers.kt; ApiDeps, the wiring root,
-                                 plus the per-file dependency classes in RouteDeps.kt); auth/ (session
-                                 auth, CSRF; oidc/ — OIDC claim gate and authority mapping, ADR-0120);
+                                 plus the per-file dependency classes in RouteDeps.kt); auth/ (session, CSRF;
+                                 oidc/ — claim gate/authority, IdP client not wired, ADR-0120);
                                  models/ (Agent · AppConfig · Command · *Response DTOs; the
                                  run's domain types ProcessInfo · ExecutionInfo · ProcessStatus;
                                  the parameter objects several layers pass — NewRunRecord ·
