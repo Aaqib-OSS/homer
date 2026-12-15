@@ -2357,8 +2357,10 @@ if payload["status"] != "FINISHED":
           <p>Renders each <code>!&lt;langgraph&gt;</code> command's graph natively for the agent detail page, without
             running anything. A high fan-in exit node (only outgoing edge to <code>__end__</code> or none, at least four
             incoming edges) appears as a small dashed ghost beside each source, with the real node laid out once;
-            hovering a ghost highlights the real node. The canvas fits everything drawn, wide graphs open fitted to the
-            card, and zoom in / zoom out / reset controls plus Ctrl/⌘ + wheel zoom keep the scroll box for panning.</p>
+            hovering a ghost highlights the real node. The canvas fits everything drawn, wide graphs open scaled down
+            to the card &mdash; fitted only while the scale's 0.25 floor still fits them, so a graph more than four times
+            the card's width needs panning &mdash; and zoom in / zoom out / reset controls plus Ctrl/⌘ + wheel zoom
+            keep the scroll box for panning.</p>
           <pre><code>curl "$HOMER/api/v1/agents/approval_flow/langgraph"</code></pre>
         </article>
 
@@ -3565,11 +3567,14 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
             live while the command runs, plus a Resume button in the header for a failed, killed or unknown run.
             Edges the run has actually taken are drawn green; a legend explains fixed vs conditional edges, and a node
             that can route back to itself carries a small loop on its right side.
-            On a graph with more than 40 edges the untaken routes are dimmed so the taken path stands out; hovering or
+            Once the run has taken at least one route, on a graph with more than 40 edges the untaken routes are dimmed
+            so the taken path stands out; hovering or
             focusing a node restores its incident edges, and the <strong>Show all routes</strong> toggle beside the
             legend opts out (remembered per viewer). High fan-in exit nodes appear as dashed ghosts beside each source
-            with the real node laid out once. The canvas fits everything drawn, wide graphs open fitted to the card,
-            and zoom controls plus Ctrl/⌘ + wheel zoom keep the scroll box for panning.
+            with the real node laid out once. The canvas fits everything drawn, wide graphs open scaled down
+            to the card &mdash; fitted only while the scale's 0.25 floor still fits them, so a graph more than four times
+            the card's width needs panning &mdash; and zoom controls plus Ctrl/⌘ + wheel zoom keep the scroll box
+            for panning.
             Clicking a node that dispatched sub-agent runs opens a popover listing them, linked to their agent and process.
             The console draws at most 200 nodes and 300 edges (labels truncate at 40 characters); a larger graph falls back to
             the node-status list. That cap is the console's, separate from the API's 200-node / 1000-edge bound.</p>

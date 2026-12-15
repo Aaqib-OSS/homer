@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  memo,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -64,7 +66,9 @@ function useOpenNode() {
   useEffect(() => {
     openNodeRef.current = openNode;
   }, [openNode]);
-  return { openNode, setOpenNode, openNodeRef };
+  // The holder's identity must change only with openNode, or the memoized
+  // NodeRunsPopovers re-renders on every hover and wheel tick.
+  return useMemo(() => ({ openNode, setOpenNode, openNodeRef }), [openNode]);
 }
 
 /** The content width of a scroll box, kept current as it resizes. */
@@ -101,7 +105,9 @@ function edgeStrokeClass(taken: boolean, conditional: boolean): string {
   return conditional ? 'stroke-muted-foreground [stroke-dasharray:4_3]' : 'stroke-muted-foreground';
 }
 
-function GraphEdge({
+// Memoized so a hover or zoom tick re-renders only the edges whose `taken` or
+// `dimmed` changed; the graph passes the booleans, not the predicates.
+const GraphEdge = memo(function GraphEdge({
   edge,
   taken,
   dimmed,
@@ -126,7 +132,7 @@ function GraphEdge({
       <EdgeLabel edge={edge} />
     </g>
   );
-}
+});
 
 // An edge's label on a card-colored backing, centred where layout placed it; nothing for an unlabelled edge.
 function EdgeLabel({ edge }: { edge: LaidOutEdge }) {
@@ -140,7 +146,6 @@ function EdgeLabel({ edge }: { edge: LaidOutEdge }) {
     </g>
   );
 }
-
 
 function LegendLine({ dashed }: { dashed: boolean }) {
   return (
@@ -267,7 +272,7 @@ function GraphView({
   traversed?: LangGraphEdgeRef[] | null;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const markers = { arrow: `lg-arrow-${uid}`, taken: `lg-arrow-taken-${uid}` };
+  const markers = useMemo(() => ({ arrow: `lg-arrow-${uid}`, taken: `lg-arrow-taken-${uid}` }), [uid]);
   const traversedKeys = useTraversedKeys(traversed);
   const openNode = useOpenNode();
   const showAll = useShowAllRoutes();
@@ -275,6 +280,9 @@ function GraphView({
   const wheelTarget = useRef<SVGSVGElement | null>(null);
   const zoom = useGraphZoom(layout.width, cardWidth, wheelTarget);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
+  // Stable so the memoized nodes and popovers skip the re-renders that only
+  // hover and zoom cause.
+  const onDeactivate = useCallback(() => setActiveNodeId(null), []);
   const isTaken = (edge: LaidOutEdge) => traversedKeys.has(edgeKey(edge.source, edge.target));
   const focusMode = layout.edges.length > FOCUS_EDGES_MIN && (traversed?.length ?? 0) > 0;
 
@@ -287,7 +295,7 @@ function GraphView({
         nodes={{
           activeNodeId,
           onActivate: setActiveNodeId,
-          onDeactivate: () => setActiveNodeId(null),
+          onDeactivate,
           nodeClassName,
           dotsByNode,
           nodeDetails,
@@ -403,13 +411,11 @@ function GraphSvg({ canvas, edges, nodes }: GraphCanvasProps) {
           <GraphNode
             key={`${node.ghost ? 'ghost' : 'node'}:${node.id}`}
             node={node}
-            view={{
-              active: activeNodeId !== null && !node.ghost && node.id === activeNodeId,
-              activeId: node.ghostOf ?? node.id,
-              nodeClassName,
-              dotsByNode,
-            }}
-            activation={{ onActivate, onDeactivate }}
+            active={activeNodeId !== null && !node.ghost && node.id === activeNodeId}
+            nodeClassName={nodeClassName}
+            dotsByNode={dotsByNode}
+            onActivate={onActivate}
+            onDeactivate={onDeactivate}
           />
         ))}
       </g>

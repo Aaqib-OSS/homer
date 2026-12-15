@@ -180,10 +180,17 @@ focused view. Agent-detail graphs have no `traversed` and stay undimmed.
 
 Zoom is a scale on the root `<g>`, clamped to a finite range, with buttons and
 Ctrl/⌘ + wheel; the scroll box remains the panning surface and a graph wider
-than its card opens fitted to the card width. No new dependency is introduced
+than its card opens scaled down to the card width — fitted only while the
+clamp's 0.25 floor still fits it, so a graph more than four times the card's
+width needs panning. No new dependency is introduced
 (ADR-0056). The greedy acyclicer was trialled on the 28-node / 82-edge fixture
-and not kept: with ghosts, dagre's default draws 66 segment crossings against
-67 for `acyclicer: 'greedy'` (without ghosts, 191 against 212).
+and not kept: with ghosts, dagre's default draws 109 segment crossings against
+170 for `acyclicer: 'greedy'` (without ghosts, 191 against 212). A stub whose
+straight run to its ghost would cross a node or another ghost's box, or whose
+label does not fit on the line, rides the gap above its row instead, so no
+stub disappears under a box and every ghost sits clear of the drawn labels.
+
+## More Information
 
 - [ADR-0027](0027-langgraph-graph-introspection.md), [ADR-0044](0044-langgraph-resume-and-run-introspection.md),
   [ADR-0047](0047-security-by-design-and-threat-model.md).

@@ -180,14 +180,7 @@ type Rect = { x: number; y: number; width: number; height: number };
 
 function newGraph(): dagre.graphlib.Graph {
   const g = new dagre.graphlib.Graph({ multigraph: true });
-  g.setGraph({
-    rankdir: 'TB',
-    nodesep: NODESEP,
-    ranksep: 44,
-    edgesep: 16,
-    marginx: 8,
-    marginy: 8,
-  });
+  g.setGraph({ rankdir: 'TB', nodesep: NODESEP, ranksep: 44, edgesep: 16, marginx: 8, marginy: 8 });
   g.setDefaultEdgeLabel(() => ({}));
   return g;
 }
@@ -346,20 +339,44 @@ function overlaps(a: Box, b: Box): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
+/** Whether the straight segment from `a` to `b` crosses any of the boxes. */
+function crossesBoxes(a: { x: number; y: number }, b: { x: number; y: number }, boxes: Box[]): boolean {
+  for (const box of boxes) {
+    for (let t = 0.05; t < 1; t += 0.05) {
+      const x = a.x + (b.x - a.x) * t;
+      const y = a.y + (b.y - a.y) * t;
+      if (x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height) return true;
+    }
+  }
+  return false;
+}
+
+/** The first x at the box's y past the box's starting x where it fits clear of `occupied`. */
+function clearX(box: Box, occupied: Box[]): number {
+  let x = box.x;
+  for (let guard = 0; guard < 100 && occupied.some((b) => overlaps({ ...box, x }, b)); guard++) {
+    x += box.width + GHOST_GAP;
+  }
+  return x;
+}
+
 /**
  * One ghost per edge into an exit node, placed just past its source, plus the
- * short stub edge. Ghost boxes avoid the real nodes and each other.
+ * short stub edge: ghost boxes avoid every node and drawn label, and a stub
+ * that would cross a box (or whose label does not fit) bridges over the row.
  */
 function placeExitGhosts({
   stubs,
   rectOf,
   g,
   occupied,
+  stubBlockers,
 }: {
   stubs: ExitStub[];
   rectOf: (iid: string) => Rect;
   g: dagre.graphlib.Graph;
   occupied: Box[];
+  stubBlockers: Box[];
 }): { ghosts: LaidOutNode[]; edges: PendingEdge[] } {
   const ghosts: LaidOutNode[] = [];
   const edges: PendingEdge[] = [];
@@ -370,12 +387,11 @@ function placeExitGhosts({
     const height = TERMINAL_HEIGHT;
     const dagreBox = g.node(stub.iid);
     const right = Math.max(source.x + source.width / 2, dagreBox.x + dagreBox.width / 2);
-    let x = right + GHOST_GAP;
     const y = source.y - height / 2;
-    for (let guard = 0; guard < 100 && occupied.some((b) => overlaps({ x, y, width, height }, b)); guard++) {
-      x += width + GHOST_GAP;
-    }
-    occupied.push({ x, y, width, height });
+    const x = clearX({ x: right + GHOST_GAP, y, width, height }, occupied);
+    const box = { x, y, width, height };
+    occupied.push(box);
+    stubBlockers.push(box);
     ghosts.push({
       id: `ghost:${stub.key}`,
       label: info.label,
@@ -390,29 +406,30 @@ function placeExitGhosts({
     });
     const start = { x: source.x + source.width / 2, y: source.y };
     const end = { x, y: source.y };
+    const labelWidth = edgeLabelWidth(stub.label);
+    // Bridge over the row unless the straight run is clear and the label fits
+    // (unlabeled stubs always fit: their span is at least GHOST_GAP).
+    const straight = !crossesBoxes(start, end, stubBlockers) && end.x - start.x >= labelWidth + 4;
+    const bridgeY = source.y - (NODE_HEIGHT / 2 + GHOST_GAP);
     edges.push({
       key: stub.key,
       label: stub.label,
       conditional: stub.conditional,
       source: stub.source,
       target: stub.target,
-      points: [start, end],
+      points: straight
+        ? [start, end]
+        : [start, { x: start.x + 6, y: bridgeY }, { x: end.x - 6, y: bridgeY }, end],
       labelX: (start.x + end.x) / 2,
-      labelY: source.y,
-      labelWidth: edgeLabelWidth(stub.label),
+      labelY: straight ? source.y : bridgeY,
+      labelWidth,
     });
   }
   return { ghosts, edges };
 }
 
-/**
- * Positions for every node and edge, or null when the graph is above the render
- * cap. `ghostExits: false` is the pre-ghost layout, for before/after measurements.
- */
-export function layoutTopology(
-  topology: LangGraphTopology,
-  { ghostExits = true }: { ghostExits?: boolean } = {},
-): GraphLayout | null {
+/** Positions for every node and edge, or null when the graph is above the render cap. */
+export function layoutTopology(topology: LangGraphTopology): GraphLayout | null {
   if (topology.nodes.length > MAX_RENDER_NODES || topology.edges.length > MAX_RENDER_EDGES) {
     return null;
   }
@@ -420,7 +437,7 @@ export function layoutTopology(
   // Agent-authored ids can collide with Object.prototype keys, so dagre only
   // ever sees index-based ids (ADR-0047 rule 2, ADR-0073).
   const { internalId, realId, meta } = addNodes(g, topology.nodes);
-  const exitIds = ghostExits ? findExitNodes(topology) : new Set<string>();
+  const exitIds = findExitNodes(topology);
   const { edgeMeta, selfLoops, exitStubs } = addEdges(g, topology.edges, { internalId, exitIds });
   const loopsByNode = groupByNode(selfLoops);
   // Nodes whose dagre box was grown for loops; the drawn rect keeps the real size.
@@ -439,8 +456,21 @@ export function layoutTopology(
     ...laidOutEdges({ g, rectOf, grown: realSize, edgeMeta }),
     ...[...loopsByNode].flatMap(([iid, loops]) => nodeLoopEdges(rectOf(iid), loops)),
   ];
-  const occupied = nodes.map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
-  const placed = placeExitGhosts({ stubs: exitStubs, rectOf, g, occupied });
+  // Ghost boxes avoid every real node and drawn label; node and ghost boxes
+  // also block a stub's straight run.
+  const nodeBoxes: Box[] = nodes.map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
+  const occupied: Box[] = [
+    ...nodeBoxes,
+    ...edges
+      .filter((e) => e.label && e.labelWidth > 0)
+      .map((e) => ({
+        x: e.labelX - e.labelWidth / 2,
+        y: e.labelY - EDGE_LABEL_HEIGHT / 2,
+        width: e.labelWidth,
+        height: EDGE_LABEL_HEIGHT,
+      })),
+  ];
+  const placed = placeExitGhosts({ stubs: exitStubs, rectOf, g, occupied, stubBlockers: nodeBoxes });
   const allNodes = [...nodes, ...placed.ghosts];
   edges.push(...placed.edges);
 

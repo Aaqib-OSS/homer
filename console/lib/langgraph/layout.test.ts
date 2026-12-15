@@ -134,6 +134,7 @@ describe('layoutTopology', () => {
   });
 
   it('draws a self-loop attached to the right side of its own node', () => {
+    // dagre's own self-edge points land away from the node (a dangling zig-zag).
     const layout = layoutTopology({
       nodes: [{ id: 'a' }, { id: 'b' }],
       edges: [
@@ -161,6 +162,7 @@ describe('layoutTopology', () => {
   });
 
   it('keeps a labeled self-loop clear of its same-rank neighbour', () => {
+    // Loops are drawn after dagre, so dagre must reserve the room they take.
     const layout = layoutTopology({
       nodes: [{ id: 'root' }, { id: 'busy' }, { id: 'idle' }],
       edges: [
@@ -175,6 +177,7 @@ describe('layoutTopology', () => {
     expect(idle.y).toBe(busy.y);
     expect(idle.x).toBeGreaterThan(busy.x);
     expect(loop.labelX + loop.labelWidth / 2).toBeLessThan(idle.x);
+    // Tight: the reservation buys the label its clearance, not extra spacing.
     expect(idle.x - (loop.labelX + loop.labelWidth / 2)).toBeLessThanOrEqual(8 + 0.5);
     expect(layout.width).toBeGreaterThanOrEqual(idle.x + idle.width);
   });
@@ -201,6 +204,7 @@ describe('layoutTopology', () => {
   });
 
   it('ends edges on the real rect of a node that reserves room for a self-loop label', () => {
+    // The long label makes the reserved box much wider than the node itself.
     const layout = layoutTopology({
       nodes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
       edges: [
@@ -215,7 +219,7 @@ describe('layoutTopology', () => {
       const inX = x >= b.x - eps && x <= b.x + b.width + eps;
       const inY = y >= b.y - eps && y <= b.y + b.height + eps;
       const onTopOrBottom = Math.abs(y - b.y) < eps || Math.abs(y - (b.y + b.height)) < eps;
-      const onSide = Math.abs(x - b.x) < eps || Math.abs(x - b.width) < eps;
+      const onSide = Math.abs(x - b.x) < eps || Math.abs(x - (b.x + b.width)) < eps;
       return (inX && onTopOrBottom) || (inY && onSide);
     };
     const nums = (e: { path: string }) => pathNumbers(e.path);
@@ -242,6 +246,8 @@ describe('layoutTopology', () => {
   });
 
   it('carries the real source/target for a node named constructor', () => {
+    // Object.prototype's own "constructor" must not leak through as a
+    // dagre-facing key; the real id still has to come back out on the edge.
     const layout = layoutTopology({
       nodes: [{ id: 'constructor' }, { id: 'b' }],
       edges: [{ source: 'constructor', target: 'b', label: null, conditional: false }],
@@ -265,6 +271,7 @@ describe('layoutTopology', () => {
   });
 
   it('caps edges at 300: null at 301, laid out at exactly 300', () => {
+    // Dagre's cost grows steeply with edges; the cap keeps the main thread responsive.
     const nodes = Array.from({ length: 103 }, (_, i) => ({ id: `n${i}` }));
     const edgesOf = (count: number) =>
       Array.from({ length: count }, (_, j) => ({
@@ -278,6 +285,7 @@ describe('layoutTopology', () => {
   });
 
   it('lays out nodes named after Object.prototype members without crashing', () => {
+    // Agent-authored ids must never become dagre keys (ADR-0047 rule 2, ADR-0073).
     const ids = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
     const layout = layoutTopology({
       nodes: ids.map((id) => ({ id })),
@@ -322,7 +330,36 @@ describe('layoutTopology', () => {
       const edge = layout.edges.find((e) => e.key === ghost.id.slice(6))!;
       expect(edge.target).toBe(ghost.ghostOf);
       expect(ghost.x).toBeGreaterThan(source!.x);
-      expect(Math.abs(ghost.y + ghost.height / 2 - (source!.y + source!.height / 2))).toBeLessThanOrEqual(0.01);
+      // Beside its source: centered on the source's row.
+      expect(ghost.y + ghost.height / 2).toBeCloseTo(source!.y + source!.height / 2, 6);
+    }
+  });
+
+  it('places no ghost over a node or a drawn label, and no stub through a node or ghost', () => {
+    const layout = layoutTopology(fixture)!;
+    const real = layout.nodes.filter((n) => !n.ghost);
+    const collide = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+      a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+    const labelBoxes = layout.edges
+      .filter((e) => e.label)
+      .map((e) => ({ x: e.labelX - e.labelWidth / 2, y: e.labelY - 8, width: e.labelWidth, height: 16 }));
+    for (const ghost of layout.nodes.filter((n) => n.ghost)) {
+      for (const node of real) expect(collide(ghost, node)).toBe(false);
+      for (const label of labelBoxes) expect(collide(ghost, label)).toBe(false);
+      // The stub (bridging over the row when its straight run would cross a
+      // box) must stay clear of every other node's and ghost's box.
+      const stub = layout.edges.find((e) => e.key === ghost.id.slice(6))!;
+      const pts = pathNumbers(stub.path);
+      for (const box of layout.nodes) {
+        if (box.id === stub.source || box.id === ghost.id) continue;
+        for (let p = 0; p + 3 < pts.length; p += 2) {
+          for (let t = 0; t <= 1; t += 0.05) {
+            const x = pts[p] + (pts[p + 2] - pts[p]) * t;
+            const y = pts[p + 1] + (pts[p + 3] - pts[p + 1]) * t;
+            expect(x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height).toBe(false);
+          }
+        }
+      }
     }
   });
 
@@ -366,15 +403,16 @@ describe('layoutTopology', () => {
   });
 
   it('drops the fixture edges spanning more than two ranks by at least 26', () => {
-    const before = drawnLongEdges(layoutTopology(fixture, { ghostExits: false })!);
-    const after = drawnLongEdges(layoutTopology(fixture)!);
-    expect(before - after).toBeGreaterThanOrEqual(26);
+    // The pre-ghost fixture lays out 40 such edges; ghosts must leave no more
+    // than 14 of them.
+    const layout = layoutTopology(fixture)!;
+    expect(drawnLongEdges(layout)).toBeLessThanOrEqual(14);
   });
 
   it('records edge crossings for the acyclicer decision', () => {
-    const layout = layoutTopology(fixture)!;
-    console.log(`large-topology crossings with dagre's default acyclicer: ${crossings(layout)}`);
-    expect(crossings(layout)).toBeGreaterThanOrEqual(0);
+    // 109 is the fixture's count with dagre's default acyclicer, as recorded in
+    // the ADR-0073 amendment; a regression in the layout shows up against it.
+    expect(crossings(layoutTopology(fixture)!)).toBe(109);
   });
 
   it('never throws and keeps geometry finite inside the viewBox for arbitrary topologies', () => {

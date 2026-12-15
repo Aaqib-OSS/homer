@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { memo, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import type { LaidOutNode } from '@/lib/langgraph/layout';
 import { BOTTOM_INSET, DOT_RADIUS, commandDotColor, dotRow } from '@/components/processes/workflow-dots';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -48,41 +48,45 @@ function NodeDots({ states, node }: { states: string[]; node: LaidOutNode }) {
   ));
 }
 
-export function GraphNode({
+// Memoized: the graph passes primitives and stable callbacks, so a hover or
+// wheel tick re-renders only the nodes whose props changed.
+export const GraphNode = memo(function GraphNode({
   node,
-  view,
-  activation,
+  active,
+  nodeClassName,
+  dotsByNode,
+  onActivate,
+  onDeactivate,
 }: {
   node: LaidOutNode;
-  view: {
-    active: boolean;
-    activeId: string;
-    nodeClassName?: (id: string) => string | undefined;
-    dotsByNode?: Record<string, string[]>;
-  };
-  activation: { onActivate: (id: string) => void; onDeactivate: () => void };
+  active: boolean;
+  nodeClassName?: (id: string) => string | undefined;
+  dotsByNode?: Record<string, string[]>;
+  onActivate: (id: string) => void;
+  onDeactivate: () => void;
 }) {
+  const activeId = node.ghostOf ?? node.id;
   return (
     <g
       data-node-id={node.id}
       data-ghost={node.ghost ? 'true' : undefined}
       data-ghost-of={node.ghostOf}
-      data-highlighted={view.active ? 'true' : undefined}
+      data-highlighted={active ? 'true' : undefined}
       transform={`translate(${node.x},${node.y})`}
       tabIndex={0}
       className="focus:outline-none"
-      onMouseEnter={() => activation.onActivate(view.activeId)}
-      onMouseLeave={activation.onDeactivate}
-      onFocus={() => activation.onActivate(view.activeId)}
-      onBlur={activation.onDeactivate}
+      onMouseEnter={() => onActivate(activeId)}
+      onMouseLeave={onDeactivate}
+      onFocus={() => onActivate(activeId)}
+      onBlur={onDeactivate}
     >
       <title>{node.title}</title>
       <rect
         width={node.width}
         height={node.height}
         rx={node.terminal ? node.height / 2 : 8}
-        strokeWidth={view.active ? 2.5 : 1.5}
-        className={nodeRectClass(node, view.nodeClassName)}
+        strokeWidth={active ? 2.5 : 1.5}
+        className={nodeRectClass(node, nodeClassName)}
       />
       <text
         x={node.width / 2}
@@ -93,10 +97,10 @@ export function GraphNode({
       >
         {node.label}
       </text>
-      <NodeDots states={nodeDotStates(node, view.dotsByNode)} node={node} />
+      <NodeDots states={nodeDotStates(node, dotsByNode)} node={node} />
     </g>
   );
-}
+});
 
 // A transparent trigger over a node's box that opens the popover of its dispatched runs.
 function NodeRunsPopover({
@@ -145,8 +149,9 @@ function NodeRunsPopover({
   );
 }
 
-// One runs popover per non-terminal node that has details.
-export function NodeRunsPopovers({
+// One runs popover per non-terminal node that has details. Memoized: the whole
+// list only re-renders when a prop changes, not on every hover or wheel tick.
+export const NodeRunsPopovers = memo(function NodeRunsPopovers({
   nodes,
   nodeDetails,
   openNode,
@@ -164,4 +169,4 @@ export function NodeRunsPopovers({
       if (details == null) return null;
       return <NodeRunsPopover key={node.id} node={node} details={details} openNode={openNode} scale={scale} />;
     });
-}
+});

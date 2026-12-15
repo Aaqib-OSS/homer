@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WorkflowGraph } from './workflow-graph';
 import type { LangGraphTopology } from '@/types/homer';
 import largeTopology from '@/lib/langgraph/__fixtures__/large-topology.json';
@@ -233,6 +233,44 @@ describe('WorkflowGraph focus mode', () => {
   const large = largeTopology as LangGraphTopology;
   const taken = [{ source: 'n2', target: 'park_a' }];
 
+  // A linear graph with exactly `count` drawn edges: no exits, no self-loops.
+  const chainOfEdges = (count: number): LangGraphTopology => {
+    const seq = ['__start__', ...Array.from({ length: count - 1 }, (_, i) => `n${i}`), '__end__'];
+    return {
+      nodes: seq.map((id) => ({ id })),
+      edges: seq.slice(0, -1).map((source, i) => ({
+        source,
+        target: seq[i + 1],
+        label: null,
+        conditional: false,
+      })),
+    };
+  };
+
+  it('does not dim a large graph before the run has taken a route', () => {
+    const { container } = render(<WorkflowGraph topology={large} traversed={[]} />);
+    expect(container.querySelectorAll('g[data-dimmed="true"]')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Show all routes' })).toBeNull();
+  });
+
+  it('engages focus mode exactly above the 40-edge threshold', () => {
+    const oneRoute = [{ source: '__start__', target: 'n0' }];
+    const below = render(<WorkflowGraph topology={chainOfEdges(40)} traversed={oneRoute} />);
+    expect(below.container.querySelectorAll('g[data-dimmed="true"]')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Show all routes' })).toBeNull();
+    below.unmount();
+
+    const above = render(<WorkflowGraph topology={chainOfEdges(41)} traversed={oneRoute} />);
+    expect(above.container.querySelectorAll('g[data-dimmed="true"]').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Show all routes' })).toBeInTheDocument();
+  });
+
+  it('does not dim on first paint when the viewer already chose all routes', () => {
+    localStorage.setItem('homer:show-all-routes', 'true');
+    const { container } = render(<WorkflowGraph topology={large} traversed={taken} />);
+    expect(container.querySelectorAll('g[data-dimmed="true"]')).toHaveLength(0);
+  });
+
   it('dims untaken edges on a large run graph and the toggle shows all routes', async () => {
     const user = userEvent.setup();
     const { container } = render(<WorkflowGraph topology={large} traversed={taken} />);
@@ -247,18 +285,18 @@ describe('WorkflowGraph focus mode', () => {
   it('raises the edges of a hovered or focused node', async () => {
     const user = userEvent.setup();
     const { container } = render(<WorkflowGraph topology={large} traversed={taken} />);
-    expect(container.querySelectorAll('g[data-dimmed="true"]').length).toBeGreaterThan(0);
+    const dimmed = () => container.querySelectorAll('g[data-dimmed="true"]').length;
+    const before = dimmed();
+    expect(before).toBeGreaterThan(0);
 
     await user.hover(nodeGroup(container, 'n2').querySelector('text')!);
-    expect(container.querySelectorAll('g[data-dimmed="true"]').length).toBeLessThan(
-      large.edges.length,
-    );
+    expect(dimmed()).toBeLessThan(before);
     await user.unhover(nodeGroup(container, 'n2').querySelector('text')!);
 
-    nodeGroup(container, 'n2').focus();
-    expect(container.querySelectorAll('g[data-dimmed="true"]').length).toBeLessThan(
-      large.edges.length,
-    );
+    act(() => {
+      nodeGroup(container, 'n2').focus();
+    });
+    expect(dimmed()).toBeLessThan(before);
   });
 
   it('does not dim a small run graph', () => {
@@ -292,15 +330,39 @@ describe('WorkflowGraph zoom', () => {
 
   it('reset fits the graph to the measured card width', async () => {
     const user = userEvent.setup();
-    const { container } = render(<WorkflowGraph topology={topology} />);
-    const svg = container.querySelector('svg[role="img"]')!;
-    const scrollBox = svg.parentElement!.parentElement!;
-    Object.defineProperty(scrollBox, 'clientWidth', { value: 200, configurable: true });
-    window.dispatchEvent(new Event('resize'));
-    // The hook measures its box in an effect; force the fit through a re-render.
-    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
-    await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
-    expect(Number(svg.getAttribute('width'))).toBeLessThanOrEqual(200.01);
+    // The hook keeps its measurement current through a ResizeObserver; capture
+    // it so the test can fire the observer after mocking the measured width.
+    class MockResizeObserver {
+      static latest: MockResizeObserver | null = null;
+      callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        MockResizeObserver.latest = this;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    try {
+      const { container } = render(<WorkflowGraph topology={topology} />);
+      const svg = container.querySelector('svg[role="img"]')!;
+      // The measured box is the controls row beside the scroll box, not the scroll box itself.
+      const measureBox = svg.parentElement!.parentElement!.previousElementSibling as HTMLElement;
+      const cardWidth = 40;
+      Object.defineProperty(measureBox, 'clientWidth', { value: cardWidth, configurable: true });
+      act(() =>
+        MockResizeObserver.latest!.callback([], MockResizeObserver.latest as unknown as ResizeObserver),
+      );
+      expect(Number(svg.getAttribute('width'))).toBeCloseTo(cardWidth, 6);
+
+      await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(Number(svg.getAttribute('width'))).toBeGreaterThan(cardWidth);
+      await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
+      expect(Number(svg.getAttribute('width'))).toBeCloseTo(cardWidth, 6);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('zooms with Ctrl/⌘-wheel and prevents the browser default', () => {
@@ -310,6 +372,24 @@ describe('WorkflowGraph zoom', () => {
     const event = fireEvent.wheel(svg, { deltaY: -1, ctrlKey: true });
     expect(event).toBe(false);
     expect(Number(svg.getAttribute('width'))).toBeGreaterThan(initial);
+  });
+
+  it('moves a popover trigger with its node as the graph zooms', async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <WorkflowGraph topology={topology} nodeDetails={(id) => (id === 'plan' ? <p>plan details</p> : null)} />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Show runs for plan' });
+    const svg = container.querySelector('svg[role="img"]')!;
+    const widthBefore = Number(svg.getAttribute('width'));
+    const left = Number.parseFloat(trigger.style.left);
+    const top = Number.parseFloat(trigger.style.top);
+
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    const ratio = Number(svg.getAttribute('width')) / widthBefore;
+    expect(ratio).toBeGreaterThan(1);
+    expect(Number.parseFloat(trigger.style.left)).toBeCloseTo(left * ratio);
+    expect(Number.parseFloat(trigger.style.top)).toBeCloseTo(top * ratio);
   });
 });
 

@@ -91,6 +91,11 @@ describe('useGraphZoom', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(result.current.scale).toBe(1.25);
     unmount();
-    target.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, ctrlKey: true, cancelable: true }));
+    const after = new WheelEvent('wheel', { deltaY: -1, ctrlKey: true, cancelable: true });
+    act(() => {
+      target.dispatchEvent(after);
+    });
+    expect(after.defaultPrevented).toBe(false);
+    expect(result.current.scale).toBe(1.25);
   });
 });

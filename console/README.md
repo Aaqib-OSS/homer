@@ -288,7 +288,8 @@ it; hover for the full sentence, which the run's own page shows in full.
   shown for: …"). The
   per-sub lines sit behind the counter as a collapsible list (collapsed by
   default; the graph's dots carry the same progress). Edges the run has
-  actually taken are drawn green. On a graph with more than 40 edges the
+  actually taken are drawn green. Once the run has taken at least one route,
+  on a graph with more than 40 edges the
   untaken routes are dimmed so the taken path stands out; hovering or
   focusing a node brings its incident edges back to full opacity, and the
   **Show all routes** toggle beside the legend opts out (the choice is kept
@@ -296,8 +297,10 @@ it; hover for the full sentence, which the run's own page shows in full.
   outgoing edge is to `__end__`, or that has none, with at least four
   incoming edges) is drawn once as a small dashed ghost beside each source
   and once for real; hovering a ghost highlights the real node. The graph
-  fits its canvas to everything drawn, opens fitted to the card width when
-  it is wider, and has zoom in / zoom out / reset controls plus
+  fits its canvas to everything drawn, opens scaled down to the card width
+  when it is wider — fitted only while the scale's 0.25 floor still fits it,
+  so a graph more than four times the card's width needs panning — and has
+  zoom in / zoom out / reset controls plus
   Ctrl/⌘ + wheel zoom, with the scroll box kept for panning. Clicking a node
   that dispatched sub-agent runs opens a popover listing them, each linking to its
   agent and its process. The console draws at most 200 nodes and 300 edges
@@ -538,8 +541,10 @@ backend has swept at least once.
      high fan-in exit node (only outgoing edge to `__end__` or none, at least
      four incoming edges) appears as a small dashed ghost beside each source,
      with the real node laid out once; hovering a ghost highlights the real
-     node. The graph fits its canvas to everything drawn, opens fitted to the
-     card width when it is wider, and has zoom in / zoom out / reset controls
+     node. The graph fits its canvas to everything drawn, opens scaled down
+     to the card width when it is wider — fitted only while the scale's 0.25
+     floor still fits it, so a graph more than four times the card's width
+     needs panning — and has zoom in / zoom out / reset controls
      plus Ctrl/⌘ + wheel zoom, with the scroll box kept for panning. A graph above the console's 200-node / 300-edge
      drawing cap shows a "Graph could not be drawn" note instead.
    - **Run history** — a paginated table of processes created by this agent;
