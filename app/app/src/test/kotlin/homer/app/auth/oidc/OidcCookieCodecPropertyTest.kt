@@ -49,10 +49,12 @@ class OidcCookieCodecPropertyTest {
         }
 
     private companion object {
-        const val SECRET = "0123456789abcdef0123456789abcdef"
+        // obviously-fake low-entropy value, so the secret scan never flags it (ADR-0090)
+        const val SECRET = "secret-current-v1-aaaaaaaaaaaaaaaaa"
         const val PREVIOUS = "fedcba9876543210fedcba9876543210"
 
-        val text = Arb.string(0..24, Codepoint.printableAscii())
+        // every round-trip string carries a multi-byte UTF-8 character, so seal/open pin the charset
+        val text = Arb.string(0..24, Codepoint.printableAscii()).map { it + "ě" }
         val claimValues =
             Arb.map(
                 Arb.string(1..8, Codepoint.alphanumeric()),

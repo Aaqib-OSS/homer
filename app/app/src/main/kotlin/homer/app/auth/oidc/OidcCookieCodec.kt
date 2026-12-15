@@ -30,7 +30,8 @@ private const val HMAC_SHA256 = "HmacSHA256"
 
 /**
  * Sealed OIDC state/session cookies: per-purpose HKDF-SHA256 keys, AES-256-GCM, current-then-previous
- * secret rotation. See ADR-0120.
+ * secret rotation. See ADR-0120. Consumers stay in the HTTP layer (ADR-0083): a service or executor
+ * consumer of the flow needs an ADR-0083 port, or the codec moves below the layer line first.
  */
 internal class OidcCookieCodec(
     private val currentSecret: String,

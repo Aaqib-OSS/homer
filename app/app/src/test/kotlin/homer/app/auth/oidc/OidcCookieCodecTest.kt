@@ -72,6 +72,14 @@ class OidcCookieCodecTest {
     }
 
     @Test
+    fun `decryption that succeeds but decodes with the wrong payload serializer returns null`() {
+        val stateToken = codec.seal(state, OidcStatePayload.serializer(), OidcCookiePurpose.STATE)
+        assertNull(codec.open(stateToken, OidcSessionPayload.serializer(), OidcCookiePurpose.STATE))
+        val sessionToken = codec.seal(session, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
+        assertNull(codec.open(sessionToken, OidcStatePayload.serializer(), OidcCookiePurpose.SESSION))
+    }
+
+    @Test
     fun `flipping any byte makes open return null`() {
         val token = codec.seal(session, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
         val raw = Base64.getUrlDecoder().decode(token)
@@ -112,6 +120,19 @@ class OidcCookieCodecTest {
         val huge = "A".repeat(1024 * 1024)
         assertNull(codec.open(huge, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION))
         assertNull(codec.open("A".repeat(MAX_COOKIE_BYTES + 1), OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION))
+    }
+
+    @Test
+    fun `token of exactly MAX_COOKIE_BYTES characters seals and opens`() {
+        // a 4096-character base64url token carries 3072 bytes: 1 version + 12 nonce + payload + 16 tag,
+        // and every extra refreshToken character is one payload byte, so the token length is exact
+        val probe = codec.seal(session, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
+        val payloadBytes = Base64.getUrlDecoder().decode(probe).size - (1 + 12 + 16)
+        val filler =
+            session.copy(refreshToken = session.refreshToken + "x".repeat(3 * MAX_COOKIE_BYTES / 4 - (1 + 12 + 16) - payloadBytes))
+        val token = codec.seal(filler, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
+        assertEquals(MAX_COOKIE_BYTES, token.length)
+        assertEquals(filler, codec.open(token, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION))
     }
 
     @Test
@@ -166,7 +187,8 @@ class OidcCookieCodecTest {
     }
 
     private companion object {
-        const val SECRET_A = "0123456789abcdef0123456789abcdef"
-        const val SECRET_B = "fedcba9876543210fedcba9876543210"
+        // obviously-fake low-entropy values, so the secret scan never flags them (ADR-0090)
+        const val SECRET_A = "secret-current-v1-aaaaaaaaaaaaaaaaa"
+        const val SECRET_B = "secret-previous-v0-bbbbbbbbbbbbbbbb"
     }
 }
