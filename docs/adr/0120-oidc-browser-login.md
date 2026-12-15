@@ -130,7 +130,11 @@ secret values.
   `HttpOnly` cookie.
 - Good: revocation takes effect within one refresh interval, with no
   page reloads.
-- Good: no server-side session state, so sessions survive restarts.
+- Good: no server-side session continuity — the encrypted cookie carries
+  it, so sessions survive restarts. The persisted last-confirmed authority
+  directory is not a session store: it holds no secret, its loss fails
+  closed, and it is a SQLite table per
+  [ADR-0020](0020-durable-state-in-sqlite.md).
 - Bad: the session cookie now carries a secret, so it is encrypted.
   This **amends [ADR-0011](0011-cookie-based-console-auth.md)'s "HMAC,
   not encryption"** for the OIDC cookie only; the password cookie is
