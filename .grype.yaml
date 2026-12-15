@@ -44,10 +44,16 @@ ignore:
       version: 7.5.22
       type: npm
       location: /usr/local/lib/node_modules/npm/node_modules/tar/package.json
+  - vulnerability: GHSA-343g-5v7x-x325
+    reason: AR-19
+    package: *npm-tar
   - vulnerability: GHSA-3wwj-8j6r-q339
     reason: AR-19
     package: *npm-tar
   - vulnerability: GHSA-4pf9-5fpx-xmr6
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-5qxq-cgm8-6j7r
     reason: AR-19
     package: *npm-tar
   - vulnerability: GHSA-6wwr-g865-f46r
@@ -57,6 +63,9 @@ ignore:
     reason: AR-19
     package: *npm-tar
   - vulnerability: GHSA-7c32-79xj-j3jp
+    reason: AR-19
+    package: *npm-tar
+  - vulnerability: GHSA-9239-v992-p74f
     reason: AR-19
     package: *npm-tar
   - vulnerability: GHSA-98v3-7xjr-fg83
