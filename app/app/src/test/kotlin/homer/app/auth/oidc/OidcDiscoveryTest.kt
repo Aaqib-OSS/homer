@@ -178,9 +178,11 @@ class OidcDiscoveryTest {
         val client = startClient(OidcClientTiming(retryInitialMs = 20, retryMaxMs = 50, rediscoveryIntervalMs = 20))
         assertTrue(client.ready)
         client.close()
+        // Closing the engine also fails every later request before it reaches the server, so the mock's
+        // request count cannot tell a stopped loop from a live one that no longer lands: assert the loop.
+        assertFalse(client.discoveryRunning, "a closed client must stop its discovery loop")
         val afterClose = server.requestCount
         Thread.sleep(300)
-        // A request already in flight at close can still be counted once; a live 20 ms loop sends ~15 more.
         assertTrue(
             server.requestCount <= afterClose + 1,
             "a closed client must send no further discovery request, saw ${server.requestCount - afterClose}",

@@ -105,6 +105,10 @@ internal class OidcProviderClient(
 
     val ready: Boolean get() = discovery.ready
 
+    /** Whether the background discovery loop is still running; false once [close] stops it. */
+    val discoveryRunning: Boolean
+        get() = discovery.running
+
     override fun close() {
         discovery.stop()
         sender.close()

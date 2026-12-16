@@ -38,6 +38,10 @@ internal class OidcDiscovery(
 
     val ready: Boolean get() = current != null
 
+    /** Whether the background discovery loop's job is running; false once [stop] cancels it. */
+    val running: Boolean
+        get() = synchronized(this) { job?.isActive == true }
+
     fun metadata(): OIDCProviderMetadata? = current
 
     fun start(scope: CoroutineScope) {
