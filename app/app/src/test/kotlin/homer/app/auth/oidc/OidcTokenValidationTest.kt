@@ -170,6 +170,15 @@ class OidcTokenValidationTest {
 
     @Test
     fun `a cold jwks burst parks at most the gated number of dispatcher threads`() {
+        coldBurstParksAtMostTheGate { validation -> validation.validateIdToken(sign(claims(), kid = KEY_ID), "nonce-1").sub }
+    }
+
+    @Test
+    fun `a cold jwks burst through the access token parks at most the gated number of dispatcher threads`() {
+        coldBurstParksAtMostTheGate { validation -> validation.validateAccessToken(sign(accessClaims(), kid = KEY_ID))["sub"] }
+    }
+
+    private fun coldBurstParksAtMostTheGate(validate: suspend (OidcTokenValidation) -> Any?) {
         val server = MockWebServer()
         server.start()
         val jwksReached = CountDownLatch(1)
@@ -196,7 +205,7 @@ class OidcTokenValidationTest {
                     val validations =
                         (1..24 * MAX_CONCURRENT_JWKS_LOOKUPS).map {
                             async(Dispatchers.Default) {
-                                runCatching { validation.validateIdToken(sign(claims(), kid = KEY_ID), "nonce-1") }
+                                runCatching { validate(validation) }
                             }
                         }
                     assertTrue(jwksReached.await(5, TimeUnit.SECONDS), "the burst never reached the JWKS fetch")
@@ -211,10 +220,67 @@ class OidcTokenValidationTest {
                     releaseJwks.countDown()
                     validations.awaitAll()
                 }
-            results.forEach { result -> assertEquals("user-1", result.getOrThrow().sub) }
+            results.forEach { result -> assertEquals("user-1", result.getOrThrow()) }
         } finally {
             releaseJwks.countDown()
             server.close()
+        }
+    }
+
+    @Test
+    fun `a caller cancelled while queued at the gate does not inflate it`() {
+        val jwksReached = CountDownLatch(1)
+        val releaseJwks = CountDownLatch(1)
+        val validation =
+            OidcTokenValidation(
+                metadata(),
+                settings(),
+                ResourceRetriever {
+                    jwksReached.countDown()
+                    assertTrue(releaseJwks.await(10, TimeUnit.SECONDS), "the stalled JWKS fetch was never released")
+                    Resource(JWKSet(signingKey.toPublicJWK()).toString(), "application/json")
+                },
+                60_000,
+            )
+        runBlocking {
+            val rawIdToken = sign(claims(), kid = KEY_ID)
+            val rawAccessToken = sign(accessClaims(), kid = KEY_ID)
+            val holders =
+                (1..MAX_CONCURRENT_JWKS_LOOKUPS).map {
+                    async(Dispatchers.Default) { validation.validateIdToken(rawIdToken, "nonce-1") }
+                }
+            assertTrue(jwksReached.await(5, TimeUnit.SECONDS), "the burst never reached the JWKS fetch")
+            val queued = CountDownLatch(24 * MAX_CONCURRENT_JWKS_LOOKUPS)
+            val waiters =
+                (1..24 * MAX_CONCURRENT_JWKS_LOOKUPS).map { index ->
+                    async(Dispatchers.Default) {
+                        queued.countDown()
+                        if (index % 2 == 0) {
+                            validation.validateAccessToken(rawAccessToken)
+                        } else {
+                            validation.validateIdToken(rawIdToken, "nonce-1")
+                        }
+                    }
+                }
+            assertTrue(queued.await(5, TimeUnit.SECONDS), "the callers never queued at the gate")
+            delay(500)
+            waiters.forEach { it.cancel() }
+            waiters.forEach { assertIs<CancellationException>(runCatching { it.await() }.exceptionOrNull()) }
+            val probes =
+                (1..24 * MAX_CONCURRENT_JWKS_LOOKUPS).map {
+                    async(Dispatchers.Default) { runCatching { validation.validateIdToken(rawIdToken, "nonce-1") } }
+                }
+            delay(500)
+            try {
+                withTimeout(2_000) { withContext(Dispatchers.IO) { true } }
+            } catch (e: TimeoutCancellationException) {
+                fail(
+                    "a cancelled wait released a permit, expected at most $MAX_CONCURRENT_JWKS_LOOKUPS validations past the gate",
+                )
+            }
+            releaseJwks.countDown()
+            holders.forEach { assertEquals("user-1", it.await().sub) }
+            probes.forEach { assertEquals("user-1", it.await().getOrThrow().sub) }
         }
     }
 
