@@ -92,6 +92,11 @@ share one decision:
   `oidc:` principals.
 - `returnTo` is accepted only for an origin in `corsAllowedOrigins`.
 - Last-confirmed authority is ignored after `sessionMaxAgeMin`.
+- The IdP client stays HTTP-layer-only (`auth/oidc/`, ADR-0083): the
+  routes and the auth-layer renewal job call it directly; services,
+  executors, runners, infra and models never import it, so the renewal
+  job lives in the auth layer next to the routes rather than behind a
+  port.
 
 ### Trust boundary (§12 rule 1)
 

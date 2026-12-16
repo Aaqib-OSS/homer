@@ -47,11 +47,13 @@ dependencies {
     // The runner's protocol DTOs, tar code and shared helpers live in :runner-protocol (ADR-0119);
     // commons-compress above stays, because the ssh and kubernetes syncs use it directly.
     implementation(project(":runner-protocol"))
+    implementation(libs.oauth2OidcSdk)
 
     // Testing
     testImplementation(libs.bundles.testing)
     testImplementation(libs.kotestProperty)
     testImplementation(libs.mockwebserver3)
+    testImplementation(libs.mockOauth2Server)
     // The transfer tests' host-capability probes live in :runner-protocol's testFixtures.
     testImplementation(testFixtures(project(":runner-protocol")))
 

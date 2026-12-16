@@ -31,6 +31,8 @@ commonsCompress = "1.28.0"
 commonsCodec = "1.22.0"
 commonsIo = "2.22.0"
 commonsLang3 = "3.20.0"
+oauth2OidcSdk = "11.39.1"
+mockOauth2Server = "8.1.0"
 jsonSchemaValidator = "3.0.8"
 ktlintGradle = "14.2.0"
 # ADR-0082 `detekt` check: 2.0 is the first line on the K2 Analysis API, which Kotlin 2.4 needs (W-015).
@@ -122,6 +124,7 @@ httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5", versio
 httpcore5 = { module = "org.apache.httpcomponents.core5:httpcore5", version.ref = "httpcore5" }
 httpcore5H2 = { module = "org.apache.httpcomponents.core5:httpcore5-h2", version.ref = "httpcore5" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
+oauth2OidcSdk = { module = "com.nimbusds:oauth2-oidc-sdk", version.ref = "oauth2OidcSdk" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 
@@ -142,6 +145,7 @@ konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }
 kotestProperty = { module = "io.kotest:kotest-property", version.ref = "kotestProperty" }
 # OkHttp's own test server, for the stalled-connection cases; held to the okhttp pin above.
 mockwebserver3 = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+mockOauth2Server = { module = "no.nav.security:mock-oauth2-server", version.ref = "mockOauth2Server" }
 
 # Libraries can be bundled together for easier import
 [bundles]
