@@ -11,6 +11,8 @@ pluginManagement {
                 includeModule("org.jlleitschuh.gradle", "ktlint-gradle")
             }
         }
+        // Google's mirror of Central before Central itself, which rate-limits CI runners (ADR-0084); a 404 falls through.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -18,7 +20,7 @@ pluginManagement {
 
 dependencyResolutionManagement {
 
-    // Use Maven Central and the Gradle Plugin Portal for resolving dependencies in the shared build logic (`buildSrc`) project.
+    // The shared build logic (`buildSrc`) resolves from the Maven Central mirror, then Central, then the Gradle Plugin Portal.
     @Suppress("UnstableApiUsage")
     repositories {
         exclusiveContent {
@@ -27,6 +29,7 @@ dependencyResolutionManagement {
                 includeModule("org.jlleitschuh.gradle", "ktlint-gradle")
             }
         }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
         mavenCentral()
         gradlePluginPortal()
     }
