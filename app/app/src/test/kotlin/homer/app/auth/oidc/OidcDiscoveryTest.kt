@@ -177,6 +177,7 @@ class OidcDiscoveryTest {
         server.enqueue(respond(200, metadata()))
         val client = startClient(OidcClientTiming(retryInitialMs = 20, retryMaxMs = 50, rediscoveryIntervalMs = 20))
         assertTrue(client.ready)
+        assertTrue(client.discoveryRunning)
         client.close()
         // Closing the engine also fails every later request before it reaches the server, so the mock's
         // request count cannot tell a stopped loop from a live one that no longer lands: assert the loop.
