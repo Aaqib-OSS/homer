@@ -2,13 +2,31 @@ package homer.app.auth.oidc
 
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.RSASSASigner
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.RSAKey
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.oauth2.sdk.TokenRequest
+import io.kotest.property.Arb
+import io.kotest.property.arbitrary.element
+import io.kotest.property.arbitrary.list
+import io.kotest.property.arbitrary.map
+import io.kotest.property.checkAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import no.nav.security.mock.oauth2.MockOAuth2Server
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.http.MockWebServerWrapper
@@ -24,7 +42,11 @@ import org.slf4j.LoggerFactory
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.util.Date
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -244,6 +266,110 @@ class OidcProviderClientTest {
     }
 
     @Test
+    fun `re-discovery that moves the jwks uri validates the next tokens against the new keys`() {
+        val keyOne = RSAKeyGenerator(2048).keyID("key-one").generate()
+        val keyTwo = RSAKeyGenerator(2048).keyID("key-two").generate()
+        val discoveryDocs = AtomicLong()
+        val tokenResponses = AtomicLong()
+        val jwksOneHits = AtomicLong()
+        val jwksTwoHits = AtomicLong()
+        val server = MockWebServer()
+        server.start()
+        try {
+            val issuer = server.url("/issuer").toString().trimEnd('/')
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        when {
+                            request.target.contains(".well-known") -> {
+                                val jwksUri = if (discoveryDocs.incrementAndGet() == 1L) "$issuer/jwks-one" else "$issuer/jwks-two"
+                                respond(200, OidcTestSupport.metadataJson(issuer = issuer, jwksUri = jwksUri))
+                            }
+
+                            request.target.contains("/jwks-one") -> {
+                                jwksOneHits.incrementAndGet()
+                                respond(200, JWKSet(keyOne.toPublicJWK()).toString())
+                            }
+
+                            request.target.contains("/jwks-two") -> {
+                                jwksTwoHits.incrementAndGet()
+                                respond(200, JWKSet(keyTwo.toPublicJWK()).toString())
+                            }
+
+                            request.target.contains("/token") -> {
+                                val key = if (tokenResponses.incrementAndGet() == 1L) keyOne else keyTwo
+                                respond(200, tokenResponse(issuer, key, sub = if (key === keyOne) "user-1" else "user-2"))
+                            }
+
+                            else -> {
+                                respond(404, "")
+                            }
+                        }
+                }
+            val client = OidcProviderClient(settings(issuer = issuer), httpTimeoutMs = 2_000)
+            client.timing = OidcClientTiming(rediscoveryIntervalMs = 120, retryInitialMs = 20, retryMaxMs = 50, jwksRateLimitMs = 60_000)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            clientScopes += scope
+            client.start(scope)
+            runBlocking { OidcTestSupport.awaitReady(client) }
+            val first = runBlocking { client.exchangeCode("code", VERIFIER, "nonce-1") }
+            assertEquals("user-1", first.sub)
+            assertEquals(1, jwksOneHits.get())
+            OidcTestSupport.awaitCondition { discoveryDocs.get() >= 2 }
+            val second =
+                runBlocking {
+                    var result: OidcTokenResult? = null
+                    val deadline = System.currentTimeMillis() + 5_000
+                    while (result == null && System.currentTimeMillis() < deadline) {
+                        try {
+                            result = client.exchangeCode("code", VERIFIER, "nonce-1")
+                        } catch (e: OidcFailure.Rejected) {
+                            // The rebuilt validator still needs the re-discovered metadata instance.
+                            delay(50)
+                        }
+                    }
+                    result
+                }
+            assertEquals("user-2", assertNotNull(second).sub)
+            assertTrue(jwksTwoHits.get() >= 1, "the second exchange must fetch keys from the new jwks_uri")
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `authorization uri inputs accept exactly the opaque alphabet and length bounds`() =
+        runTest {
+            val client = OidcProviderClient(settings())
+            val opaque = Arb.list(Arb.element(('!'..'~').toList()), 0..1030).map { it.joinToString("") }
+            checkAll(200, opaque) { value ->
+                val outcome = runCatching { client.authorizationUri(value, value, VERIFIER) }.exceptionOrNull()
+                if (value.isEmpty() || value.length > MAX_STATE_LENGTH) {
+                    assertIs<IllegalArgumentException>(outcome)
+                } else {
+                    // A valid input passes validation and only then reaches the not-ready gate.
+                    assertIs<OidcFailure.Unavailable>(outcome)
+                }
+            }
+        }
+
+    @Test
+    fun `code verifier inputs accept exactly the documented alphabet and length bounds`() =
+        runTest {
+            val client = OidcProviderClient(settings())
+            val chars = Arb.element(('A'..'Z') + ('a'..'z') + ('0'..'9') + listOf('.', '_', '~', '-'))
+            val verifiers = Arb.list(chars, 0..130).map { it.joinToString("") }
+            checkAll(200, verifiers) { value ->
+                val outcome = runCatching { client.authorizationUri("state", "nonce", value) }.exceptionOrNull()
+                if (value.length !in VERIFIER_MIN_LENGTH..VERIFIER_MAX_LENGTH) {
+                    assertIs<IllegalArgumentException>(outcome)
+                } else {
+                    assertIs<OidcFailure.Unavailable>(outcome)
+                }
+            }
+        }
+
+    @Test
     fun `logs and failure messages never contain secrets codes verifiers or tokens`() {
         enqueueCallback(subject = "user-1", audience = listOf(CLIENT_ID))
         val client = startClient()
@@ -350,7 +476,41 @@ class OidcProviderClientTest {
             scopes = scopes,
             authParams = authParams,
             claimsFrom = claimsFrom,
+            allowInsecureHttp = true,
         )
+
+    private fun respond(
+        code: Int,
+        body: String,
+    ): MockResponse =
+        MockResponse
+            .Builder()
+            .code(code)
+            .addHeader("Content-Type", "application/json")
+            .body(body)
+            .build()
+
+    private fun tokenResponse(
+        issuer: String,
+        key: RSAKey,
+        sub: String,
+    ): String {
+        val now = Instant.now()
+        val claims =
+            JWTClaimsSet
+                .Builder()
+                .issuer(issuer)
+                .jwtID(UUID.randomUUID().toString())
+                .subject(sub)
+                .audience(listOf(CLIENT_ID))
+                .expirationTime(Date.from(now.plusSeconds(120)))
+                .issueTime(Date.from(now))
+                .claim("nonce", "nonce-1")
+                .build()
+        val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.keyID).build(), claims)
+        jwt.sign(RSASSASigner(key))
+        return """{"access_token":"access-1","token_type":"Bearer","id_token":"${jwt.serialize()}","refresh_token":"r-$sub"}"""
+    }
 
     private fun exchange(client: OidcProviderClient): OidcTokenResult {
         val uri = client.authorizationUri("state-1", "nonce-1", VERIFIER)
@@ -396,5 +556,8 @@ class OidcProviderClientTest {
         const val REDIRECT_URI = "http://localhost/callback"
         const val VERIFIER = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
         const val AZP_DEFAULT = "default"
+        const val MAX_STATE_LENGTH = 1024
+        const val VERIFIER_MIN_LENGTH = 43
+        const val VERIFIER_MAX_LENGTH = 128
     }
 }

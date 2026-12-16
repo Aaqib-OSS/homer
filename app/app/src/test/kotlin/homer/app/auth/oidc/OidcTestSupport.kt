@@ -7,18 +7,19 @@ internal object OidcTestSupport {
     fun metadataJson(
         issuer: String,
         authorizationEndpoint: String = "$issuer/authorize",
-        tokenEndpoint: String = "$issuer/token",
+        tokenEndpoint: String? = "$issuer/token",
         jwksUri: String = "$issuer/jwks",
         userInfoEndpoint: String? = null,
         revocationEndpoint: String? = null,
         issuerValue: String = issuer,
         idTokenAlgs: List<String> = listOf("RS256"),
     ): String {
+        val token = tokenEndpoint?.let { ""","token_endpoint":"$it"""" }.orEmpty()
         val userInfo = userInfoEndpoint?.let { ""","userinfo_endpoint":"$it"""" }.orEmpty()
         val revocation = revocationEndpoint?.let { ""","revocation_endpoint":"$it"""" }.orEmpty()
         val algs = idTokenAlgs.joinToString(",") { "\"$it\"" }
-        return """{"issuer":"$issuerValue","authorization_endpoint":"$authorizationEndpoint",""" +
-            """"token_endpoint":"$tokenEndpoint","jwks_uri":"$jwksUri","response_types_supported":["code"],""" +
+        return """{"issuer":"$issuerValue","authorization_endpoint":"$authorizationEndpoint"$token,""" +
+            """"jwks_uri":"$jwksUri","response_types_supported":["code"],""" +
             """"subject_types_supported":["public"],"id_token_signing_alg_values_supported":[$algs],""" +
             """"code_challenge_methods_supported":["S256"]$userInfo$revocation}"""
     }

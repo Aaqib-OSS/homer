@@ -64,6 +64,7 @@ internal class OidcDiscovery(
 
     private suspend fun discoverOnce(): OIDCProviderMetadata? =
         try {
+            requireHttpsIssuer()
             val metadata = fetchMetadata()
             validateMetadata(metadata)
             metadata
@@ -97,6 +98,20 @@ internal class OidcDiscovery(
         listOf(metadata.getUserInfoEndpointURI(), metadata.getRevocationEndpointURI())
             .filterNotNull()
             .forEach(::requireAllowedEndpoint)
+    }
+
+    /**
+     * A cleartext issuer would carry the client secret, codes and tokens in the open (CWE-319);
+     * only a test deployment asking for it may have one, and an http endpoint can then only be
+     * same-origin with it.
+     */
+    private fun requireHttpsIssuer() {
+        if (settings.allowInsecureHttp) return
+        val scheme = issuerUri()?.scheme?.lowercase()
+        if (scheme != "https") {
+            logger.error("OIDC discovery refused: the configured issuer must use https")
+            throw IdpUnavailableException("IdP issuer must use https")
+        }
     }
 
     private fun requireAllowedEndpoint(endpoint: URI) {

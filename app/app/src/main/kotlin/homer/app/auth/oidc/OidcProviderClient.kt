@@ -43,6 +43,8 @@ internal data class OidcClientSettings(
     val scopes: List<String>,
     val authParams: Map<String, String>,
     val claimsFrom: OidcClaimsSource,
+    // Test-only escape hatch: an http issuer sends the client secret and tokens in cleartext (CWE-319).
+    val allowInsecureHttp: Boolean = false,
 ) {
     override fun toString(): String =
         "OidcClientSettings(issuer=$issuer, clientId=$clientId, clientSecret=${redactSecret(clientSecret)}, " +
@@ -84,7 +86,7 @@ internal val oidcClientLogger: Logger = LoggerFactory.getLogger(OidcProviderClie
 internal class OidcProviderClient(
     private val settings: OidcClientSettings,
     httpTimeoutMs: Int = DEFAULT_HTTP_TIMEOUT_MS,
-) {
+) : AutoCloseable {
     internal var timing: OidcClientTiming = OidcClientTiming()
 
     private val sender = IdpHttpSender(httpTimeoutMs)
@@ -99,6 +101,10 @@ internal class OidcProviderClient(
     }
 
     val ready: Boolean get() = discovery.ready
+
+    override fun close() {
+        sender.close()
+    }
 
     fun authorizationUri(
         state: String,
@@ -179,7 +185,7 @@ internal class OidcProviderClient(
         }
     }
 
-    private fun refreshedFromIdToken(
+    private suspend fun refreshedFromIdToken(
         validation: OidcTokenValidation,
         rawIdToken: String,
         accessToken: String,
@@ -248,7 +254,7 @@ internal class OidcProviderClient(
         return if (code == "invalid_grant") "invalid_grant" else "token request rejected"
     }
 
-    private fun claimsFor(
+    private suspend fun claimsFor(
         validation: OidcTokenValidation,
         idToken: ValidatedIdToken,
         accessToken: String,

@@ -15,6 +15,9 @@ import com.nimbusds.oauth2.sdk.id.Issuer
 import com.nimbusds.openid.connect.sdk.Nonce
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal data class ValidatedIdToken(
     val sub: String,
@@ -46,31 +49,41 @@ internal class OidcTokenValidation(
             setJWTClaimsSetVerifier(accessTokenClaimsVerifier(metadata, settings))
         }
 
-    fun validateIdToken(
+    // Nimbus's validators are synchronous and block on the JWKS fetch, so they run on the IO
+    // dispatcher — the caller's event loop or worker never parks (ADR-0120).
+    suspend fun validateIdToken(
         rawIdToken: String,
         expectedNonce: String?,
     ): ValidatedIdToken =
-        try {
-            val claimsSet = idTokenValidator.validate(JWTParser.parse(rawIdToken), expectedNonce?.let(::Nonce))
-            val claims = LinkedHashMap(claimsSet.toJSONObject())
-            requireAuthorizedParty(claims)
-            val sub = claimsSet.getSubject()?.value ?: throw IdpRejectedException("missing subject")
-            ValidatedIdToken(sub, claims)
-        } catch (e: IdpCallException) {
-            throw e
-        } catch (_: Exception) {
-            throw IdpRejectedException("invalid ID token")
+        withContext(Dispatchers.IO) {
+            try {
+                val claimsSet = idTokenValidator.validate(JWTParser.parse(rawIdToken), expectedNonce?.let(::Nonce))
+                val claims = LinkedHashMap(claimsSet.toJSONObject())
+                requireAuthorizedParty(claims)
+                val sub = claimsSet.getSubject()?.value ?: throw IdpRejectedException("missing subject")
+                ValidatedIdToken(sub, claims)
+            } catch (e: IdpCallException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw IdpRejectedException("invalid ID token")
+            }
         }
 
-    fun validateAccessToken(rawAccessToken: String): Map<String, Any?> =
-        try {
-            val jwt = JWTParser.parse(rawAccessToken)
-            if (jwt !is SignedJWT) throw IdpRejectedException("invalid access token")
-            LinkedHashMap(accessTokenProcessor.process(jwt, null).toJSONObject())
-        } catch (e: IdpCallException) {
-            throw e
-        } catch (_: Exception) {
-            throw IdpRejectedException("invalid access token")
+    suspend fun validateAccessToken(rawAccessToken: String): Map<String, Any?> =
+        withContext(Dispatchers.IO) {
+            try {
+                val jwt = JWTParser.parse(rawAccessToken)
+                if (jwt !is SignedJWT) throw IdpRejectedException("invalid access token")
+                LinkedHashMap(accessTokenProcessor.process(jwt, null).toJSONObject())
+            } catch (e: IdpCallException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw IdpRejectedException("invalid access token")
+            }
         }
 
     private fun requireAuthorizedParty(claims: Map<String, Any?>) {

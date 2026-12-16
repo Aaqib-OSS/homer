@@ -7,12 +7,10 @@ import com.nimbusds.oauth2.sdk.http.HTTPRequestSender
 import com.nimbusds.oauth2.sdk.http.HTTPResponse
 import com.nimbusds.oauth2.sdk.http.ReadOnlyHTTPRequest
 import com.nimbusds.oauth2.sdk.http.ReadOnlyHTTPResponse
+import homer.app.infra.BoundedHttp
 import homer.app.infra.coRunCatching
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.network.sockets.ConnectTimeoutException
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
@@ -22,14 +20,15 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.TextContent
 import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.net.URL
-import java.nio.channels.UnresolvedAddressException
 
 internal sealed class IdpCallException(
     val reason: String,
@@ -37,7 +36,13 @@ internal sealed class IdpCallException(
 
 internal class IdpBusyException : IdpCallException("IdP call limit reached")
 
-internal class IdpTimeoutException : IdpCallException("IdP timeout")
+internal class IdpTimeoutException(
+    cause: Throwable? = null,
+) : IdpCallException("IdP timeout") {
+    init {
+        if (cause != null) initCause(cause)
+    }
+}
 
 internal class IdpUnavailableException(
     reason: String,
@@ -53,19 +58,15 @@ internal class IdpRejectedException(
  */
 internal class IdpHttpSender(
     private val timeoutMs: Int,
-) : HTTPRequestSender {
+) : HTTPRequestSender,
+    AutoCloseable {
     private val permits = Semaphore(MAX_CONCURRENT_IDP_CALLS)
 
-    private val http: HttpClient =
-        HttpClient(CIO) {
-            expectSuccess = false
-            followRedirects = false
-            install(HttpTimeout) {
-                requestTimeoutMillis = timeoutMs.toLong()
-                connectTimeoutMillis = timeoutMs.toLong()
-                socketTimeoutMillis = timeoutMs.toLong()
-            }
-        }
+    private val http: HttpClient = BoundedHttp.client(CIO.create(), timeoutMs.toLong())
+
+    override fun close() {
+        http.close()
+    }
 
     override fun send(httpRequest: ReadOnlyHTTPRequest): ReadOnlyHTTPResponse = runBlocking(Dispatchers.IO) { sendSuspend(httpRequest) }
 
@@ -91,7 +92,15 @@ internal class IdpHttpSender(
     }
 
     private suspend fun executeWithinDeadline(httpRequest: ReadOnlyHTTPRequest): HTTPResponse {
-        val outcome = coRunCatching { withTimeoutOrNull(timeoutMs.toLong()) { execute(httpRequest) } }
+        val outcome =
+            try {
+                coRunCatching { withTimeoutOrNull(timeoutMs.toLong()) { execute(httpRequest) } }
+            } catch (e: TimeoutCancellationException) {
+                // Ktor times a stalled request out by cancelling it: a stalled IdP is a timeout,
+                // a cancelled caller is not ours to map.
+                currentCoroutineContext().ensureActive()
+                throw IdpTimeoutException(e)
+            }
         val response = outcome.getOrElse { throw mapTransportException(it) }
         return response ?: throw IdpTimeoutException()
     }
@@ -154,16 +163,12 @@ internal class IdpHttpSender(
                 e
             }
 
-            is HttpRequestTimeoutException, is SocketTimeoutException, is ConnectTimeoutException -> {
-                IdpTimeoutException()
-            }
-
-            is IOException, is UnresolvedAddressException -> {
-                IdpUnavailableException("IdP connection failed")
-            }
-
             else -> {
-                IdpUnavailableException("IdP call failed")
+                when (BoundedHttp.transportExceptionReason(e)) {
+                    BoundedHttp.REASON_TIMEOUT -> IdpTimeoutException()
+                    BoundedHttp.REASON_CONNECTION_FAILED -> IdpUnavailableException("IdP connection failed")
+                    else -> IdpUnavailableException("IdP call failed")
+                }
             }
         }
 

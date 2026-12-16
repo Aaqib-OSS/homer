@@ -1,12 +1,15 @@
 package homer.app.auth.oidc
 
 import com.nimbusds.oauth2.sdk.http.HTTPRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -288,6 +291,31 @@ class IdpHttpBoundsTest {
             }
         }
 
+    @Test
+    fun `cancelling a caller in flight rethrows the cancellation instead of mapping it`() =
+        runBlocking<Unit> {
+            server.enqueue(respond(200, metadata()))
+            val client = launchClient(server, httpTimeoutMs = 5_000)
+            OidcTestSupport.awaitReady(client)
+            val sender = IdpHttpSender(5_000)
+            server.enqueue(stall())
+            var caught: Throwable? = null
+            val job =
+                launch(Dispatchers.Default) {
+                    caught =
+                        try {
+                            sender.sendSuspend(HTTPRequest(HTTPRequest.Method.GET, URI.create(server.url("/jwks").toString())))
+                            null
+                        } catch (e: Throwable) {
+                            e
+                        }
+                }
+            OidcTestSupport.awaitCondition { server.requestCount >= 2 }
+            job.cancelAndJoin()
+            assertIs<CancellationException>(caught)
+            client.close()
+        }
+
     private fun launchClient(
         server: MockWebServer,
         httpTimeoutMs: Int,
@@ -302,6 +330,7 @@ class IdpHttpBoundsTest {
                 scopes = listOf("openid"),
                 authParams = emptyMap(),
                 claimsFrom = OidcClaimsSource.ID_TOKEN,
+                allowInsecureHttp = true,
             )
         val client = OidcProviderClient(settings, httpTimeoutMs = httpTimeoutMs)
         client.timing = OidcClientTiming(rediscoveryIntervalMs = 60_000, retryInitialMs = 20, retryMaxMs = 50, jwksRateLimitMs = 60_000)

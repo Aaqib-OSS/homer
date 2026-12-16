@@ -109,6 +109,54 @@ class OidcDiscoveryTest {
     }
 
     @Test
+    fun `metadata without a token endpoint never becomes ready and the retry continues`() {
+        server.enqueue(respond(200, OidcTestSupport.metadataJson(issuer = issuer(), tokenEndpoint = null)))
+        server.enqueue(respond(200, metadata()))
+        val client = startClient(OidcClientTiming(retryInitialMs = 20, retryMaxMs = 50, rediscoveryIntervalMs = 60_000))
+        assertTrue(client.ready)
+        assertTrue(
+            server.requestCount >= 2,
+            "an incomplete document must not have become ready: discovery stopped after ${server.requestCount} requests",
+        )
+    }
+
+    @Test
+    fun `cross-origin http userinfo endpoint never becomes ready`() {
+        val metadata =
+            OidcTestSupport.metadataJson(
+                issuer = issuer(),
+                userInfoEndpoint = "http://other.example/userinfo",
+            )
+        server.enqueue(respond(200, metadata))
+        val client = launchClient(OidcClientTiming(retryInitialMs = 10_000, retryMaxMs = 10_000, rediscoveryIntervalMs = 60_000))
+        OidcTestSupport.awaitCondition { server.requestCount >= 1 }
+        Thread.sleep(150)
+        assertFalse(client.ready)
+    }
+
+    @Test
+    fun `cleartext http issuer never becomes ready and sends no request`() {
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val logger = LoggerFactory.getLogger(OidcProviderClient::class.java) as LogbackLogger
+        val level = logger.level
+        logger.level = LogbackLevel.TRACE
+        logger.addAppender(appender)
+        try {
+            val client =
+                launchClient(
+                    OidcClientTiming(retryInitialMs = 10_000, retryMaxMs = 10_000, rediscoveryIntervalMs = 60_000),
+                    allowInsecureHttp = false,
+                )
+            OidcTestSupport.awaitCondition { synchronized(appender) { appender.list.any { it.level == LogbackLevel.ERROR } } }
+            assertFalse(client.ready)
+            assertEquals(0, server.requestCount)
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
+        }
+    }
+
+    @Test
     fun `https endpoints are accepted regardless of origin`() {
         val metadata =
             OidcTestSupport.metadataJson(
@@ -129,8 +177,11 @@ class OidcDiscoveryTest {
         return client
     }
 
-    private fun launchClient(timing: OidcClientTiming): OidcProviderClient {
-        val client = OidcProviderClient(settings(), httpTimeoutMs = 5_000)
+    private fun launchClient(
+        timing: OidcClientTiming,
+        allowInsecureHttp: Boolean = true,
+    ): OidcProviderClient {
+        val client = OidcProviderClient(settings(allowInsecureHttp), httpTimeoutMs = 5_000)
         client.timing = timing
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scopes += scope
@@ -138,7 +189,7 @@ class OidcDiscoveryTest {
         return client
     }
 
-    private fun settings(): OidcClientSettings =
+    private fun settings(allowInsecureHttp: Boolean = true): OidcClientSettings =
         OidcClientSettings(
             issuer = issuer(),
             clientId = CLIENT_ID,
@@ -147,6 +198,7 @@ class OidcDiscoveryTest {
             scopes = listOf("openid"),
             authParams = emptyMap(),
             claimsFrom = OidcClaimsSource.ID_TOKEN,
+            allowInsecureHttp = allowInsecureHttp,
         )
 
     private fun issuer(): String = server.url("/issuer").toString().trimEnd('/')

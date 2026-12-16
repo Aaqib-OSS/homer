@@ -12,6 +12,8 @@ import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.PlainJWT
 import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.Test
@@ -27,7 +29,7 @@ class OidcTokenValidationTest {
     @Test
     fun `valid id token exposes subject and claims`() {
         val validation = validation()
-        val result = validation.validateIdToken(sign(claims()), "nonce-1")
+        val result = runBlocking { validation.validateIdToken(sign(claims()), "nonce-1") }
         assertEquals("user-1", result.sub)
         assertEquals(listOf("admins"), result.claims["groups"])
     }
@@ -35,7 +37,7 @@ class OidcTokenValidationTest {
     @Test
     fun `id token without nonce validates on refresh`() {
         val validation = validation()
-        val result = validation.validateIdToken(sign(claims(nonce = null)), null)
+        val result = runBlocking { validation.validateIdToken(sign(claims(nonce = null)), null) }
         assertEquals("user-1", result.sub)
     }
 
@@ -68,14 +70,14 @@ class OidcTokenValidationTest {
     fun `unsupported advertised id token algorithms fall back to RSA and EC`() {
         val metadata = metadata(idTokenAlgs = listOf("HS256"))
         val validation = OidcTokenValidation(metadata, settings(), staticRetriever(), 60_000)
-        assertEquals("user-1", validation.validateIdToken(sign(claims()), "nonce-1").sub)
+        assertEquals("user-1", runBlocking { validation.validateIdToken(sign(claims()), "nonce-1") }.sub)
     }
 
     @Test
     fun `access token claims are validated and mapped`() {
         val validation = validation()
         val raw = sign(accessClaims(), key = signingKey, kid = KEY_ID)
-        val claims = validation.validateAccessToken(raw)
+        val claims = runBlocking { validation.validateAccessToken(raw) }
         assertEquals("user-1", claims["sub"])
         assertEquals(listOf("staff"), claims["groups"])
     }
@@ -104,6 +106,27 @@ class OidcTokenValidationTest {
     }
 
     @Test
+    fun `a cancellation from the JWKS fetch is not read as a rejection`() {
+        val validation =
+            OidcTokenValidation(
+                metadata(),
+                settings(),
+                ResourceRetriever { throw CancellationException("engine timeout") },
+                60_000,
+            )
+        val caught =
+            runBlocking<Throwable> {
+                try {
+                    validation.validateIdToken(sign(claims()), "nonce-1")
+                    error("expected a cancellation")
+                } catch (e: Throwable) {
+                    e
+                }
+            }
+        assertIs<CancellationException>(caught)
+    }
+
+    @Test
     fun `unknown kid refetches JWKS at most once per rate limit interval`() {
         val server = MockWebServer()
         server.start()
@@ -121,7 +144,7 @@ class OidcTokenValidationTest {
             }
             val metadata = metadata(jwksUri = server.url("/jwks").toString())
             val validation = OidcTokenValidation(metadata, settings(), IdpHttpSender(500).resourceRetriever(), 60_000)
-            assertEquals("user-1", validation.validateIdToken(sign(claims(), kid = KEY_ID), "nonce-1").sub)
+            assertEquals("user-1", runBlocking { validation.validateIdToken(sign(claims(), kid = KEY_ID), "nonce-1") }.sub)
             val unknownKid = sign(claims(), kid = "unknown-kid")
             repeat(3) {
                 assertRejected("invalid ID token") { validation.validateIdToken(unknownKid, "nonce-1") }
@@ -150,7 +173,7 @@ class OidcTokenValidationTest {
             val validation = OidcTokenValidation(metadata, settings(), IdpHttpSender(2000).resourceRetriever(), 60_000)
             val failure =
                 assertIs<IdpUnavailableException>(
-                    kotlin.runCatching { validation.validateIdToken(sign(claims()), "nonce-1") }.exceptionOrNull(),
+                    kotlin.runCatching { runBlocking { validation.validateIdToken(sign(claims()), "nonce-1") } }.exceptionOrNull(),
                 )
             assertEquals("IdP HTTP error", failure.reason)
         } finally {
@@ -234,9 +257,9 @@ class OidcTokenValidationTest {
 
     private fun assertRejected(
         reason: String,
-        block: () -> Unit,
+        block: suspend () -> Unit,
     ) {
-        val failure = assertIs<IdpRejectedException>(kotlin.runCatching(block).exceptionOrNull())
+        val failure = assertIs<IdpRejectedException>(kotlin.runCatching { runBlocking { block() } }.exceptionOrNull())
         assertEquals(reason, failure.reason)
     }
 
