@@ -20,7 +20,7 @@ pluginManagement {
 
 dependencyResolutionManagement {
 
-    // Use Maven Central and the Gradle Plugin Portal for resolving dependencies in the shared build logic (`buildSrc`) project.
+    // The shared build logic (`buildSrc`) resolves from the Maven Central mirror, then Central, then the Gradle Plugin Portal.
     @Suppress("UnstableApiUsage")
     repositories {
         exclusiveContent {

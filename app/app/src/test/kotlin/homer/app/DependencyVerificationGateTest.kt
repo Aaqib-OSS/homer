@@ -216,7 +216,9 @@ class DependencyVerificationGateTest {
         val mirror = """maven("https://maven-central.storage-download.googleapis.com/maven2/")"""
         for (settings in listOf("app/settings.gradle.kts", "app/buildSrc/settings.gradle.kts")) {
             for (block in listOf("pluginManagement {", "dependencyResolutionManagement {")) {
-                val repositories = read(settings).substringAfter(block).substringBefore("\n}")
+                val text = read(settings)
+                assertTrue(block in text, "$settings no longer declares `$block`, so the mirror guard lost its anchor.")
+                val repositories = text.substringAfter(block).substringBefore("\n}")
                 val central = repositories.indexOf("mavenCentral()")
                 assertTrue(
                     repositories.indexOf(mirror) in 0 until central,

@@ -30,7 +30,7 @@ plugins {
 }
 
 dependencyResolutionManagement {
-    // Use Maven Central as the default repository (where Gradle will download dependencies) in all subprojects.
+    // Every subproject resolves from the Maven Central mirror first, with Central itself as the fallback.
     @Suppress("UnstableApiUsage")
     repositories {
         maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }

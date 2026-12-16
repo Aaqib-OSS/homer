@@ -245,7 +245,6 @@ The Gradle dependency, wrapper and user-home entries are no family of it. The fi
 - Bad: the families are an allowlist kept by hand. A family a workflow adds or renames is never pruned until it is listed, so the cache grows as before. The choice errs that way on purpose: an unlisted key is never deleted.
 - Neutral: `gh` cuts a listing at its limit without saying so, so the script refuses to prune when either listing reaches 1,000 entries; a truncated open-PR list would make an open PR look closed.
 
-
 ## Amendment (2026-12-16): both builds resolve through a mirror of Maven Central first
 
 The `429` kept coming back after the 2026-12-02 and 2026-12-03 changes. From 2026-12-03 to 2026-12-16,
@@ -274,5 +273,11 @@ scripts, the mirror applies to every build: CI, the image builds, releases and l
   fail it.
 - Bad: an error from the mirror other than `404` (a `5xx`, a timeout) fails resolution; Gradle does
   not move on to Central after one. A mirror outage fails builds that Central alone would have served.
+- Neutral: the alternatives were weighed. A proxy of our own (Artifactory, a Nexus) is the operated
+  service the Consequences above rule out for the public repository. More caching cannot serve the
+  dependencies a pull request adds, nor the signature checks of a warm cache. A regional third-party
+  mirror trails Central the same way and offers less certain availability. Google's mirror is a full
+  copy of Central behind Google Cloud Storage, which served a cold build's 3,031 downloads with no
+  throttling. Verification makes the choice of host a question of availability, not of trust.
 - Neutral: Gradle keeps module metadata per repository, so the first builds after this change resolve
   their metadata again, from the mirror.
