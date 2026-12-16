@@ -182,7 +182,8 @@ class PathSafetyPropertyTest {
                 if (stopIdx < rel.size - 1) {
                     assertTrue(Files.exists(stopDir.resolve("marker")), "'$parts' the stopping ancestor survives")
                 }
-                for (i in stopIdx + 1 until rel.size) {
+                val firstRemoved = if (stopIdx < rel.size - 1) stopIdx + 1 else 0
+                for (i in firstRemoved until rel.size) {
                     val ancestor = root.resolve(rel.take(i + 1).joinToString("/"))
                     assertFalse(Files.exists(ancestor), "'$parts' level $i was empty and should be removed")
                 }

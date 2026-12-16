@@ -442,7 +442,7 @@ class EvictedWorkspaceCleanupTest {
         @TempDir root: Path,
     ) = runTest {
         val artifacts = workspace(root, "TICKET-1/run1")
-        val cleanup = cleanup(root, FlakyDelete(failures = 0))
+        val cleanup = EvictedWorkspaceCleanup(root, logger, retention)
         Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
         try {
             cleanup.delete(7, artifacts)
