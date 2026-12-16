@@ -180,7 +180,11 @@ class OidcDiscoveryTest {
         client.close()
         val afterClose = server.requestCount
         Thread.sleep(300)
-        assertEquals(afterClose, server.requestCount, "a closed client must send no further discovery request")
+        // A request already in flight at close can still be counted once; a live 20 ms loop sends ~15 more.
+        assertTrue(
+            server.requestCount <= afterClose + 1,
+            "a closed client must send no further discovery request, saw ${server.requestCount - afterClose}",
+        )
     }
 
     @Test
