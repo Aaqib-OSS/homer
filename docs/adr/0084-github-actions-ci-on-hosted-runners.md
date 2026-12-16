@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-14
 deciders: Lukáš Vlk
-amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02, 2026-12-03
+amended: 2026-11-15, 2026-11-20, 2026-11-22, 2026-12-02, 2026-12-03, 2026-12-16
 ---
 
 # ADR-0084: GitHub Actions CI on GitHub-hosted runners, without Artifactory
@@ -245,3 +245,34 @@ The Gradle dependency, wrapper and user-home entries are no family of it. The fi
 - Bad: the families are an allowlist kept by hand. A family a workflow adds or renames is never pruned until it is listed, so the cache grows as before. The choice errs that way on purpose: an unlisted key is never deleted.
 - Neutral: `gh` cuts a listing at its limit without saying so, so the script refuses to prune when either listing reaches 1,000 entries; a truncated open-PR list would make an open PR look closed.
 
+
+## Amendment (2026-12-16): both builds resolve through a mirror of Maven Central first
+
+The `429` kept coming back after the 2026-12-02 and 2026-12-03 changes. From 2026-12-03 to 2026-12-16,
+25 CI and Nightly jobs failed on `Too Many Requests` from Maven Central: 15 by 2026-12-07, one in the week
+after, then 9 in a day, all on the first OIDC pull request, which lost a job to it in 6 of its 7 runs.
+That pull request adds dependencies, and a pull request never writes the cache, so each Gradle job and
+image build fetched them from Maven Central at once. The 30 seconds of retries did not outlast the
+throttle, and signature checks still send requests from a warm cache.
+
+So the fallback the Consequences name is taken. Every repository block of `app/settings.gradle.kts` and
+`app/buildSrc/settings.gradle.kts`, plugins and dependencies alike, lists Google's public mirror of Maven
+Central (`https://maven-central.storage-download.googleapis.com/maven2/`, repository `MavenCentralMirror`)
+before `mavenCentral()`. Central stays as the fallback: the mirror answers `404` for a version it has not
+copied yet, and Gradle then asks the next repository. The Plugin Portal routing of the 2026-12-04
+amendment to [ADR-0115](0115-gradle-dependency-verification.md) is unchanged. Being in the settings
+scripts, the mirror applies to every build: CI, the image builds, releases and local builds.
+`DependencyVerificationGateTest` fails when a block loses it or lists it after Central.
+
+- Good: CI resolves from storage that does not throttle GitHub's runner IPs, including the dependencies a
+  pull request adds and the signature checks of a warm cache.
+- Good: the mirror is no new trust boundary. Dependency verification
+  ([ADR-0115](0115-gradle-dependency-verification.md)) checks every artifact and its signature against
+  the committed metadata and keyring, whichever repository served it.
+- Bad: the mirror trails Central. On 2026-12-16 a version published at 09:53 UTC the day before was
+  copied by 01:54 UTC. A version newer than the last copy comes from Central, where a `429` can still
+  fail it.
+- Bad: an error from the mirror other than `404` (a `5xx`, a timeout) fails resolution; Gradle does
+  not move on to Central after one. A mirror outage fails builds that Central alone would have served.
+- Neutral: Gradle keeps module metadata per repository, so the first builds after this change resolve
+  their metadata again, from the mirror.

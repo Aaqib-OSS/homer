@@ -17,6 +17,8 @@ pluginManagement {
                 includeModule("org.owasp", "dependency-check-gradle")
             }
         }
+        // Google's mirror of Central before Central itself, which rate-limits CI runners (ADR-0084); a 404 falls through.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -31,6 +33,7 @@ dependencyResolutionManagement {
     // Use Maven Central as the default repository (where Gradle will download dependencies) in all subprojects.
     @Suppress("UnstableApiUsage")
     repositories {
+        maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
         mavenCentral()
     }
 }
