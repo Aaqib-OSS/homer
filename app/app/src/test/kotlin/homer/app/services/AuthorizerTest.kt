@@ -70,6 +70,7 @@ class AuthorizerTest {
                 principals =
                     mapOf(
                         "oidc:ghost" to Authorizer.PrincipalGrants(admin = true, grants = emptyList()),
+                        "oidc:alice" to Authorizer.PrincipalGrants(admin = true, grants = emptyList()),
                         "alice" to Authorizer.PrincipalGrants(admin = true, grants = emptyList()),
                     ),
                 agentGrants = emptyMap(),
@@ -79,8 +80,12 @@ class AuthorizerTest {
         assertEquals(held, a.principalGrants("oidc:alice"))
         assertTrue(a.hasAction("oidc:alice", Action.READ, "alpha"))
         assertFalse(a.hasAction("oidc:alice", Action.RUN, "alpha"))
+        assertFalse(a.isAdmin("oidc:alice"))
+        assertEquals(setOf("alpha"), a.readableAgents("oidc:alice"))
         assertNull(a.principalGrants("oidc:ghost"))
         assertFalse(a.hasAction("oidc:ghost", Action.READ, "alpha"))
+        assertFalse(a.isAdmin("oidc:ghost"))
+        assertEquals(emptySet<String>(), a.readableAgents("oidc:ghost"))
         assertTrue(a.isAdmin("alice"))
     }
 
