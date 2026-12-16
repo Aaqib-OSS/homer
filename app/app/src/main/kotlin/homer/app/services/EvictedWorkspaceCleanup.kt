@@ -141,18 +141,25 @@ internal class EvictedWorkspaceCleanup(
         artifactsDir: Path,
     ): Throwable? {
         val workspaceDir = artifactsDir.parent ?: return null
-        return try {
-            deleteContained(workspaceRoot, workspaceDir)
-            null
-        } catch (e: SecurityException) {
-            // A stored path outside the workspace root fails the same way on every attempt (CWE-22).
-            logger.warn("Refused to delete workspace of evicted process {}: {}", evictedId, e.message)
-            null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e
+        val failure =
+            try {
+                deleteContained(workspaceRoot, workspaceDir)
+                null
+            } catch (e: SecurityException) {
+                // A stored path outside the workspace root fails the same way on every attempt (CWE-22).
+                logger.warn("Refused to delete workspace of evicted process {}: {}", evictedId, e.message)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+        if (failure == null) {
+            PathSafety.deleteEmptyAncestorsContained(workspaceRoot, workspaceDir) { relativePath, e ->
+                logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, e::class.simpleName)
+            }
         }
+        return failure
     }
 
     companion object {

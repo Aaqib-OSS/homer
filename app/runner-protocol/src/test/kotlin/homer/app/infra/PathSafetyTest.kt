@@ -377,4 +377,109 @@ class PathSafetyTest {
         val fsRoot = Path.of("/").toAbsolutePath()
         assertFailsWith<SecurityException> { PathSafety.assertSingleFileTarget(fsRoot) }
     }
+
+    @Test
+    fun `deleteEmptyAncestorsContained removes nested empty parents up to the root`(
+        @TempDir root: Path,
+    ) {
+        val projectRoot = Files.createDirectories(root.resolve("ticket/42"))
+        Files.writeString(root.resolve("keep.txt"), "x")
+        projectRoot.toFile().deleteRecursively()
+
+        PathSafety.deleteEmptyAncestorsContained(root, projectRoot)
+
+        assertFalse(Files.exists(root.resolve("ticket")), "empty parent should be removed")
+        assertTrue(Files.exists(root.resolve("keep.txt")), "the workspace root survives")
+    }
+
+    @Test
+    fun `deleteEmptyAncestorsContained stops at a parent holding a sibling directory`(
+        @TempDir root: Path,
+    ) {
+        val projectRoot = Files.createDirectories(root.resolve("ticket/42"))
+        Files.createDirectories(root.resolve("ticket/43"))
+        projectRoot.toFile().deleteRecursively()
+
+        PathSafety.deleteEmptyAncestorsContained(root, projectRoot)
+
+        assertFalse(Files.exists(projectRoot))
+        assertTrue(Files.exists(root.resolve("ticket/43")), "sibling run keeps the parent")
+    }
+
+    @Test
+    fun `deleteEmptyAncestorsContained stops at a parent holding a file`(
+        @TempDir root: Path,
+    ) {
+        val projectRoot = Files.createDirectories(root.resolve("ticket/42"))
+        Files.writeString(root.resolve("ticket/marker"), "x")
+        projectRoot.toFile().deleteRecursively()
+
+        PathSafety.deleteEmptyAncestorsContained(root, projectRoot)
+
+        assertTrue(Files.exists(root.resolve("ticket/marker")), "a file keeps the parent")
+    }
+
+    @Test
+    fun `deleteEmptyAncestorsContained removes nothing for a flat workspace path`(
+        @TempDir root: Path,
+    ) {
+        val projectRoot = Files.createDirectories(root.resolve("42"))
+        Files.writeString(root.resolve("keep.txt"), "x")
+        projectRoot.toFile().deleteRecursively()
+
+        PathSafety.deleteEmptyAncestorsContained(root, projectRoot)
+
+        assertTrue(Files.exists(root.resolve("keep.txt")))
+    }
+
+    @Test
+    fun `deleteEmptyAncestorsContained ignores the root itself and paths outside it`(
+        @TempDir root: Path,
+        @TempDir outside: Path,
+    ) {
+        val outsideDir = Files.createDirectories(outside.resolve("a/b"))
+        Files.writeString(root.resolve("keep.txt"), "x")
+
+        PathSafety.deleteEmptyAncestorsContained(root, root)
+        PathSafety.deleteEmptyAncestorsContained(root, outsideDir)
+
+        assertTrue(Files.exists(root.resolve("keep.txt")), "the root is never removed")
+        assertTrue(Files.exists(outside.resolve("a/b")), "path outside the root is untouched")
+    }
+
+    @Test
+    fun `deleteEmptyAncestorsContained skips a symlink ancestor and leaves its target untouched`(
+        @TempDir root: Path,
+        @TempDir outside: Path,
+    ) {
+        val target = Files.createDirectories(outside.resolve("sub"))
+        val link = Files.createSymbolicLink(root.resolve("ticket"), outside)
+        val projectRoot = link.resolve("42")
+
+        PathSafety.deleteEmptyAncestorsContained(root, projectRoot)
+
+        assertTrue(Files.isSymbolicLink(link), "the symlink ancestor is not removed")
+        assertTrue(Files.exists(target), "the symlink target is untouched")
+    }
+
+    @Test
+    fun `deleteEmptyAncestorsContained reports a refused ancestor without leaking an absolute path`(
+        @TempDir root: Path,
+        @TempDir outside: Path,
+    ) {
+        val outsideDir = Files.createDirectories(outside.resolve("sub"))
+        Files.createSymbolicLink(root.resolve("alias"), outside)
+        val failures = mutableListOf<Pair<String, Throwable>>()
+
+        PathSafety.deleteEmptyAncestorsContained(root, root.resolve("alias/sub/run")) { relative, failure ->
+            failures += relative to failure
+        }
+
+        assertEquals(1, failures.size)
+        val (relative, failure) = failures.single()
+        assertEquals("alias/sub", relative)
+        assertFalse(relative.contains(root.toString()), "the path is root-relative")
+        assertEquals(SecurityException::class, failure::class)
+        assertTrue(Files.exists(outsideDir), "nothing outside the root is removed")
+    }
 }

@@ -4,6 +4,7 @@ import homer.app.executors.RunMessageExpiry
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.PathSafety
 import homer.app.infra.ProcessJobRegistry
 import homer.app.models.NewRunRecord
 import homer.app.models.ProcessInfo
@@ -16,6 +17,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.advanceTimeBy
@@ -820,5 +823,133 @@ class WorkspacePurgeServiceTest {
             verify(exactly = 0) { logger.info(match<String> { it.contains("retained") }, any(), any(), any()) }
             verify(exactly = 1) { logger.info(match<String> { it.contains("Purged workspace") }, any(), any()) }
             projectRoot.toFile().deleteRecursively()
+        }
+
+    private fun serviceWithRoot(root: Path): WorkspacePurgeService =
+        WorkspacePurgeService(processManager, questionsService, root, 16L * 1024 * 1024, logger)
+
+    private fun nestedRun(
+        root: Path,
+        id: Int,
+        parent: String = "TICKET-1",
+    ): Pair<Path, ProcessInfo> {
+        val artifactsDir = root.resolve("$parent/$id/artifacts")
+        Files.createDirectories(artifactsDir)
+        val process =
+            ProcessInfo(
+                id = id,
+                status = ProcessStatus.FINISHED,
+                agentName = "test",
+                purgeAt = now - 1,
+                artifactsDir = artifactsDir,
+            )
+        return artifactsDir to process
+    }
+
+    @Test
+    fun `workspace sweep removes an empty parent folder of a nested workspace`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val (_, process) = nestedRun(root, 40)
+            coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+
+            serviceWithRoot(root).purgeExpired()
+
+            assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent folder should be removed")
+            assertTrue(Files.exists(root), "workspace root survives")
+            root.toFile().deleteRecursively()
+        }
+
+    @Test
+    fun `record sweep removes an empty parent folder of a nested workspace`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val (_, process) = nestedRun(root, 41)
+            coEvery { processManager.getRecordPurgeableProcesses(any(), any()) } returns listOf(process)
+
+            serviceWithRoot(root).purgeExpired()
+
+            assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent folder should be removed")
+            assertTrue(Files.exists(root), "workspace root survives")
+            root.toFile().deleteRecursively()
+        }
+
+    @Test
+    fun `a parent holding a sibling run folder is kept`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val (_, process) = nestedRun(root, 42)
+            val sibling = Files.createDirectories(root.resolve("TICKET-1/43/artifacts"))
+            coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+
+            serviceWithRoot(root).purgeExpired()
+
+            assertFalse(Files.exists(root.resolve("TICKET-1/42")), "purged run is removed")
+            assertTrue(Files.exists(sibling), "sibling run folder is untouched")
+            root.toFile().deleteRecursively()
+        }
+
+    @Test
+    fun `a parent re-populated during cleanup survives and the purge still succeeds`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val (_, process) = nestedRun(root, 44)
+            val parent = root.resolve("TICKET-1")
+            mockkObject(PathSafety)
+            try {
+                every { PathSafety.deleteEmptyAncestorsContained(any(), any(), any()) } answers {
+                    Files.createDirectories(parent.resolve("new-run"))
+                    callOriginal()
+                }
+                coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+
+                serviceWithRoot(root).purgeExpired()
+            } finally {
+                unmockkObject(PathSafety)
+            }
+
+            assertFalse(Files.exists(parent.resolve("44")), "old run is removed")
+            assertTrue(Files.exists(parent.resolve("new-run")), "new run's folder survives")
+            coVerify { processManager.clearArtifactsDir(44) }
+            root.toFile().deleteRecursively()
+        }
+
+    @Test
+    fun `a flat workspace path removes nothing above the run directory`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val artifactsDir = root.resolve("45/artifacts")
+            Files.createDirectories(artifactsDir)
+            val process =
+                ProcessInfo(
+                    id = 45,
+                    status = ProcessStatus.FINISHED,
+                    agentName = "test",
+                    purgeAt = now - 1,
+                    artifactsDir = artifactsDir,
+                )
+            coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+
+            serviceWithRoot(root).purgeExpired()
+
+            assertFalse(Files.exists(root.resolve("45")), "projectRoot is removed")
+            assertTrue(Files.exists(root), "workspace root is untouched")
+            root.toFile().deleteRecursively()
+        }
+
+    @Test
+    fun `a shared fixed workspace gets no ancestor cleanup`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val (artifactsDir, process) = nestedRun(root, 46, parent = "TICKET-1/shared")
+            coEvery { processManager.isArtifactsDirShared(artifactsDir, 46) } returns true
+            coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+            coEvery { processManager.getRecordPurgeableProcesses(any(), any()) } returns listOf(process)
+
+            serviceWithRoot(root).purgeExpired()
+
+            assertTrue(Files.exists(artifactsDir), "shared workspace is kept")
+            assertTrue(Files.exists(root.resolve("TICKET-1/shared")), "no ancestor cleanup on a shared workspace")
+            root.toFile().deleteRecursively()
         }
 }

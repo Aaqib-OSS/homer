@@ -6,6 +6,7 @@ import io.opentelemetry.api.trace.Span
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -26,6 +27,8 @@ class Workspace(
     // Time budget for the end-of-run delete. A constructor seam so a test can inject a
     // spent budget; not a config key (the ADR-0067 CLEAN_TIMEOUT constant pattern).
     private val cleanupTimeout: Duration = CLEANUP_TIMEOUT,
+    // A constructor seam so a test can make a directory disappear mid-creation.
+    private val makeDirectories: (Path) -> Unit = { it.createDirectories() },
 ) {
     var config: WorkspaceConfig
         private set
@@ -44,9 +47,22 @@ class Workspace(
         processSpan.setAttribute("path.root", config.projectRoot.toString())
         processSpan.setAttribute("path.artifacts", config.artifacts.toString())
         processSpan.setAttribute("path.workdir", config.workdir.toString())
-        config.artifacts.createDirectories()
-        config.workdir.createDirectories()
+        createDirectoriesWithRetry(config.artifacts)
+        createDirectoriesWithRetry(config.workdir)
         processSpan.addEvent("Workspace created")
+    }
+
+    // A concurrent workspace purge can rmdir the parent between the parent and child mkdir. See ADR-0048.
+    private fun createDirectoriesWithRetry(dir: Path) {
+        try {
+            makeDirectories(dir)
+        } catch (e: NoSuchFileException) {
+            makeDirectories(dir)
+            processSpan.addEvent(
+                "Workspace create retried",
+                Attributes.of(AttributeKey.stringKey("cause"), e::class.java.simpleName),
+            )
+        }
     }
 
     suspend fun cleanup() {

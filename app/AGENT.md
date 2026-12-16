@@ -2720,7 +2720,7 @@ Homer provides three levels of workspace cleanup:
 | Field              | Deletes          | When                                    | Default |
 |--------------------|------------------|-----------------------------------------|---------|
 | `cleanAfterFinish` | `workdir/` and `.homer/`, unless another still-live run (CREATED/WORKING) references the shared path | Immediately after the process reaches a terminal state, for at most two minutes; what is left is deleted by the `purgeAfter` sweep | `true` |
-| `purgeAfter`       | Entire `projectRoot/` (workdir + artifacts) + the process record (SQLite row), unless `retain` extends it; with a fixed workspace path, the directory is only deleted when the last record referencing it is purged | After specified duration | `5d` |
+| `purgeAfter`       | Entire `projectRoot/` (workdir + artifacts) + the process record (SQLite row), unless `retain` extends it; empty parent folders left behind are removed up to the workspace root; with a fixed workspace path, the directory is only deleted when the last record referencing it is purged | After specified duration | `5d` |
 | `retain`           | record + matching artifact files | until `recordFor` after the run | not set |
 
 **`purgeAfter` format:** `<number><unit>` where unit is:

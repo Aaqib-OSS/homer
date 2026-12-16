@@ -658,7 +658,7 @@ curl "http://localhost:8080/api/v1/artifacts?processId=1&amp;path=report.txt"</c
           <rect class="d-panel" x="96" y="428" width="935" height="102" rx="4" />
           <text class="d-key" x="112" y="452">ON FINISHED · FAILED · KILLED</text>
           <text class="d-row" x="112" y="474">workdir + .homer deleted (cleanAfterFinish) · continuations fire · open questions expire</text>
-          <text class="d-row" x="112" y="492">purgeAfter removes the workspace · record + retained artifacts per retain</text>
+          <text class="d-row" x="112" y="492">purgeAfter removes the workspace and its empty parent folders · record + retained artifacts per retain</text>
           <text class="d-row" x="112" y="514">UNKNOWN (set at startup): questions expire · continuations refire · purgeAfter + retain apply, counted from the restart</text>
         </svg>
         <figcaption>What a run passes through. Everything left of <strong>CREATED</strong> happens before a process
@@ -766,7 +766,8 @@ curl "$HOMER/api/v1/artifacts?processId=12345&amp;path=report.md"</code></pre>
           <p><code>cleanAfterFinish</code> deletes <code>workdir/</code> and the <code>.homer/</code> run tooling
             the moment the run ends, for at most two minutes — a workspace too large to remove in that budget is
             left for the second stage; <code>purgeAfter</code> (default <code>5d</code> — omitting it does not mean
-            "never") later deletes the whole workspace, and the process record with it unless <code>retain</code>
+            "never") later deletes the whole workspace and any parent folders it left empty up to the
+            workspace root, and the process record with it unless <code>retain</code>
             holds the record — and any declared artifacts — back. When runs share a fixed <code>path</code>,
             <code>cleanAfterFinish</code> skips both deletes while another run on that path is still live, so a
             finishing run cannot strip the helper binaries from a sibling.</p>

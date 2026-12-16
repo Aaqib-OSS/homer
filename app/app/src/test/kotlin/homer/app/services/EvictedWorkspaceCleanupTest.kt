@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -404,5 +405,54 @@ class EvictedWorkspaceCleanupTest {
         }
 
         assertEquals(EvictedWorkspaceCleanup.MAX_PENDING, cleanup.pendingCount())
+    }
+
+    @Test
+    fun `an evicted nested workspace removes its empty parent folder`(
+        @TempDir root: Path,
+    ) = runTest {
+        val artifacts = workspace(root, "TICKET-1/run1")
+        val cleanup = cleanup(root, FlakyDelete(failures = 0))
+
+        cleanup.delete(7, artifacts)
+
+        assertFalse(Files.exists(artifacts.parent), "run directory should be gone")
+        assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent should be gone")
+        assertEquals(0, cleanup.pendingCount())
+    }
+
+    @Test
+    fun `a non-empty parent keeps the sibling and still settles the claim as done`(
+        @TempDir root: Path,
+    ) = runTest {
+        val artifacts = workspace(root, "TICKET-1/run1")
+        val sibling = Files.createDirectories(root.resolve("TICKET-1/run2"))
+        val cleanup = cleanup(root, FlakyDelete(failures = 0))
+
+        cleanup.delete(7, artifacts)
+
+        assertTrue(Files.exists(sibling), "sibling run's folder survives")
+        assertEquals(0, cleanup.pendingCount())
+    }
+
+    @Test
+    fun `a failing parent removal is logged and still settles the claim as done`(
+        @TempDir root: Path,
+    ) = runTest {
+        val artifacts = workspace(root, "TICKET-1/run1")
+        val cleanup = cleanup(root, FlakyDelete(failures = 0))
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
+        try {
+            cleanup.delete(7, artifacts)
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        assertFalse(Files.exists(artifacts.parent), "run directory is deleted")
+        assertTrue(Files.exists(root.resolve("TICKET-1")), "parent could not be removed")
+        assertEquals(0, cleanup.pendingCount())
+        verify(exactly = 1) {
+            logger.warn(match<String> { "empty parent" in it }, "TICKET-1", "AccessDeniedException")
+        }
     }
 }
