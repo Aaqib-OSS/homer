@@ -43,7 +43,7 @@ class EvictedWorkspaceCleanupTest {
     private val retention = DefaultProcessRetentionRecords(repository)
 
     /** A delete that fails with an IO error for its first [failures] calls, then deletes for real. */
-    private class FlakyDelete(
+    private inner class FlakyDelete(
         private var failures: Int,
         private val whileDeleting: suspend (Path, Path) -> Unit = { _, _ -> },
     ) {
@@ -56,7 +56,9 @@ class EvictedWorkspaceCleanupTest {
             calls++
             whileDeleting(root, dir)
             if (failures-- > 0) throw IOException("busy")
-            PathSafety.deleteContainedRecursively(root, dir)
+            PathSafety.deleteProjectRootContained(root, dir) { relativePath, e ->
+                logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, e::class.simpleName)
+            }
         }
     }
 

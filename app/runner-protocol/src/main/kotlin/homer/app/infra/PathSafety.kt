@@ -68,6 +68,17 @@ object PathSafety {
         dir.deleteRecursively()
     }
 
+    // Deletes [dir] as a run's projectRoot and then the empty ancestors the delete left: one entry point,
+    // so a new delete path cannot take the recursive delete alone. See ADR-0048 (2026-12-16 amendment).
+    fun deleteProjectRootContained(
+        root: Path,
+        dir: Path,
+        onFailure: (rootRelativePath: String, failure: Throwable) -> Unit = { _, _ -> },
+    ) {
+        deleteContainedRecursively(root, dir)
+        deleteEmptyAncestorsContained(root, dir, onFailure)
+    }
+
     // Removes now-empty ancestors of [dir] below [root] via non-recursive delete; stops at the first
     // non-empty, missing, linked or failing ancestor. See ADR-0047, ADR-0048 (2026-12-16 amendment).
     fun deleteEmptyAncestorsContained(

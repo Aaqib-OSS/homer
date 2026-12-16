@@ -19,8 +19,10 @@ internal class EvictedWorkspaceCleanup(
     private val workspaceRoot: Path,
     private val logger: Logger,
     private val claims: WorkspaceDeleteClaims,
-    private val deleteContained: suspend (root: Path, dir: Path) -> Unit = { root, dir ->
-        PathSafety.deleteContainedRecursively(root, dir)
+    private val deleteProjectRoot: suspend (root: Path, dir: Path) -> Unit = { root, dir ->
+        PathSafety.deleteProjectRootContained(root, dir) { relativePath, e ->
+            logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, e::class.simpleName)
+        }
     },
 ) {
     /** Deletes still waiting for a retry, for tests that pin the bound. */
@@ -143,7 +145,7 @@ internal class EvictedWorkspaceCleanup(
         val workspaceDir = artifactsDir.parent ?: return null
         val failure =
             try {
-                deleteContained(workspaceRoot, workspaceDir)
+                deleteProjectRoot(workspaceRoot, workspaceDir)
                 null
             } catch (e: SecurityException) {
                 // A stored path outside the workspace root fails the same way on every attempt (CWE-22).
@@ -154,11 +156,6 @@ internal class EvictedWorkspaceCleanup(
             } catch (e: Exception) {
                 e
             }
-        if (failure == null) {
-            PathSafety.deleteEmptyAncestorsContained(workspaceRoot, workspaceDir) { relativePath, e ->
-                logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, e::class.simpleName)
-            }
-        }
         return failure
     }
 

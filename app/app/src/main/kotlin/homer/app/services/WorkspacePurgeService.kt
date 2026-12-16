@@ -130,8 +130,7 @@ internal class WorkspacePurgeService(
     }
 
     private fun deleteProjectRoot(projectRoot: Path) {
-        PathSafety.deleteContainedRecursively(workspaceRoot, projectRoot)
-        PathSafety.deleteEmptyAncestorsContained(workspaceRoot, projectRoot, ::logEmptyAncestorFailure)
+        PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, ::logEmptyAncestorFailure)
     }
 
     private fun logEmptyAncestorFailure(

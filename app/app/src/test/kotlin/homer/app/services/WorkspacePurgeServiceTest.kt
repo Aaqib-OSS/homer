@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -911,6 +912,28 @@ class WorkspacePurgeServiceTest {
             assertFalse(Files.exists(parent.resolve("44")), "old run is removed")
             assertTrue(Files.exists(parent.resolve("new-run")), "new run's folder survives")
             coVerify { processManager.clearArtifactsDir(44) }
+            root.toFile().deleteRecursively()
+        }
+
+    @Test
+    fun `a failing parent removal is logged and the purge still succeeds`() =
+        runTest {
+            val root = Files.createTempDirectory("homer-root")
+            val (_, process) = nestedRun(root, 43)
+            coEvery { processManager.getWorkspacePurgeableProcesses(any(), any()) } returns listOf(process)
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
+            try {
+                serviceWithRoot(root).purgeExpired()
+            } finally {
+                Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+            }
+
+            assertFalse(Files.exists(root.resolve("TICKET-1/43")), "purged run is removed")
+            assertTrue(Files.exists(root.resolve("TICKET-1")), "the parent that could not be removed survives")
+            coVerify { processManager.clearArtifactsDir(43) }
+            verify(exactly = 1) {
+                logger.warn(match<String> { "empty parent" in it }, "TICKET-1", "AccessDeniedException")
+            }
             root.toFile().deleteRecursively()
         }
 

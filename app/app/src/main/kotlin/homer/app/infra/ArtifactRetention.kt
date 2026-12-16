@@ -38,7 +38,7 @@ internal object ArtifactRetention {
         val projectRoot = dir.parent ?: return PruneResult(0, false)
         PathSafety.assertContained(workspaceRoot, projectRoot)
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-            deleteProjectRoot(workspaceRoot, projectRoot, onAncestorFailure)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, false)
         }
         // The walk over agent-written structure is bounded and counts directories too (ADR-0047 rule 4).
@@ -48,32 +48,23 @@ internal object ArtifactRetention {
             }
         if (entries.size > policy.maxWalkEntries) {
             // Fail closed: retain nothing and flag the truncation (ADR-0053).
-            deleteProjectRoot(workspaceRoot, projectRoot, onAncestorFailure)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, true)
         }
         // NOFOLLOW and regular files only: a symlink must not pull a host file into the set (ADR-0053).
         val candidates = entries.filter { it.isRegularFile(LinkOption.NOFOLLOW_LINKS) }
         val (kept, truncated) = fitWithin(matchedFiles(dir, candidates, policy.globs), policy.maxBytes)
         if (kept.isEmpty()) {
-            deleteProjectRoot(workspaceRoot, projectRoot, onAncestorFailure)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, truncated)
         }
         deleteSiblings(workspaceRoot, projectRoot, dir)
         beforeDeleteWalk()
         if (!deleteUnkept(dir, kept, policy.maxWalkEntries)) {
-            deleteProjectRoot(workspaceRoot, projectRoot, onAncestorFailure)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, true)
         }
         return PruneResult(kept.size, truncated)
-    }
-
-    private fun deleteProjectRoot(
-        workspaceRoot: Path,
-        projectRoot: Path,
-        onAncestorFailure: (rootRelativePath: String, failure: Throwable) -> Unit,
-    ) {
-        PathSafety.deleteContainedRecursively(workspaceRoot, projectRoot)
-        PathSafety.deleteEmptyAncestorsContained(workspaceRoot, projectRoot, onAncestorFailure)
     }
 
     /** The [candidates] matching [globs] relative to [dir], in declared-glob order, each glob's matches sorted. */

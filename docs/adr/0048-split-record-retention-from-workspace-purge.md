@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-24
 deciders: Lukáš Vlk
-amended: 2026-10-01, 2026-10-06, 2026-10-09, 2026-10-14, 2026-11-20, 2026-11-24
+amended: 2026-10-01, 2026-10-06, 2026-10-09, 2026-10-14, 2026-11-20, 2026-11-24, 2026-12-16
 superseded-by: ADR-0053
 ---
 # ADR-0048: A run's record outlives its workspace

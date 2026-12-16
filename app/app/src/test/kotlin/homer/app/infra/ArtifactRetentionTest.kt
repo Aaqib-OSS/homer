@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -386,5 +387,33 @@ class ArtifactRetentionTest {
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 1, truncated = false), result)
         assertTrue(Files.exists(layout.projectRoot), "kept-files path keeps projectRoot")
         assertTrue(Files.exists(root.resolve("TICKET-1")), "kept-files path keeps the parent")
+    }
+
+    @Test
+    fun `a parent that cannot be removed is reported and never fails the prune`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
+        try {
+            val result =
+                ArtifactRetention.prune(
+                    workspaceRoot = root,
+                    artifactsDir = layout.artifactsDir,
+                    policy = RetentionPolicy(listOf("nothing-matches-*"), Long.MAX_VALUE),
+                    onAncestorFailure = { relativePath, failure -> failures.add(relativePath to failure) },
+                )
+
+            assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = false), result)
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        assertFalse(Files.exists(layout.projectRoot), "project dir should be gone")
+        assertTrue(Files.exists(root.resolve("TICKET-1")), "the parent that could not be removed survives")
+        val reported = failures.single()
+        assertEquals("TICKET-1", reported.first, "the failure names the root-relative path")
+        assertEquals("AccessDeniedException", reported.second::class.simpleName)
     }
 }

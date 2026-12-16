@@ -24,6 +24,7 @@ import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -162,6 +163,18 @@ class WorkspaceTest {
 
         assertTrue(workspace.config.artifacts.exists(), "Artifacts directory should exist after the retry")
         assertTrue(workspace.config.workdir.exists(), "Workdir directory should exist after the retry")
+    }
+
+    @Test
+    fun `create fails when the parent vanishes on every mkdir`() {
+        val workspace =
+            createTestWorkspace(
+                makeDirectories = { dir -> throw NoSuchFileException(dir.toString()) },
+            )
+
+        assertFailsWith<NoSuchFileException> { workspace.create() }
+
+        assertFalse(workspace.config.workdir.exists(), "a workspace whose parent keeps vanishing is not half-created")
     }
 
     // ========== Workspace Cleanup Tests ==========
