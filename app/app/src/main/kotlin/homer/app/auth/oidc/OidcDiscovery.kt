@@ -47,6 +47,13 @@ internal class OidcDiscovery(
         }
     }
 
+    fun stop() {
+        synchronized(this) {
+            job?.cancel()
+            job = null
+        }
+    }
+
     private suspend fun runLoop() {
         var backoffMs = timing().retryInitialMs
         while (currentCoroutineContext().isActive) {

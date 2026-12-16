@@ -1,16 +1,19 @@
 package homer.app.auth.oidc
 
 import com.nimbusds.oauth2.sdk.http.HTTPRequest
+import com.nimbusds.oauth2.sdk.http.HTTPResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -23,6 +26,7 @@ import java.net.URI
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class IdpHttpBoundsTest {
@@ -104,6 +108,7 @@ class IdpHttpBoundsTest {
             repeat(17) {
                 val failure = expectFailure { client.exchangeCode("code", VERIFIER, "nonce") }
                 assertIs<OidcFailure.Unavailable>(failure)
+                assertEquals("IdP timeout", failure.message)
             }
         }
 
@@ -289,6 +294,44 @@ class IdpHttpBoundsTest {
             assertFailsWith<IdpUnavailableException> {
                 sender.sendSuspend(HTTPRequest(HTTPRequest.Method.GET, URI.create("ftp://localhost/x")))
             }
+        }
+
+    @Test
+    fun `a caller's own timeout propagates instead of becoming an IdP timeout`() =
+        runBlocking<Unit> {
+            server.enqueue(respond(200, metadata()))
+            val client = launchClient(server, httpTimeoutMs = 5_000)
+            OidcTestSupport.awaitReady(client)
+            val sender = IdpHttpSender(5_000)
+            try {
+                server.enqueue(stall())
+                assertFailsWith<TimeoutCancellationException> {
+                    withTimeout(100) {
+                        sender.sendSuspend(HTTPRequest(HTTPRequest.Method.GET, URI.create(server.url("/jwks").toString())))
+                    }
+                }
+            } finally {
+                sender.close()
+            }
+            client.close()
+        }
+
+    @Test
+    fun `closing a sender fails every later call and a second close is a no-op`() =
+        runBlocking<Unit> {
+            val sender = IdpHttpSender(1_000)
+            server.enqueue(respond(200, metadata()))
+            val served =
+                sender.sendSuspend(HTTPRequest(HTTPRequest.Method.GET, URI.create(server.url("/jwks").toString())))
+            assertEquals(HTTPResponse.SC_OK, served.statusCode)
+            sender.close()
+            server.enqueue(respond(200, metadata()))
+            val failure =
+                runCatching {
+                    sender.sendSuspend(HTTPRequest(HTTPRequest.Method.GET, URI.create(server.url("/jwks").toString())))
+                }
+            assertNotNull(failure.exceptionOrNull(), "a call on a closed sender must fail")
+            sender.close()
         }
 
     @Test

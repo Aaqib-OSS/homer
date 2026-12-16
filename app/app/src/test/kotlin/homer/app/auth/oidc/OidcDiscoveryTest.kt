@@ -2,6 +2,7 @@ package homer.app.auth.oidc
 
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -171,8 +172,74 @@ class OidcDiscoveryTest {
         assertTrue(client.authorizationUri("state", "nonce", VERIFIER).toString().startsWith("https://idp.example/authorize"))
     }
 
-    private fun startClient(timing: OidcClientTiming): OidcProviderClient {
-        val client = launchClient(timing)
+    @Test
+    fun `closing the client stops the discovery loop`() {
+        server.enqueue(respond(200, metadata()))
+        val client = startClient(OidcClientTiming(retryInitialMs = 20, retryMaxMs = 50, rediscoveryIntervalMs = 20))
+        assertTrue(client.ready)
+        client.close()
+        val afterClose = server.requestCount
+        Thread.sleep(300)
+        assertEquals(afterClose, server.requestCount, "a closed client must send no further discovery request")
+    }
+
+    @Test
+    fun `https issuer with the production gate on becomes ready`() {
+        val tls = startTlsServer()
+        try {
+            val issuer = tls.url("/issuer").toString().trimEnd('/')
+            tls.enqueue(respond(200, OidcTestSupport.metadataJson(issuer = issuer)))
+            val client =
+                startClient(
+                    OidcClientTiming(retryInitialMs = 20, retryMaxMs = 50, rediscoveryIntervalMs = 60_000),
+                    allowInsecureHttp = false,
+                    issuer = issuer,
+                    tls = true,
+                )
+            assertTrue(client.ready)
+            assertTrue(client.authorizationUri("state", "nonce", VERIFIER).toString().startsWith("https://"))
+        } finally {
+            tls.close()
+        }
+    }
+
+    @Test
+    fun `https issuer with the production gate on refuses an http endpoint`() {
+        val tls = startTlsServer()
+        try {
+            val issuer = tls.url("/issuer").toString().trimEnd('/')
+            tls.enqueue(
+                respond(200, OidcTestSupport.metadataJson(issuer = issuer, authorizationEndpoint = "http://other.example/authorize")),
+            )
+            val client =
+                launchClient(
+                    OidcClientTiming(retryInitialMs = 10_000, retryMaxMs = 10_000, rediscoveryIntervalMs = 60_000),
+                    allowInsecureHttp = false,
+                    issuer = issuer,
+                    tls = true,
+                )
+            OidcTestSupport.awaitCondition { tls.requestCount >= 1 }
+            Thread.sleep(150)
+            assertFalse(client.ready)
+        } finally {
+            tls.close()
+        }
+    }
+
+    private fun startTlsServer(): MockWebServer {
+        val tls = MockWebServer()
+        tls.useHttps(OidcTestSupport.idpTlsContext().socketFactory)
+        tls.start()
+        return tls
+    }
+
+    private fun startClient(
+        timing: OidcClientTiming,
+        allowInsecureHttp: Boolean = true,
+        issuer: String = issuer(),
+        tls: Boolean = false,
+    ): OidcProviderClient {
+        val client = launchClient(timing, allowInsecureHttp, issuer, tls)
         runBlocking { OidcTestSupport.awaitReady(client) }
         return client
     }
@@ -180,8 +247,16 @@ class OidcDiscoveryTest {
     private fun launchClient(
         timing: OidcClientTiming,
         allowInsecureHttp: Boolean = true,
+        issuer: String = issuer(),
+        tls: Boolean = false,
     ): OidcProviderClient {
-        val client = OidcProviderClient(settings(allowInsecureHttp), httpTimeoutMs = 5_000)
+        val engine =
+            if (tls) {
+                CIO.create { https { trustManager = OidcTestSupport.idpTrustManager() } }
+            } else {
+                CIO.create()
+            }
+        val client = OidcProviderClient(settings(allowInsecureHttp, issuer), httpTimeoutMs = 5_000, httpClientEngine = engine)
         client.timing = timing
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scopes += scope
@@ -189,9 +264,12 @@ class OidcDiscoveryTest {
         return client
     }
 
-    private fun settings(allowInsecureHttp: Boolean = true): OidcClientSettings =
+    private fun settings(
+        allowInsecureHttp: Boolean = true,
+        issuer: String = issuer(),
+    ): OidcClientSettings =
         OidcClientSettings(
-            issuer = issuer(),
+            issuer = issuer,
             clientId = CLIENT_ID,
             clientSecret = "secret",
             redirectUri = "http://localhost/callback",

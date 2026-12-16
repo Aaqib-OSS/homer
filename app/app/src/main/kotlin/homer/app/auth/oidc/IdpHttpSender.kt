@@ -10,6 +10,7 @@ import com.nimbusds.oauth2.sdk.http.ReadOnlyHTTPResponse
 import homer.app.infra.BoundedHttp
 import homer.app.infra.coRunCatching
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
@@ -58,11 +59,12 @@ internal class IdpRejectedException(
  */
 internal class IdpHttpSender(
     private val timeoutMs: Int,
+    engine: HttpClientEngine = CIO.create(),
 ) : HTTPRequestSender,
     AutoCloseable {
     private val permits = Semaphore(MAX_CONCURRENT_IDP_CALLS)
 
-    private val http: HttpClient = BoundedHttp.client(CIO.create(), timeoutMs.toLong())
+    private val http: HttpClient = BoundedHttp.client(engine, timeoutMs.toLong())
 
     override fun close() {
         http.close()

@@ -17,6 +17,7 @@ import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 
 internal data class ValidatedIdToken(
@@ -34,6 +35,7 @@ internal class OidcTokenValidation(
     retriever: ResourceRetriever,
     jwksRateLimitMs: Long,
 ) {
+    private val jwksGate = Semaphore(MAX_CONCURRENT_JWKS_LOOKUPS)
     private val allowedAlgorithms = allowedAlgorithms(metadata)
     private val jwkSource = buildJwkSource(metadata, retriever, jwksRateLimitMs)
     private val idTokenValidator =
@@ -49,42 +51,54 @@ internal class OidcTokenValidation(
             setJWTClaimsSetVerifier(accessTokenClaimsVerifier(metadata, settings))
         }
 
-    // Nimbus's validators are synchronous and block on the JWKS fetch, so they run on the IO
-    // dispatcher — the caller's event loop or worker never parks (ADR-0120).
+    // Nimbus's validators are synchronous, block on the JWKS fetch and run on the IO dispatcher
+    // (ADR-0120); the gate keeps a cold-cache burst from parking one IO thread per validation (CWE-400).
     suspend fun validateIdToken(
         rawIdToken: String,
         expectedNonce: String?,
-    ): ValidatedIdToken =
-        withContext(Dispatchers.IO) {
-            try {
-                val claimsSet = idTokenValidator.validate(JWTParser.parse(rawIdToken), expectedNonce?.let(::Nonce))
-                val claims = LinkedHashMap(claimsSet.toJSONObject())
-                requireAuthorizedParty(claims)
-                val sub = claimsSet.getSubject()?.value ?: throw IdpRejectedException("missing subject")
-                ValidatedIdToken(sub, claims)
-            } catch (e: IdpCallException) {
-                throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                throw IdpRejectedException("invalid ID token")
+    ): ValidatedIdToken {
+        jwksGate.acquire()
+        try {
+            return withContext(Dispatchers.IO) {
+                try {
+                    val claimsSet = idTokenValidator.validate(JWTParser.parse(rawIdToken), expectedNonce?.let(::Nonce))
+                    val claims = LinkedHashMap(claimsSet.toJSONObject())
+                    requireAuthorizedParty(claims)
+                    val sub = claimsSet.getSubject()?.value ?: throw IdpRejectedException("missing subject")
+                    ValidatedIdToken(sub, claims)
+                } catch (e: IdpCallException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    throw IdpRejectedException("invalid ID token")
+                }
             }
+        } finally {
+            jwksGate.release()
         }
+    }
 
-    suspend fun validateAccessToken(rawAccessToken: String): Map<String, Any?> =
-        withContext(Dispatchers.IO) {
-            try {
-                val jwt = JWTParser.parse(rawAccessToken)
-                if (jwt !is SignedJWT) throw IdpRejectedException("invalid access token")
-                LinkedHashMap(accessTokenProcessor.process(jwt, null).toJSONObject())
-            } catch (e: IdpCallException) {
-                throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                throw IdpRejectedException("invalid access token")
+    suspend fun validateAccessToken(rawAccessToken: String): Map<String, Any?> {
+        jwksGate.acquire()
+        try {
+            return withContext(Dispatchers.IO) {
+                try {
+                    val jwt = JWTParser.parse(rawAccessToken)
+                    if (jwt !is SignedJWT) throw IdpRejectedException("invalid access token")
+                    LinkedHashMap(accessTokenProcessor.process(jwt, null).toJSONObject())
+                } catch (e: IdpCallException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    throw IdpRejectedException("invalid access token")
+                }
             }
+        } finally {
+            jwksGate.release()
         }
+    }
 
     private fun requireAuthorizedParty(claims: Map<String, Any?>) {
         val azp = claims["azp"]
@@ -136,3 +150,9 @@ internal class OidcTokenValidation(
         }
     }
 }
+
+/**
+ * The handful of Nimbus validations that may block on a JWKS fetch at once (CWE-400): every one
+ * beyond them suspends at the gate instead of parking another IO dispatcher thread.
+ */
+internal const val MAX_CONCURRENT_JWKS_LOOKUPS = 4

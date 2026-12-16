@@ -13,14 +13,27 @@ import com.nimbusds.jwt.PlainJWT
 import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class OidcTokenValidationTest {
     private val signingKey: RSAKey = RSAKeyGenerator(2048).keyID(KEY_ID).generate()
@@ -151,6 +164,56 @@ class OidcTokenValidationTest {
             }
             assertEquals(2, server.requestCount)
         } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `a cold jwks burst parks at most the gated number of dispatcher threads`() {
+        val server = MockWebServer()
+        server.start()
+        val jwksReached = CountDownLatch(1)
+        val releaseJwks = CountDownLatch(1)
+        try {
+            val jwksBody = JWKSet(signingKey.toPublicJWK()).toString()
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        jwksReached.countDown()
+                        assertTrue(releaseJwks.await(10, TimeUnit.SECONDS), "the stalled JWKS fetch was never released")
+                        return MockResponse
+                            .Builder()
+                            .code(200)
+                            .addHeader("Content-Type", "application/json")
+                            .body(jwksBody)
+                            .build()
+                    }
+                }
+            val metadata = metadata(jwksUri = server.url("/jwks").toString())
+            val validation = OidcTokenValidation(metadata, settings(), IdpHttpSender(10_000).resourceRetriever(), 60_000)
+            val results =
+                runBlocking {
+                    val validations =
+                        (1..24 * MAX_CONCURRENT_JWKS_LOOKUPS).map {
+                            async(Dispatchers.Default) {
+                                runCatching { validation.validateIdToken(sign(claims(), kid = KEY_ID), "nonce-1") }
+                            }
+                        }
+                    assertTrue(jwksReached.await(5, TimeUnit.SECONDS), "the burst never reached the JWKS fetch")
+                    delay(500)
+                    try {
+                        withTimeout(2_000) { withContext(Dispatchers.IO) { true } }
+                    } catch (e: TimeoutCancellationException) {
+                        fail(
+                            "a cold burst parked the whole IO dispatcher, expected at most $MAX_CONCURRENT_JWKS_LOOKUPS validations past the gate",
+                        )
+                    }
+                    releaseJwks.countDown()
+                    validations.awaitAll()
+                }
+            results.forEach { result -> assertEquals("user-1", result.getOrThrow().sub) }
+        } finally {
+            releaseJwks.countDown()
             server.close()
         }
     }

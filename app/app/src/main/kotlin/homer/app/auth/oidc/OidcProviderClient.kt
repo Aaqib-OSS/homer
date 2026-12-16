@@ -28,6 +28,8 @@ import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import com.nimbusds.openid.connect.sdk.token.OIDCTokens
 import homer.app.infra.coRunCatching
 import homer.app.models.redactSecret
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CoroutineScope
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -86,10 +88,11 @@ internal val oidcClientLogger: Logger = LoggerFactory.getLogger(OidcProviderClie
 internal class OidcProviderClient(
     private val settings: OidcClientSettings,
     httpTimeoutMs: Int = DEFAULT_HTTP_TIMEOUT_MS,
+    httpClientEngine: HttpClientEngine = CIO.create(),
 ) : AutoCloseable {
     internal var timing: OidcClientTiming = OidcClientTiming()
 
-    private val sender = IdpHttpSender(httpTimeoutMs)
+    private val sender = IdpHttpSender(httpTimeoutMs, httpClientEngine)
     private val discovery = OidcDiscovery(settings, sender, { timing }, oidcClientLogger)
     private val validationLock = Any()
 
@@ -103,6 +106,7 @@ internal class OidcProviderClient(
     val ready: Boolean get() = discovery.ready
 
     override fun close() {
+        discovery.stop()
         sender.close()
     }
 
