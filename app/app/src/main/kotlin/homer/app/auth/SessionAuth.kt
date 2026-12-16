@@ -39,6 +39,12 @@ data class HomerSession(
 const val SESSION_PRINCIPAL_PREFIX = "session:"
 
 /**
+ * Prefix on the [UserIdPrincipal] name of an OIDC cookie login, so guards (CSRF) tell it from bearer/HMAC.
+ * Reserved: OIDC principals never resolve through `Authorizer.principals`. See ADR-0016, ADR-0120.
+ */
+const val OIDC_PRINCIPAL_PREFIX = "oidc:"
+
+/**
  * `SessionTransportTransformer` that signs with `currentKey` and accepts `currentKey` or `previousKey` (Ktor's MAC
  * transformer is single-key). Rotation: set `sessionSecretPrevious` to the old and `sessionSecret` to the new,
  * deploy, wait `sessionTtlMin`, drop the previous. See ADR-0011.

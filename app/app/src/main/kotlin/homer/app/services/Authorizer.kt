@@ -15,16 +15,25 @@ class Authorizer(
     private val principals: Map<String, PrincipalGrants>,
     private val agentGrants: Map<String, List<Grant>>,
     private val enabled: Boolean,
+    private val oidcGrants: (String) -> PrincipalGrants? = { null },
 ) {
     data class PrincipalGrants(
         val admin: Boolean,
         val grants: List<Grant>,
     )
 
-    /** The admin flag and grants [principal] holds; null for a name no auth scheme configures. */
-    fun principalGrants(principal: String): PrincipalGrants? = principals[principal]
+    /** OIDC names resolve only through [oidcGrants], never through the configured `principals` map (ADR-0120). */
+    private fun lookup(principal: String?): PrincipalGrants? =
+        when {
+            principal == null -> null
+            principal.startsWith(OIDC_PRINCIPAL_PREFIX) -> oidcGrants(principal.removePrefix(OIDC_PRINCIPAL_PREFIX))
+            else -> principals[principal]
+        }
 
-    fun isAdmin(principal: String?): Boolean = !enabled || principals[principal]?.admin == true
+    /** The admin flag and grants [principal] holds; null for a name no auth scheme configures. */
+    fun principalGrants(principal: String): PrincipalGrants? = lookup(principal)
+
+    fun isAdmin(principal: String?): Boolean = !enabled || lookup(principal)?.admin == true
 
     fun hasAction(
         principal: String?,
@@ -32,15 +41,15 @@ class Authorizer(
         agentName: String,
     ): Boolean {
         if (!enabled) return true
-        val p = principals[principal] ?: return false
+        val p = lookup(principal) ?: return false
         if (p.admin) return true
         return p.grants.any { it.matches(agentName, action) }
     }
 
     /** READ-granted agent-name patterns for [principal]; null = admin (no filter). */
     fun readableAgents(principal: String?): Set<String>? {
-        if (!enabled || principals[principal]?.admin == true) return null
-        val p = principals[principal] ?: return emptySet()
+        if (!enabled || lookup(principal)?.admin == true) return null
+        val p = lookup(principal) ?: return emptySet()
         return p.grants
             .filter { Action.READ in it.actions }
             .flatMap { it.agents }
@@ -100,7 +109,12 @@ class Authorizer(
     ): Boolean = canSee(principal, owner, agentName) && hasAction(principal, Action.RUN, agentName)
 
     companion object {
-        fun from(config: AppConfig): Authorizer {
+        private const val OIDC_PRINCIPAL_PREFIX = "oidc:"
+
+        fun from(
+            config: AppConfig,
+            oidcGrants: (String) -> PrincipalGrants? = { null },
+        ): Authorizer {
             val schemes = flattenAuthSchemes(config.server.apiAuth)
             val enabled = schemes.isNotEmpty()
             val map = HashMap<String, PrincipalGrants>()
@@ -128,7 +142,7 @@ class Authorizer(
                     else -> {}
                 }
             }
-            return Authorizer(map, config.server.agentGrants, enabled)
+            return Authorizer(map, config.server.agentGrants, enabled, oidcGrants)
         }
     }
 }

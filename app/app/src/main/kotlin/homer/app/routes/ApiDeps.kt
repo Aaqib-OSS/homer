@@ -1,5 +1,6 @@
 package homer.app.routes
 
+import homer.app.auth.oidc.OidcRouteWiring
 import homer.app.executors.ParallelRunsManager
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
@@ -88,4 +89,5 @@ internal data class ApiDeps(
     val passwordScheme: AuthConfig.Password?,
     val bearerScheme: AuthConfig.Bearer?,
     val passwordVerifier: PasswordVerifier,
+    val oidc: OidcRouteWiring? = null,
 )

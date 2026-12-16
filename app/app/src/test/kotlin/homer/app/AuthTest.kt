@@ -225,6 +225,7 @@ class AuthTest {
                 mockk<ApiDeps>(relaxed = true) {
                     every { isDraining } returns AtomicBoolean(false)
                     every { passwordScheme } returns null
+                    every { oidc } returns null
                 }
             application {
                 installAuthApp(allTokens)

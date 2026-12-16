@@ -1,5 +1,6 @@
 package homer.app.routes
 
+import homer.app.auth.oidc.OidcRouteWiring
 import homer.app.executors.ParallelRunsManager
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
@@ -139,10 +140,12 @@ internal data class QuestionRouteDeps(
     val dispatchRecordService: DispatchRecordService,
 )
 
-/** What `UnsecuredRoutes.kt` needs: the drain flag and the password verifier the session handshake uses. */
+/** What `UnsecuredRoutes.kt` needs: the drain flag, the password verifier and the optional OIDC wiring. */
 internal data class UnsecuredDeps(
     val isDraining: AtomicBoolean,
     val passwordVerifier: PasswordVerifier,
+    val corsAllowedOrigins: List<String> = emptyList(),
+    val oidc: OidcRouteWiring? = null,
 )
 
 internal fun ApiDeps.callbackDeps(): CallbackDeps =
@@ -252,4 +255,6 @@ internal fun ApiDeps.unsecuredDeps(): UnsecuredDeps =
     UnsecuredDeps(
         isDraining = isDraining,
         passwordVerifier = passwordVerifier,
+        corsAllowedOrigins = if (oidc != null) config.server.corsAllowedOrigins else emptyList(),
+        oidc = oidc,
     )

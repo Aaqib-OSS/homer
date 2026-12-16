@@ -190,6 +190,7 @@ internal fun Application.configureRateLimiting(
             rateLimiter { _, key -> globalRateLimiter(key, config, runnerLimits) }
         }
         registerLoginLimiter(config)
+        registerOidcLoginLimiter()
         registerPerCallerLimiter(config)
     }
 }
@@ -234,6 +235,14 @@ private fun RateLimitConfig.registerLoginLimiter(config: AppConfig) {
             limit = config.server.loginRateLimit.limit,
             refillPeriod = config.server.loginRateLimit.refillPeriod.seconds,
         )
+        requestKey { call -> call.request.local.remoteHost }
+    }
+}
+
+// OIDC login and callback share one per-IP limiter: a constant 60 per 60 s, never a config key (ADR-0014, ADR-0120).
+private fun RateLimitConfig.registerOidcLoginLimiter() {
+    register(RateLimitName("oidc-login")) {
+        rateLimiter(limit = 60, refillPeriod = 60.seconds)
         requestKey { call -> call.request.local.remoteHost }
     }
 }

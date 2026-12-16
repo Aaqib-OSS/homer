@@ -2,6 +2,10 @@ package homer.app.routes
 
 import homer.app.auth.HomerSession
 import homer.app.auth.bearerCredential
+import homer.app.auth.oidc.OidcRouteWiring
+import homer.app.auth.oidc.handleOidcCallback
+import homer.app.auth.oidc.handleOidcLogin
+import homer.app.auth.oidc.openOidcSession
 import homer.app.auth.principalFor
 import homer.app.infra.PasswordVerifier
 import homer.app.models.AuthConfig
@@ -43,8 +47,29 @@ internal fun Route.apiV1UnsecuredRoutes(deps: ApiDeps) {
         sessionAuthRoutes(deps.unsecuredDeps(), passwordScheme)
     }
     val bearerScheme = deps.bearerScheme
-    if (passwordScheme != null || bearerScheme != null) {
-        meRoute(deps.authorizer, passwordScheme, bearerScheme)
+    val oidc = deps.oidc
+    if (oidc != null) {
+        oidcAuthRoutes(deps.unsecuredDeps(), oidc)
+    }
+    if (passwordScheme != null || bearerScheme != null || oidc != null) {
+        meRoute(deps.authorizer, passwordScheme, bearerScheme, oidc)
+    }
+}
+
+/** `GET /api/v1/auth/oidc/login` and `/callback`: the browser OIDC handshake, limiter-guarded per caller. */
+private fun Route.oidcAuthRoutes(
+    deps: UnsecuredDeps,
+    oidc: OidcRouteWiring,
+) {
+    route("/api/v1/auth/oidc") {
+        rateLimit(RateLimitName("oidc-login")) {
+            get("/login") {
+                handleOidcLogin(call, oidc, deps.corsAllowedOrigins)
+            }
+            get("/callback") {
+                handleOidcCallback(call, oidc, deps.corsAllowedOrigins)
+            }
+        }
     }
 }
 
@@ -113,15 +138,33 @@ private fun Route.meRoute(
     authorizer: Authorizer,
     passwordScheme: AuthConfig.Password?,
     bearerScheme: AuthConfig.Bearer?,
+    oidc: OidcRouteWiring?,
 ) {
     get("/api/v1/auth/me") {
         val credential = bearerCredential(call.request.headers[HttpHeaders.Authorization])
         when {
             bearerScheme != null && credential != null -> call.respondBearerMe(authorizer, bearerScheme, credential)
+            oidc != null && call.request.cookies[oidc.settings.cookieName] != null -> call.respondOidcMe(oidc)
             passwordScheme != null -> call.respondSessionMe(passwordScheme)
+            oidc != null -> call.respondOidcMe(oidc)
             else -> call.respond(HttpStatusCode.Unauthorized)
         }
     }
+}
+
+/** The `/me` answer for the OIDC session cookie: its directory grants, or `401` when absent, expired or unmatched. */
+private suspend fun ApplicationCall.respondOidcMe(oidc: OidcRouteWiring) {
+    val payload = openOidcSession(request.cookies[oidc.settings.cookieName], oidc.codec, oidc.clock)
+    if (payload == null) {
+        respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))
+        return
+    }
+    val held = oidc.directory.grantsFor(payload.principal)
+    if (held == null) {
+        respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))
+        return
+    }
+    respond(MeResponse(username = payload.principal, role = if (held.admin) "admin" else null, grants = held.grants))
 }
 
 /** The `/me` answer for [credential]: `401` with no body, as every secured route does, unless a token of [scheme]. */

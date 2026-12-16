@@ -1,6 +1,10 @@
 package homer.app
 
 import homer.app.auth.CsrfProtection
+import homer.app.auth.oidc.OidcAuthorityDirectory
+import homer.app.auth.oidc.OidcSettings
+import homer.app.auth.oidc.OidcSettingsRef
+import homer.app.auth.oidc.buildOidcRouteWiring
 import homer.app.config.applyLogLevelOverrides
 import homer.app.di.bootModules
 import homer.app.exceptions.ConfigurationException
@@ -229,12 +233,15 @@ private fun Application.configureRouting(
     }
 }
 
-fun Application.configureServer(config: AppConfig) {
+internal fun Application.configureServer(
+    config: AppConfig,
+    oidc: OidcSettings? = null,
+) {
     // `isDraining` is JVM-global and never cleared on exit, so reset it here: a second application in the same
     // JVM would otherwise start draining (`/readyz` 503, runs refused). See ADR-0102.
     isDraining.set(false)
     validateStartupConfig(config)
-    installKoin(config)
+    installKoin(config, oidc)
     installHttpPlugins(config)
     val databaseService = migrateDatabase(config)
 
@@ -244,12 +251,13 @@ fun Application.configureServer(config: AppConfig) {
 
     val drainTimeout = config.server.shutdownDrainSec.seconds
     val background = BackgroundServices(this)
+    val oidcWiring = oidc?.let { buildOidcRouteWiring(it, background.applicationScope, get<OidcAuthorityDirectory>()) }
     subscribeShutdownDrain(databaseService, background, drainTimeout)
     startBackgroundWork(databaseService, background)
 
     val schemes = flattenAuthSchemes(config.server.apiAuth)
     val passwordVerifier = get<PasswordVerifier>()
-    val authSetup = configureAuth(schemes, passwordVerifier)
+    val authSetup = configureAuth(schemes, passwordVerifier, oidcWiring)
 
     warnIfUnsecured(config)
 
@@ -286,13 +294,17 @@ private fun validateStartupConfig(config: AppConfig) {
  * the whole graph: every module that owns definitions is named there once, and `KoinGraphTest`
  * verifies the same list, so the test cannot be left behind when a module is added.
  */
-private fun Application.installKoin(config: AppConfig) {
+private fun Application.installKoin(
+    config: AppConfig,
+    oidc: OidcSettings?,
+) {
     install(Koin) {
         // slf4jLogger() - Optional logger
         modules(
             // Config module - provide AppConfig as singleton
             module {
                 single { config }
+                single { OidcSettingsRef(oidc) }
             },
             // Application modules
             *bootModules.toTypedArray(),
@@ -496,4 +508,5 @@ private fun Application.apiDeps(
         passwordScheme = authSetup.passwordScheme,
         bearerScheme = authSetup.bearerScheme,
         passwordVerifier = passwordVerifier,
+        oidc = authSetup.oidc,
     )

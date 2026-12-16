@@ -20,6 +20,10 @@ internal enum class OidcCookiePurpose(
 
 internal const val MAX_COOKIE_BYTES = 4096
 
+internal class OidcCookieTooLargeException(
+    val size: Int,
+) : IllegalStateException("OIDC cookie exceeds $MAX_COOKIE_BYTES bytes.")
+
 private const val VERSION: Byte = 0x01
 private const val NONCE_BYTES = 12
 private const val TAG_BITS = 128
@@ -61,7 +65,7 @@ internal class OidcCookieCodec(
             Base64.getUrlEncoder().withoutPadding().encodeToString(
                 byteArrayOf(VERSION) + nonce + encrypt(currentKeys[purpose], nonce, plaintext),
             )
-        check(token.length <= MAX_COOKIE_BYTES) { "OIDC cookie exceeds $MAX_COOKIE_BYTES bytes." }
+        if (token.length > MAX_COOKIE_BYTES) throw OidcCookieTooLargeException(token.length)
         return token
     }
 
