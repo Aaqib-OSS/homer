@@ -5,7 +5,6 @@ import homer.app.services.persistence.OidcAuthorityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
@@ -48,19 +47,51 @@ internal class OidcAuthorityDirectory(
     suspend fun confirm(
         principal: String,
         claimValues: Map<String, Set<String>>,
-    ): Boolean =
-        withTimeoutOrNull(LOCK_WAIT_MS) {
-            // Held across the write so capacity, memory and row stay atomic; the wait is bounded (ADR-0120).
-            mutex.withLock { confirmLocked(principal, claimValues) }
-        } ?: false
+    ): Boolean {
+        val current = settings() ?: return false
+        val now = clock.millis()
+        // The table write enforces the capacity cap inside its own transaction, so no lock is held across it
+        // (SQLite rule 3); memory mirrors only what the table accepted.
+        if (!writeConfirmed(principal, claimValues, now, current)) {
+            logger.warn("OIDC authority write failed for principal '{}'; refusing confirmation", principal)
+            return false
+        }
+        mutex.withLock {
+            purgeLapsed(current)
+            entries[principal] = Entry(claimValues, now)
+        }
+        return true
+    }
 
-    suspend fun remove(principal: String) {
-        val locked =
-            withTimeoutOrNull(LOCK_WAIT_MS) {
-                mutex.withLock { removeLocked(principal) }
+    /** Revokes [principal]: drops the memory entry and deletes the persisted row; false when the delete failed. */
+    suspend fun remove(principal: String): Boolean {
+        val staleAt = clock.millis()
+        mutex.withLock { entries.remove(principal) }
+        // The delete takes no directory lock (SQLite rule 3); a confirm that wrote before this delete ran is
+        // dropped by the re-check, so memory never grants a row this revocation removed.
+        val deleted =
+            try {
+                repository.delete(principal)
                 true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
             }
-        if (locked == null) entries.remove(principal)
+        mutex.withLock { entries.entries.removeIf { it.key == principal && it.value.confirmedAt <= staleAt } }
+        if (!deleted) {
+            logger.warn(
+                "OIDC authority revoke for principal '{}' did not persist; the row restores the grant at the next restart",
+                principal,
+            )
+        }
+        return deleted
+    }
+
+    /** Deletes the persisted rows lapsed past `sessionMaxAgeMin` and returns how many; 0 when [settings] are absent. */
+    suspend fun pruneLapsed(): Int {
+        val current = settings() ?: return 0
+        return repository.deleteConfirmedBefore(cutoffFor(current, clock.millis()))
     }
 
     /** Grants for [principal] under the current settings; null when absent, lapsed, denied or settings are absent. */
@@ -84,43 +115,19 @@ internal class OidcAuthorityDirectory(
         }
     }
 
-    private suspend fun confirmLocked(
-        principal: String,
-        claimValues: Map<String, Set<String>>,
-    ): Boolean {
-        val current = settings() ?: return false
-        purgeLapsed(current)
-        if (!entries.containsKey(principal) && entries.size >= MAX_OIDC_PRINCIPALS) return false
-        val now = clock.millis()
-        if (!writeConfirmed(principal, claimValues, now)) {
-            logger.warn("OIDC authority write failed for principal '{}'; refusing confirmation", principal)
-            return false
-        }
-        entries[principal] = Entry(claimValues, now)
-        return true
-    }
-
     private suspend fun writeConfirmed(
         principal: String,
         claimValues: Map<String, Set<String>>,
         confirmedAt: Long,
+        current: OidcSettings,
     ): Boolean =
         try {
-            repository.upsert(principal, claimValues, confirmedAt)
-            true
+            repository.upsert(principal, claimValues, confirmedAt, MAX_OIDC_PRINCIPALS, cutoffFor(current, confirmedAt))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             false
         }
-
-    private suspend fun removeLocked(principal: String) {
-        try {
-            repository.delete(principal)
-        } finally {
-            entries.remove(principal)
-        }
-    }
 
     private fun loadableEntry(
         principal: String,
@@ -157,8 +164,6 @@ internal class OidcAuthorityDirectory(
     ): Long = now - current.sessionMaxAgeMin.toLong() * MINUTE_MS
 
     private companion object {
-        // Above the 5 s SQLite busy timeout, so a contended write can finish while the wait stays bounded.
-        private const val LOCK_WAIT_MS = 15_000L
         private const val MINUTE_MS = 60_000L
         private val logger = LoggerFactory.getLogger(OidcAuthorityDirectory::class.java)
     }

@@ -78,9 +78,10 @@ See ADR-0020.
   until the settled-row prune deletes their settled dispatch once its
   `createdAt` passes `server.dispatch.settledRetentionSec` (schema v26).
   `ContinuationRepository` owns the `continuations` table (schema v3).
-  Both tables share the claim-CAS / fire / sweep columns and statements through
-  `FiredRecordTable` / `FiredRecords`: PENDING cap, claim, expiry predicate, list
-  page and settled prune. `HookRepository` owns the `pending_hooks` table (schema v31), the same
+  The two tables share the claim-CAS / fire / sweep columns (`FiredRecordTable`),
+  and `FiredRecords` holds the statements both repositories run on them: the
+  PENDING cap, the claim, the expiry predicate, the list page and the settled
+  prune. `HookRepository` owns the `pending_hooks` table (schema v31), the same
   family: it takes the claim CAS, the PENDING cap and the settled prune from
   `FiredRecords`, but its rows are written by `ProcessRepository`'s status
   transactions through the free `insertPendingHooksTx`, so recording needs no
@@ -105,10 +106,10 @@ See ADR-0020.
   *read* is the service's in-memory flag, so the console's health poll costs no
   database work. A key/value row needs no DDL, so neither key has a
   schema-version row of its own; `writeMaintenanceMode` upserts (UPDATE, then
-  INSERT if none matched).
+  INSERT when it matched no row) rather than assuming the boot read created it.
 - **`ProcessJobRegistry`** — `ConcurrentHashMap<Int, Job>` of live cancellation
   handles; the one piece of process state that can't be persisted. Empty on
-  boot (its coroutines are gone).
+  boot (the coroutines it referred to are gone).
 - **`StartupReconciliation`** — runs once before traffic: marks interrupted
   `CREATED`/`WORKING` processes `UNKNOWN`, expires their OPEN non-dispatch-bound
   questions, marks every `QUEUED` run message of a run no longer
@@ -202,7 +203,8 @@ so a fresh database would carry one an upgraded one lacks (`SchemaEquivalenceTes
 
 ### Schema constraints
 
-Constraints the row's ADR does not state.
+The constraints an editor can break without noticing, and that the row's ADR does
+not state.
 
 - **An index is declared by hand.** `SchemaUtils.create` only indexes a table it
   creates, so a migration adds each index in its own step; `DatabaseMigrationTest`
@@ -248,12 +250,14 @@ appends the step's `ExecutionInfo` and sets or clears the current command in the
 same `BEGIN IMMEDIATE` transaction, and `ProcessManager.completeStep` emits at
 most one `CurrentCommandChanged` for it. The step-start set (the run's first step
 only; every later step's start rides the previous boundary) is `setCurrentCommand`.
-The boundary is guarded on the row's status too: a step landing after a
-concurrent kill still appends its execution, but leaves the current command
-cleared and emits no event — a terminal run is never handed back a running
-command. Both writers of `current_command` carry that guard (`completeStep` and
-the step-start `setCurrentCommand`, which writes the label only while the row is
-live). Do not split a boundary's bookkeeping back into an append plus a separate
+The boundary is also guarded on the row's status, not just its existence: a step
+that lands after a concurrent kill still appends its execution, but leaves the
+current command cleared (as `killTransition` wrote it) and emits no event — a
+terminal run must never be handed back a running command. Both writers of
+`current_command` carry that guard: `completeStep` and the step-start
+`setCurrentCommand` (which writes the label only when the row is still live), so
+no writer can hand a terminal row a running command. Do not split a
+boundary's bookkeeping back into an append plus a separate
 set/clear: that is the several-transactions-per-step shape this replaced, and it
 also doubles the `process.cmd` SSE events per boundary.
 

@@ -348,7 +348,7 @@ class OidcAuthorityDirectoryTest {
     fun `a throwing repository leaves no grant in memory`() =
         runTest {
             val broken = mockk<OidcAuthorityRepository>()
-            coEvery { broken.upsert(any(), any(), any()) } throws IllegalStateException("disk full")
+            coEvery { broken.upsert(any(), any(), any(), any(), any()) } throws IllegalStateException("disk full")
             val directory =
                 OidcAuthorityDirectory(
                     { settings() },
@@ -357,5 +357,80 @@ class OidcAuthorityDirectoryTest {
                 )
             assertFalse(directory.confirm("alice", memberClaims()))
             assertNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `a failed revoke drops the entry, warns and reports the revocation is not durable`() =
+        runTest {
+            val broken = mockk<OidcAuthorityRepository>()
+            coEvery { broken.upsert(any(), any(), any(), any(), any()) } returns true
+            coEvery { broken.delete(any()) } throws IllegalStateException("disk fault")
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = OidcAuthorityDirectory({ settings() }, clock, broken)
+            assertTrue(directory.confirm("alice", memberClaims()))
+
+            LogCapture().use { logs ->
+                assertFalse(directory.remove("alice"), "the caller learns the revocation is not durable")
+                assertNull(directory.grantsFor("alice"))
+                assertTrue(logs.messages.any { it.contains("alice") && it.contains("did not persist") })
+            }
+        }
+
+    @Test
+    fun `a confirm whose write predates a remove is dropped by it`() =
+        runTest {
+            val repo = mockk<OidcAuthorityRepository>()
+            coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
+            // A confirm whose table write lands before the revoke's delete: its memory put races the
+            // revoke's, and the revoke's re-check must drop it, since the row it wrote is gone.
+            coEvery { repo.delete("alice") } coAnswers {
+                assertTrue(directory.confirm("alice", memberClaims()))
+            }
+            assertTrue(directory.confirm("alice", memberClaims()))
+
+            assertTrue(directory.remove("alice"))
+            assertNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `a confirm that lands after a remove's delete keeps its newer entry`() =
+        runTest {
+            val repo = mockk<OidcAuthorityRepository>()
+            coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
+            // A confirm whose table write lands after the revoke's delete re-confirms the principal
+            // legitimately: its entry is newer than the delete and must survive the revoke's re-check.
+            coEvery { repo.delete("alice") } coAnswers {
+                clock.now = clock.now.plus(Duration.ofMinutes(1))
+                assertTrue(directory.confirm("alice", memberClaims()))
+            }
+            assertTrue(directory.confirm("alice", memberClaims()))
+
+            assertTrue(directory.remove("alice"))
+            assertNotNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `the prune deletes rows lapsed past the session max age`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val settings = settings(sessionMaxAgeMin = 10)
+            val directory = directory(settings, clock)
+            assertTrue(directory.confirm("alice", memberClaims()))
+            assertEquals(0, directory.pruneLapsed())
+
+            clock.now = clock.now.plus(Duration.ofMinutes(11))
+            assertEquals(1, directory.pruneLapsed())
+            assertTrue(repo.loadConfirmedSince(0).isEmpty())
+        }
+
+    @Test
+    fun `with OIDC absent the prune deletes nothing`() =
+        runTest {
+            assertEquals(0, directory(null).pruneLapsed())
+            assertTrue(repo.loadConfirmedSince(0).isEmpty())
         }
 }

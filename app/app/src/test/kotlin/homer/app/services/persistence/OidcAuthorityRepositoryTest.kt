@@ -10,6 +10,7 @@ import java.nio.file.Path
 import java.sql.DriverManager
 import kotlin.system.measureTimeMillis
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class OidcAuthorityRepositoryTest {
@@ -27,11 +28,20 @@ class OidcAuthorityRepositoryTest {
         repo = OidcAuthorityRepository(db)
     }
 
+    /** Seeds one member row, as the directory's confirm does: uncapped (all rows live, no cap). */
+    private suspend fun seed(
+        principal: String,
+        confirmedAt: Long,
+        claimValues: Map<String, Set<String>> = mapOf("groups" to setOf("member")),
+    ) {
+        assertTrue(repo.upsert(principal, claimValues, confirmedAt, maxPrincipals = 10_000, liveCutoff = Long.MIN_VALUE))
+    }
+
     @Test
     fun `upsert overwrites an existing principal row`() =
         runTest {
-            repo.upsert("alice", mapOf("groups" to setOf("member")), 100)
-            repo.upsert("alice", mapOf("groups" to setOf("admin")), 200)
+            seed("alice", 100)
+            seed("alice", 200, mapOf("groups" to setOf("admin")))
             assertEquals(
                 mapOf("alice" to (mapOf("groups" to setOf("admin")) to 200L)),
                 repo.loadConfirmedSince(0),
@@ -39,10 +49,28 @@ class OidcAuthorityRepositoryTest {
         }
 
     @Test
+    fun `upsert refuses a new principal at the cap and still refreshes an existing one`() =
+        runTest {
+            seed("a", 100)
+            seed("b", 100)
+            assertFalse(repo.upsert("c", mapOf("groups" to setOf("member")), 100, maxPrincipals = 2, liveCutoff = 50))
+            assertTrue(repo.upsert("a", mapOf("groups" to setOf("member")), 300, maxPrincipals = 2, liveCutoff = 50))
+            assertEquals(setOf("a", "b"), repo.loadConfirmedSince(0).keys)
+        }
+
+    @Test
+    fun `upsert counts only rows past the live cutoff against the cap`() =
+        runTest {
+            seed("lapsed", 100)
+            assertTrue(repo.upsert("fresh", mapOf("groups" to setOf("member")), 300, maxPrincipals = 1, liveCutoff = 200))
+            assertEquals(setOf("lapsed", "fresh"), repo.loadConfirmedSince(0).keys)
+        }
+
+    @Test
     fun `delete removes one principal row`() =
         runTest {
-            repo.upsert("alice", mapOf("groups" to setOf("member")), 100)
-            repo.upsert("bob", mapOf("groups" to setOf("member")), 100)
+            seed("alice", 100)
+            seed("bob", 100)
             repo.delete("alice")
             repo.delete("absent")
             assertEquals(setOf("bob"), repo.loadConfirmedSince(0).keys)
@@ -51,9 +79,9 @@ class OidcAuthorityRepositoryTest {
     @Test
     fun `loadConfirmedSince excludes rows at or before the cutoff`() =
         runTest {
-            repo.upsert("before", mapOf("groups" to setOf("member")), 99)
-            repo.upsert("at", mapOf("groups" to setOf("member")), 100)
-            repo.upsert("after", mapOf("groups" to setOf("member")), 101)
+            seed("before", 99)
+            seed("at", 100)
+            seed("after", 101)
             assertEquals(setOf("after"), repo.loadConfirmedSince(100).keys)
         }
 
@@ -75,9 +103,9 @@ class OidcAuthorityRepositoryTest {
     @Test
     fun `deleteConfirmedBefore removes only rows due at the cutoff`() =
         runTest {
-            repo.upsert("old", mapOf("groups" to setOf("member")), 100)
-            repo.upsert("at", mapOf("groups" to setOf("member")), 200)
-            repo.upsert("fresh", mapOf("groups" to setOf("member")), 300)
+            seed("old", 100)
+            seed("at", 200)
+            seed("fresh", 300)
             assertEquals(2, repo.deleteConfirmedBefore(200))
             assertEquals(setOf("fresh"), repo.loadConfirmedSince(0).keys)
             assertEquals(0, repo.deleteConfirmedBefore(200))
@@ -86,7 +114,7 @@ class OidcAuthorityRepositoryTest {
     @Test
     fun `deleteConfirmedBefore with nothing due returns promptly while another connection holds the write lock`() =
         runTest {
-            repo.upsert("fresh", mapOf("groups" to setOf("member")), 500)
+            seed("fresh", 500)
             DriverManager.getConnection("jdbc:sqlite:$dbPath").use { writer ->
                 writer.createStatement().use { it.execute("BEGIN IMMEDIATE") }
                 var removed = -1
@@ -155,7 +183,7 @@ class OidcAuthorityRepositoryTest {
     @Test
     fun `the load seeks the confirmed_at index`() =
         runTest {
-            repo.upsert("alice", mapOf("groups" to setOf("member")), 500)
+            seed("alice", 500)
             DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
                 c.createStatement().use { st ->
                     SqlStatementRecorder.reset()

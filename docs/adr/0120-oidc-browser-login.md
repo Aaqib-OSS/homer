@@ -158,6 +158,13 @@ secret values.
 > session past its renewal time is refused outright). Grants are always
 > re-mapped through the current config. The whole flow stays
 > production-unreachable until the `!<oidc>` config type arrives.
+>
+> Read model, as an explicit exception to ADR-0020's "no in-memory cache of
+> durable state": SQLite is the durable store — rows are written at login
+> and read once at boot — and between boots the directory's in-memory map
+> serves every read, the way `maintenance_mode`'s live read is served by
+> its in-memory flag. A revoke therefore deletes the row itself and reports
+> a failed delete to its caller instead of trusting a later read to notice.
 
 ## Pros and Cons of the Options
 

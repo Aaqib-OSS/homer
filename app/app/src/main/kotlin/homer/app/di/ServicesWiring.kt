@@ -1,6 +1,6 @@
 package homer.app.di
 
-import homer.app.auth.oidc.OidcSettingsRef
+import homer.app.auth.oidc.OidcAuthorityDirectory
 import homer.app.config.ContinuationTuning
 import homer.app.config.DispatchTuning
 import homer.app.executors.llm.ClaudeHarness
@@ -48,7 +48,6 @@ import homer.app.services.ResultTokenService
 import homer.app.services.RunMessagesService
 import homer.app.services.StartupReconciliation
 import homer.app.services.WorkspacePurgeService
-import homer.app.services.persistence.OidcAuthorityRepository
 import homer.app.services.persistence.ServerMetaRepository
 import org.koin.core.parameter.parametersOf
 import org.koin.core.scope.Scope
@@ -290,13 +289,11 @@ internal val servicesModule =
         }
 
         single {
-            val oidcSettings = get<OidcSettingsRef>().value
             ContinuationSweepService(
                 continuationService = get(),
                 resultTokenService = get(),
                 hookService = get(),
-                oidcAuthorityPrune =
-                    oidcAuthorityPruneCallback(oidcSettings?.sessionMaxAgeMin, get<OidcAuthorityRepository>()),
+                oidcAuthorityPrune = { get<OidcAuthorityDirectory>().pruneLapsed() },
                 intervalSec = get<AppConfig>().server.dispatch.sweepIntervalSec,
                 logger = get { parametersOf("homer.app.services.ContinuationSweepService") },
             )
@@ -398,20 +395,3 @@ internal fun Scope.buildContinuationFireService(): ContinuationFireService =
         processManager = get(),
         logger = get { parametersOf("homer.app.services.ContinuationFireService") },
     )
-
-/**
- * The sweep's OIDC authority prune: deletes rows lapsed past [sessionMaxAgeMin], or does nothing when OIDC is
- * not configured (null). See ADR-0120.
- */
-internal fun oidcAuthorityPruneCallback(
-    sessionMaxAgeMin: Int?,
-    oidcAuthority: OidcAuthorityRepository,
-    nowMs: () -> Long = System::currentTimeMillis,
-): suspend () -> Int =
-    {
-        if (sessionMaxAgeMin == null) {
-            0
-        } else {
-            oidcAuthority.deleteConfirmedBefore(nowMs() - sessionMaxAgeMin.toLong() * 60_000L)
-        }
-    }

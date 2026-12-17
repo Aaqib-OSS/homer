@@ -1,9 +1,6 @@
 package homer.app.services
 
-import homer.app.di.oidcAuthorityPruneCallback
 import homer.app.fixtures.TestFixtures
-import homer.app.services.persistence.OidcAuthorityRepository
-import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.mockk
@@ -67,26 +64,5 @@ class ContinuationSweepServiceTest {
                 resultTokenService.sweepExpired()
             }
             verify { logger.warn("OIDC authority prune failed: {}", "boom") }
-        }
-
-    @Test
-    fun `the sweep's prune deletes rows lapsed past the session max age`() =
-        runTest {
-            val repository = mockk<OidcAuthorityRepository>(relaxed = true)
-            coEvery { repository.deleteConfirmedBefore(any()) } returns 2
-            val prune = oidcAuthorityPruneCallback(30, repository, nowMs = { 5_000_000L })
-
-            assertEquals(2, prune())
-            coVerify(exactly = 1) { repository.deleteConfirmedBefore(5_000_000L - 30L * 60_000L) }
-        }
-
-    @Test
-    fun `with OIDC absent the sweep's prune deletes nothing`() =
-        runTest {
-            val repository = mockk<OidcAuthorityRepository>(relaxed = true)
-            val prune = oidcAuthorityPruneCallback(null, repository, nowMs = { 5_000_000L })
-
-            assertEquals(0, prune())
-            coVerify(exactly = 0) { repository.deleteConfirmedBefore(any()) }
         }
 }

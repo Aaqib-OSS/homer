@@ -19,31 +19,48 @@ private val claimValuesSerializer = MapSerializer(String.serializer(), SetSerial
 
 /**
  * Durable last-confirmed OIDC authority per principal: the claim values a login confirmed and when.
- * SQLite is authoritative (ADR-0020, ADR-0120).
+ * SQLite is the durable store — written at login, read once at boot — and the directory's in-memory
+ * map serves the reads in between (ADR-0020, ADR-0120).
  */
 class OidcAuthorityRepository(
     private val db: DatabaseService,
 ) {
-    /** Records or replaces [principal]'s confirmed [claimValues] at epoch-millis [confirmedAt]. */
+    /**
+     * Records or replaces [principal]'s confirmed [claimValues] at epoch-millis [confirmedAt]. A principal with no
+     * row is refused once [maxPrincipals] live rows (confirmed after [liveCutoff]) exist — the count and the insert
+     * share one transaction, so concurrent confirms cannot race past the cap. False at the cap.
+     */
     suspend fun upsert(
         principal: String,
         claimValues: Map<String, Set<String>>,
         confirmedAt: Long,
-    ) {
+        maxPrincipals: Int,
+        liveCutoff: Long,
+    ): Boolean {
         val encoded = columnJson.encodeToString(claimValuesSerializer, claimValues)
-        db.query {
+        return db.query {
             val updated =
                 OidcPrincipalAuthority.update({ OidcPrincipalAuthority.principal eq principal }) {
                     it[OidcPrincipalAuthority.claimValues] = encoded
                     it[OidcPrincipalAuthority.confirmedAt] = confirmedAt
                 }
-            if (updated == 0) {
-                OidcPrincipalAuthority.insert {
-                    it[OidcPrincipalAuthority.principal] = principal
-                    it[OidcPrincipalAuthority.claimValues] = encoded
-                    it[OidcPrincipalAuthority.confirmedAt] = confirmedAt
-                }
+            if (updated > 0) {
+                return@query true
             }
+            val live =
+                OidcPrincipalAuthority
+                    .select(OidcPrincipalAuthority.principal)
+                    .where { OidcPrincipalAuthority.confirmedAt greater liveCutoff }
+                    .count()
+            if (live >= maxPrincipals.toLong()) {
+                return@query false
+            }
+            OidcPrincipalAuthority.insert {
+                it[OidcPrincipalAuthority.principal] = principal
+                it[OidcPrincipalAuthority.claimValues] = encoded
+                it[OidcPrincipalAuthority.confirmedAt] = confirmedAt
+            }
+            true
         }
     }
 
