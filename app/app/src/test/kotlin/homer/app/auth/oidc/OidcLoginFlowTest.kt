@@ -7,6 +7,7 @@ import homer.app.apiJson
 import homer.app.auth.CSRF_HEADER
 import homer.app.configureServer
 import homer.app.configureStatusPages
+import homer.app.infra.PasswordVerifier
 import homer.app.models.Action
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
@@ -14,6 +15,7 @@ import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.MeResponse
 import homer.app.models.OpenTelemetryExport
+import homer.app.models.PasswordUserConfig
 import homer.app.models.RateLimitConfig
 import homer.app.models.SameSiteMode
 import homer.app.models.Server
@@ -22,11 +24,15 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.Cookie
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.parseServerSetCookieHeader
 import io.ktor.http.setCookie
 import io.ktor.server.application.Application
@@ -212,6 +218,47 @@ class OidcLoginFlowTest {
         }
 
     @Test
+    fun `a dead oidc cookie falls through to the password session on me`() =
+        testApplication {
+            val settings = directSettings()
+            val client = createClient { followRedirects = false }
+            val password =
+                AuthConfig.Password(
+                    users =
+                        mapOf(
+                            "bob" to
+                                PasswordUserConfig(
+                                    passwordHash = PasswordVerifier().hash("pw", cost = 4),
+                                    grants = listOf(Grant(listOf("beta"), listOf(Action.READ))),
+                                ),
+                        ),
+                    sessionSecret = SESSION_SECRET,
+                    cookieSecure = false,
+                    bcryptCost = 4,
+                )
+            application { configureServer(fullConfig(apiAuth = password), oidc = settings) }
+            val deadCookie = "${settings.cookieName}=dead-oidc-cookie"
+            // Without a password session a dead OIDC cookie authenticates nothing.
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, deadCookie) }.status,
+            )
+            val login =
+                client.post("/api/v1/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"username":"bob","password":"pw"}""")
+                }
+            assertEquals(HttpStatusCode.OK, login.status)
+            val session = setCookieNamed(login, password.cookieName)
+            val me =
+                client.get("/api/v1/auth/me") {
+                    header(HttpHeaders.Cookie, "$deadCookie; ${password.cookieName}=${session.value}")
+                }
+            assertEquals(HttpStatusCode.OK, me.status)
+            assertEquals("bob", apiJson.decodeFromString(MeResponse.serializer(), me.bodyAsText()).username)
+        }
+
+    @Test
     fun `non-member is redirected with access_denied and gets no session cookie`() =
         testApplication {
             val server = idp()
@@ -224,6 +271,24 @@ class OidcLoginFlowTest {
             assertEquals(resultRedirect(RETURN_TO, "error", "access_denied"), callback.headers[HttpHeaders.Location])
             assertNull(callback.setCookie().firstOrNull { it.name == settings.cookieName })
             assertEquals(0, setCookieNamed(callback, oidcStateCookieName(settings)).maxAge)
+        }
+
+    @Test
+    fun `a configured default-port origin accepts both the elided and the explicit returnTo`() =
+        testApplication {
+            val server = idp()
+            val settings = liveSettings(server)
+            val client = createClient { followRedirects = false }
+            application { configureServer(fullConfig(allowedOrigin = "https://example.com:443"), oidc = settings) }
+            listOf("https://example.com/agents", "https://example.com:443/agents").forEach { returnTo ->
+                val login = awaitLoginReady(client, returnTo)
+                assertEquals(HttpStatusCode.Found, login.status)
+                assertTrue(
+                    assertNotNull(login.headers[HttpHeaders.Location])
+                        .startsWith(server.authorizationEndpointUrl(ISSUER_ID).toString()),
+                    "returnTo $returnTo must redirect to the IdP",
+                )
+            }
         }
 
     @Test
@@ -713,9 +778,19 @@ class OidcLoginFlowTest {
                 val settings = directSettings()
                 val client = readyClient(exchange = { throw failure })
                 application { installDirectRoutes(wiring(settings, client)) }
-                val resp = createClient { followRedirects = false }.oidcCallback(settings, stateCookie = stateToken(settings))
-                assertEquals(resultRedirect(RETURN_TO, "error", "login_failed"), resp.headers[HttpHeaders.Location])
-                assertNull(resp.setCookie().firstOrNull { it.name == settings.cookieName })
+                LogCapture().use { logs ->
+                    val resp =
+                        createClient { followRedirects = false }
+                            .oidcCallback(settings, stateCookie = stateToken(settings), code = CODE_CANARY)
+                    assertEquals(resultRedirect(RETURN_TO, "error", "login_failed"), resp.headers[HttpHeaders.Location])
+                    assertNull(resp.setCookie().firstOrNull { it.name == settings.cookieName })
+                    // ADR-0047 rule 7: the reason is the client's fixed string, never the code or a token.
+                    val warn = logs.messages.filter { it.contains("OIDC code exchange failed") }
+                    assertEquals(1, warn.size)
+                    assertTrue(warn.single().contains(assertNotNull(failure.message)))
+                    assertFalse(warn.single().contains(CODE_CANARY))
+                    assertFalse(warn.single().contains(REFRESH_TOKEN))
+                }
             }
         }
     }
@@ -883,12 +958,15 @@ class OidcLoginFlowTest {
         )
     }
 
-    private fun fullConfig(apiAuth: AuthConfig = bearerScheme()): AppConfig =
+    private fun fullConfig(
+        apiAuth: AuthConfig = bearerScheme(),
+        allowedOrigin: String = ALLOWED_ORIGIN,
+    ): AppConfig =
         AppConfig(
             server =
                 Server(
                     apiAuth = apiAuth,
-                    corsAllowedOrigins = listOf(ALLOWED_ORIGIN),
+                    corsAllowedOrigins = listOf(allowedOrigin),
                     rateLimit = RateLimitConfig(limit = 1000, refillPeriod = 60),
                     perCallerRateLimit = RateLimitConfig(limit = 1000, refillPeriod = 60),
                     loginRateLimit = RateLimitConfig(limit = 1000, refillPeriod = 60),

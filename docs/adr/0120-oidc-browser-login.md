@@ -1,6 +1,7 @@
 ---
 status: accepted
 date: 2026-12-15
+amended: 2026-12-17
 deciders: Homer maintainers
 ---
 # ADR-0120: OIDC browser login — Homer as confidential client, Nimbus, encrypted refresh cookie
