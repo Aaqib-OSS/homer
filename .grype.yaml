@@ -52,7 +52,11 @@ ignore:
     package: *glab-stdlib
   - vulnerability: GO-2026-7051
     reason: AR-21
-    package: *glab-x-net
+    package:
+      name: golang.org/x/net
+      version: v0.54.0
+      type: go-module
+      location: /usr/bin/glab
   - vulnerability: GO-2026-7037
     reason: AR-21
     package: &git-lfs-stdlib
