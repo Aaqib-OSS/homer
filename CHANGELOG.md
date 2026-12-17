@@ -5,7 +5,7 @@
 ### Homer
 
 - **Security: the `!<langgraph>` runtime no longer ships orjson** — `homer-app` and its slim variant move to langsmith 0.16.12 and langgraph-sdk 0.4.17, which use meteorjson 3.13.0 in place of orjson 3.13.0 and its four unfixed advisories.
-- **Fixed: `homer-runner` no longer loses connection slots when sessions close** — About one session in 40 held a slot for good, until every request timed out and runs failed with no reason.
+- **Fixed: `homer-runner` no longer loses connection slots when sessions close** — About one session in 40 held a slot for good, until every request timed out and runs failed with no reason. See [ADR-0066](docs/adr/0066-external-pull-runners-and-unified-claim-queue.md).
 - **Fixed: empty parent folders left after a workspace purge** — Nested workspace paths now lose their now-empty parent folders up to the workspace root. See [ADR-0048](docs/adr/0048-split-record-retention-from-workspace-purge.md).
 
 ### Console

@@ -85,7 +85,7 @@ class SessionWorker(
                             }
                     }
                 }
-                // Stopped, not cancelled mid-request: a cancelled `next` can strand a CIO pool permit for good.
+                // Stopped, not cancelled mid-request: a cancelled `next` can strand a CIO pool permit for good (ADR-0066).
                 stopPolling = true
                 withContext(NonCancellable) { withTimeoutOrNull(POLLER_STOP_GRACE) { poller.join() } }
                 poller.cancel()
