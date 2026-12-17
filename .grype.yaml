@@ -36,6 +36,41 @@ ignore:
       type: go-module
       location: /usr/bin/glab
 
+  # AR-21: Go 1.26.9 and x/net in Alpine's glab 1.100.0-r2 and git-lfs 3.7.1-r2; no Alpine 3.24 build has the fixes.
+  - vulnerability: GO-2026-7037
+    reason: AR-21
+    package: &glab-stdlib
+      name: stdlib
+      version: go1.26.9
+      type: go-module
+      location: /usr/bin/glab
+  - vulnerability: GO-2026-7051
+    reason: AR-21
+    package: *glab-stdlib
+  - vulnerability: GO-2026-7052
+    reason: AR-21
+    package: *glab-stdlib
+  - vulnerability: GO-2026-7051
+    reason: AR-21
+    package: *glab-x-net
+  - vulnerability: GO-2026-7037
+    reason: AR-21
+    package: &git-lfs-stdlib
+      name: stdlib
+      version: go1.26.9
+      type: go-module
+      location: /usr/bin/git-lfs
+  - vulnerability: GO-2026-7051
+    reason: AR-21
+    package: *git-lfs-stdlib
+  - vulnerability: GO-2026-7051
+    reason: AR-21
+    package:
+      name: golang.org/x/net
+      version: v0.60.0
+      type: go-module
+      location: /usr/bin/git-lfs
+
   # AR-19: tar 7.5.22 bundled inside npm in homer-app; no npm release bundles tar 8 yet.
   - vulnerability: GHSA-25mm-r35j-6hgm
     reason: AR-19
