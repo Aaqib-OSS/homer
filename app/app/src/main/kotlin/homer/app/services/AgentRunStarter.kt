@@ -167,7 +167,7 @@ internal class AgentRunStarter(
         }
     }
 
-    /** Preflight, input resolution, record creation and launch of one admitted start [start]. */
+    /** Preflight, input resolution, record creation and launch of one start [start]. */
     private suspend fun startGated(
         start: AdmittedStart,
         span: Span,
@@ -214,7 +214,7 @@ internal class AgentRunStarter(
         return result.processId
     }
 
-    /** The `agent_request` span's attributes for the started run [processId], from the admitted [start] that carried it. */
+    /** The `agent_request` span's attributes for the started run [processId], from the [start] that carried it. */
     private fun runAttributes(
         processId: Int,
         start: AdmittedStart,
@@ -255,7 +255,10 @@ internal class AgentRunStarter(
             .build()
 }
 
-/** A start admitted by the maintenance gate: the [request], whether its parent was live, and the caller's extra inputs and attributes. */
+/**
+ * A start bound for the maintenance gate: the [request], whether it may skip the queue (a server-derived parent was
+ * live while the mode was on or draining), and the caller's extra secret-input key names and attributes.
+ */
 private data class AdmittedStart(
     val request: RunStartRequest,
     val admitted: Boolean,

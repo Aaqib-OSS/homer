@@ -132,8 +132,9 @@ class AgentExecutor(
     }
 
     /**
-     * Runs the step [entry] names, its [StepEntry.startTime] being the start time the previous step's
-     * boundary recorded; the handover says when the next step starts and whether the run finishes here.
+     * Runs the step [entry] names, its [StepEntry.startTime] the previous step's boundary recorded, or now for a
+     * phase's first step and for each stop step; the handover says when the next step starts and whether the run
+     * finishes here.
      */
     private suspend fun runStep(
         session: RunnerSession,

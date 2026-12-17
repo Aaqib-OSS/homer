@@ -104,6 +104,8 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
             // The stop is stamped when it was detected, not after the stop steps ran: the
             // record's timeline must not place them before the stop itself.
             assertEquals(NOW + 1, executionInfos.last().end, "stop.at must be read before the stop steps run")
+            // The stop phase's first step sets the current command as any phase's first step does.
+            coVerify { mockProcessManager.setCurrentCommand(testProcessId, "Save report", any()) }
         }
 
     @Test
