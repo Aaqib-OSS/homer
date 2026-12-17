@@ -40,17 +40,20 @@ function holdsStringLongerThan(value: unknown, cap: number, depth = 0): boolean 
   return false;
 }
 
+// The `<n>` of a note's `[<n> characters…]` prefix.
+function noteCount(note: string): number {
+  return Number(note.slice(1, note.indexOf(' ')));
+}
+
 // The count a clipped event's note reports, the `<n>` of `[<n> characters…]`.
 function reportedCount(clipped: LlmEvent): number {
   const field = clipped.type === 'tool_result' ? clipped.output : (clipped as { input: unknown }).input;
-  const note = String(field);
-  return Number(note.slice(1, note.indexOf(' ')));
+  return noteCount(String(field));
 }
 
 // The count a transient-error fallback's note reports, the `<n>` of `[<n> characters…]`.
 function transientCount(event: LlmEvent): number {
-  const note = (event as { message: string }).message;
-  return Number(note.slice(1, note.indexOf(' ')));
+  return noteCount((event as { message: string }).message);
 }
 
 // The walk counts a comma after every element, the last included, and a key's quotes
@@ -356,7 +359,7 @@ describe('useLlmEventStream', () => {
       const note = String(field(clipped));
       expect(clipped.type).toBe(event.type);
       expect(note.slice(0, 1)).toBe('[');
-      expect(Number(note.slice(1, note.indexOf(' ')))).toBe(MAX_LLM_EVENT_CHARS + 1);
+      expect(noteCount(note)).toBe(MAX_LLM_EVENT_CHARS + 1);
       expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
     }
   });
@@ -481,7 +484,7 @@ describe('useLlmEventStream', () => {
       expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
       // The note reports the walk's accumulated count at the abort — past the
       // cap, never an undercount like `[0 characters…]`.
-      const reported = Number(note.slice(1, note.indexOf(' ')));
+      const reported = noteCount(note);
       expect(reported).toBeGreaterThanOrEqual(MAX_LLM_EVENT_CHARS);
     }
   });
