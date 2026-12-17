@@ -65,7 +65,7 @@ internal class WorkspacePurgeService(
         } else {
             // artifactsDir is read back from the database, so the delete is containment-checked
             // against the workspace root (CWE-22, ADR-0053).
-            artifactsDir.parent?.let { PathSafety.deleteContainedRecursively(workspaceRoot, it) }
+            artifactsDir.parent?.let { deleteProjectRoot(it) }
             // Cleared only after the delete: `artifacts_dir` is the swept marker, so a failed delete is retried (ADR-0048).
             // Clearing also drops the row from another process's shared-dir check, as removing the row would.
             processManager.clearArtifactsDir(process.id)
@@ -115,6 +115,7 @@ internal class WorkspacePurgeService(
                 workspaceRoot,
                 artifactsDir,
                 ArtifactRetention.RetentionPolicy(process.retainArtifacts, maxRetainedArtifactBytes),
+                onAncestorFailure = ::logEmptyAncestorFailure,
             )
         if (result.keptFiles == 0) {
             // Every match can have overflowed the cap: record retainedTruncated even though
@@ -126,6 +127,17 @@ internal class WorkspacePurgeService(
         // retained files. workspace_purged_at takes over as the swept marker.
         processManager.markWorkspacePurged(process.id, result.truncated)
         return result.keptFiles
+    }
+
+    private fun deleteProjectRoot(projectRoot: Path) {
+        PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, ::logEmptyAncestorFailure)
+    }
+
+    private fun logEmptyAncestorFailure(
+        relativePath: String,
+        failure: Throwable,
+    ) {
+        logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, failure::class.simpleName)
     }
 
     private suspend fun purgeRecords(now: Long) {
@@ -141,7 +153,7 @@ internal class WorkspacePurgeService(
                             artifactsDir.parent,
                         )
                     } else {
-                        artifactsDir.parent?.let { PathSafety.deleteContainedRecursively(workspaceRoot, it) }
+                        artifactsDir.parent?.let { deleteProjectRoot(it) }
                     }
                 }
                 processManager.removeProcess(process.id)

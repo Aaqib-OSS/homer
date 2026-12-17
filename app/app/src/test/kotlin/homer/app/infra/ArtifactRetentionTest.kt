@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -27,8 +28,10 @@ class ArtifactRetentionTest {
         val reportMd: Path,
     )
 
-    private fun buildLayout(root: Path): Layout {
-        val projectRoot = root.resolve("proj")
+    private fun buildLayout(
+        root: Path,
+        projectRoot: Path = root.resolve("proj"),
+    ): Layout {
         val workdir = projectRoot.resolve("workdir")
         val homerDir = projectRoot.resolve(".homer/bin")
         val artifactsDir = projectRoot.resolve("artifacts")
@@ -296,5 +299,121 @@ class ArtifactRetentionTest {
             )
 
         assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = false), result)
+    }
+
+    private fun buildNestedLayout(root: Path): Layout = buildLayout(root, root.resolve("TICKET-1/proj"))
+
+    @Test
+    fun `missing artifacts dir fallback removes the empty parent folder`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+        layout.artifactsDir.toFile().deleteRecursively()
+
+        ArtifactRetention.prune(
+            workspaceRoot = root,
+            artifactsDir = layout.artifactsDir,
+            policy = RetentionPolicy(listOf("*.json"), Long.MAX_VALUE),
+        )
+
+        assertFalse(Files.exists(layout.projectRoot), "project dir should be gone")
+        assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent should be gone")
+    }
+
+    @Test
+    fun `walk cap fallback removes the empty parent folder`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+
+        ArtifactRetention.prune(
+            workspaceRoot = root,
+            artifactsDir = layout.artifactsDir,
+            policy = RetentionPolicy(listOf("*.json"), 1_000_000, maxWalkEntries = 3),
+        )
+
+        assertFalse(Files.exists(layout.projectRoot), "project dir should be gone")
+        assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent should be gone")
+    }
+
+    @Test
+    fun `no-match fallback removes the empty parent folder`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+
+        ArtifactRetention.prune(
+            workspaceRoot = root,
+            artifactsDir = layout.artifactsDir,
+            policy = RetentionPolicy(listOf("nothing-matches-*"), Long.MAX_VALUE),
+        )
+
+        assertFalse(Files.exists(layout.projectRoot), "project dir should be gone")
+        assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent should be gone")
+    }
+
+    @Test
+    fun `deleteUnkept failure fallback removes the empty parent folder`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+
+        val result =
+            ArtifactRetention.prune(
+                workspaceRoot = root,
+                artifactsDir = layout.artifactsDir,
+                policy = RetentionPolicy(listOf("*.json"), 1_000_000, maxWalkEntries = 6),
+                beforeDeleteWalk = { Files.writeString(layout.artifactsDir.resolve("late.txt"), "late") },
+            )
+
+        assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = true), result)
+        assertFalse(Files.exists(layout.projectRoot), "project dir should be gone")
+        assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent should be gone")
+    }
+
+    @Test
+    fun `kept files keep projectRoot and its parent`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+
+        val result =
+            ArtifactRetention.prune(
+                workspaceRoot = root,
+                artifactsDir = layout.artifactsDir,
+                policy = RetentionPolicy(listOf("decision.json"), Long.MAX_VALUE),
+            )
+
+        assertEquals(ArtifactRetention.PruneResult(keptFiles = 1, truncated = false), result)
+        assertTrue(Files.exists(layout.projectRoot), "kept-files path keeps projectRoot")
+        assertTrue(Files.exists(root.resolve("TICKET-1")), "kept-files path keeps the parent")
+    }
+
+    @Test
+    fun `a parent that cannot be removed is reported and never fails the prune`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildNestedLayout(root)
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
+        try {
+            val result =
+                ArtifactRetention.prune(
+                    workspaceRoot = root,
+                    artifactsDir = layout.artifactsDir,
+                    policy = RetentionPolicy(listOf("nothing-matches-*"), Long.MAX_VALUE),
+                    onAncestorFailure = { relativePath, failure -> failures.add(relativePath to failure) },
+                )
+
+            assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = false), result)
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        assertFalse(Files.exists(layout.projectRoot), "project dir should be gone")
+        assertTrue(Files.exists(root.resolve("TICKET-1")), "the parent that could not be removed survives")
+        val reported = failures.single()
+        assertEquals("TICKET-1", reported.first, "the failure names the root-relative path")
+        assertEquals("AccessDeniedException", reported.second::class.simpleName)
     }
 }
