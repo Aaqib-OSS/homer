@@ -22,6 +22,7 @@ internal fun upgradeSchema(
     migrateToV34(st, current)
     migrateToV35(st, current)
     migrateToV36(st, current)
+    migrateToV37(st, current)
 }
 
 private fun columnNames(
@@ -373,6 +374,23 @@ private fun migrateToV36(
             "CREATE TABLE IF NOT EXISTS workspace_pending_deletes (" +
                 "path TEXT PRIMARY KEY, evicted_process_id INTEGER NOT NULL, " +
                 "in_flight INTEGER NOT NULL, attempt_token TEXT NOT NULL, created_at INTEGER NOT NULL)",
+        )
+    }
+}
+
+/** v36→v37 adds the `oidc_principal_authority` table and its `confirmed_at` index for the OIDC authority directory. See ADR-0120. */
+private fun migrateToV37(
+    st: Statement,
+    current: Int,
+) {
+    if (current in 1 until 37) {
+        st.execute(
+            "CREATE TABLE IF NOT EXISTS oidc_principal_authority (" +
+                "principal TEXT PRIMARY KEY, claim_values TEXT NOT NULL, confirmed_at INTEGER NOT NULL)",
+        )
+        st.execute(
+            "CREATE INDEX IF NOT EXISTS oidc_principal_authority_confirmed_at " +
+                "ON oidc_principal_authority (confirmed_at)",
         )
     }
 }

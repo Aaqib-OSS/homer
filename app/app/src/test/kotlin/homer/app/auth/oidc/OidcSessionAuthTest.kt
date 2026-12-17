@@ -1,7 +1,10 @@
 package homer.app.auth.oidc
 
+import homer.app.fixtures.PersistenceTestSupport
 import homer.app.models.Action
 import homer.app.models.Grant
+import homer.app.services.persistence.DatabaseService
+import homer.app.services.persistence.OidcAuthorityRepository
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -16,6 +19,8 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
@@ -28,6 +33,19 @@ import kotlin.test.assertTrue
 class OidcSessionAuthTest {
     private val now = Instant.parse("2026-01-01T00:00:00Z")
     private val clock: Clock = Clock.fixed(now, ZoneOffset.UTC)
+    private lateinit var db: DatabaseService
+    private lateinit var repository: OidcAuthorityRepository
+
+    @BeforeEach
+    fun setup() {
+        db = PersistenceTestSupport.tempDatabase()
+        repository = OidcAuthorityRepository(db)
+    }
+
+    @AfterEach
+    fun teardown() {
+        db.close()
+    }
 
     private val settings =
         OidcSettings(
@@ -72,12 +90,12 @@ class OidcSessionAuthTest {
     }
 
     @Test
-    fun `provider authenticates a valid session cookie and seeds the directory`() =
+    fun `provider authenticates a valid session cookie but creates no authority row`() =
         testApplication {
-            val directory = OidcAuthorityDirectory({ settings }, clock)
+            val directory = OidcAuthorityDirectory({ settings }, clock, repository)
             application {
                 install(Authentication) {
-                    oidcSessionProvider(settings, codec, directory, clock)
+                    oidcSessionProvider(settings, codec, clock)
                 }
                 routing {
                     authenticate("auth-oidc") {
@@ -91,19 +109,20 @@ class OidcSessionAuthTest {
                 }
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals("oidc:alice", response.bodyAsText())
-            assertNotNull(directory.grantsFor("alice"))
+            assertNull(directory.grantsFor("alice"), "a cookie whose principal has no row gets no grants")
+            assertTrue(repository.loadConfirmedSince(0).isEmpty(), "a valid cookie writes no authority row")
         }
 
     @Test
     fun `provider authenticating a present entry keeps its claim values`() =
         testApplication {
-            val directory = OidcAuthorityDirectory({ settings }, clock)
+            val directory = OidcAuthorityDirectory({ settings }, clock, repository)
             // An entry whose claim values differ from the cookie's: reseeding would overwrite them and grant.
             assertTrue(directory.confirm("alice", mapOf("groups" to setOf("admin"))))
             assertNull(directory.grantsFor("alice"))
             application {
                 install(Authentication) {
-                    oidcSessionProvider(settings, codec, directory, clock)
+                    oidcSessionProvider(settings, codec, clock)
                 }
                 routing {
                     authenticate("auth-oidc") {
@@ -118,15 +137,20 @@ class OidcSessionAuthTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals("oidc:alice", response.bodyAsText())
             assertNull(directory.grantsFor("alice"), "the present entry's claim values are not overwritten by the cookie's")
+            assertEquals(
+                mapOf("groups" to setOf("admin")),
+                repository.loadConfirmedSince(0).getValue("alice").first,
+                "the cookie's claim values did not overwrite the row",
+            )
         }
 
     @Test
     fun `provider refuses missing invalid and renew-lapsed cookies with 401`() =
         testApplication {
-            val directory = OidcAuthorityDirectory({ settings }, clock)
+            val directory = OidcAuthorityDirectory({ settings }, clock, repository)
             application {
                 install(Authentication) {
-                    oidcSessionProvider(settings, codec, directory, clock)
+                    oidcSessionProvider(settings, codec, clock)
                 }
                 routing {
                     authenticate("auth-oidc") {

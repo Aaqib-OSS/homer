@@ -167,8 +167,6 @@ private suspend fun ApplicationCall.respondOidcMe(
         respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))
         return
     }
-    // Mirror the provider: the directory is in memory, so a valid cookie re-seeds the entry a restart lost.
-    oidc.directory.seedIfAbsent(payload.principal, payload.claimValues)
     val held = oidc.directory.grantsFor(payload.principal)
     if (held == null) {
         respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))

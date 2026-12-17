@@ -7,19 +7,25 @@ import homer.app.apiJson
 import homer.app.auth.CSRF_HEADER
 import homer.app.configureServer
 import homer.app.configureStatusPages
+import homer.app.fixtures.PersistenceTestSupport
 import homer.app.infra.PasswordVerifier
 import homer.app.models.Action
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
+import homer.app.models.ExecuteResponse
 import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.MeResponse
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
+import homer.app.models.ProcessInfoResponse
+import homer.app.models.ProcessListResponse
 import homer.app.models.RateLimitConfig
 import homer.app.models.SameSiteMode
 import homer.app.models.Server
 import homer.app.models.TokenConfig
+import homer.app.services.persistence.DatabaseService
+import homer.app.services.persistence.OidcAuthorityRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -59,6 +65,7 @@ import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.sql.DriverManager
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -83,6 +90,7 @@ class OidcLoginFlowTest {
 
     private var idpServer: MockOAuth2Server? = null
     private val javaHttp: JavaHttpClient = JavaHttpClient.newBuilder().followRedirects(JavaHttpClient.Redirect.NEVER).build()
+    private val directDatabases = mutableListOf<DatabaseService>()
 
     @BeforeEach
     fun seedAgents() {
@@ -96,6 +104,8 @@ class OidcLoginFlowTest {
     fun stopIdp() {
         idpServer?.shutdown()
         idpServer = null
+        directDatabases.forEach { it.close() }
+        directDatabases.clear()
     }
 
     @Test
@@ -277,7 +287,11 @@ class OidcLoginFlowTest {
                     cookieSecure = false,
                     bcryptCost = 4,
                 )
-            application { configureServer(fullConfig(apiAuth = password), oidc = settings) }
+            lateinit var directory: OidcAuthorityDirectory
+            application {
+                configureServer(fullConfig(apiAuth = password), oidc = settings)
+                directory = this.get<OidcAuthorityDirectory>()
+            }
             val login =
                 client.post("/api/v1/auth/login") {
                     contentType(ContentType.Application.Json)
@@ -285,6 +299,7 @@ class OidcLoginFlowTest {
                 }
             assertEquals(HttpStatusCode.OK, login.status)
             val passwordSession = setCookieNamed(login, password.cookieName)
+            assertTrue(directory.confirm("alice", mapOf("groups" to setOf("member"))))
             val oidcSession =
                 codec(settings).seal(
                     sessionPayload(Instant.now().epochSecond),
@@ -455,7 +470,7 @@ class OidcLoginFlowTest {
         }
 
     @Test
-    fun `me rebuilds a lost directory entry from the session cookie and refuses when the entry grants nothing`() =
+    fun `me refuses a cookie whose principal has no directory row and when the entry grants nothing`() =
         testApplication {
             val server = idp()
             enqueue(server, "alice", listOf("member"))
@@ -471,24 +486,22 @@ class OidcLoginFlowTest {
             val authCookie = "${settings.cookieName}=${session.value}"
 
             directory.remove("alice")
-            val me =
-                apiJson.decodeFromString(
-                    MeResponse.serializer(),
-                    client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, authCookie) }.bodyAsText(),
-                )
-            assertEquals("alice", me.username)
-            assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), me.grants)
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, authCookie) }.status,
+                "a cookie whose principal has no row gets 401; /me never rebuilds the entry",
+            )
             val agents =
                 client.get("/api/v1/agents") {
                     header(HttpHeaders.Cookie, authCookie)
                     header(CSRF_HEADER, "1")
                 }
             assertEquals(HttpStatusCode.OK, agents.status)
-            assertTrue(agents.bodyAsText().contains("alpha"))
+            assertFalse(agents.bodyAsText().contains("alpha"))
             assertFalse(agents.bodyAsText().contains("beta"))
 
             // An entry whose claim values grant nothing: /me answers 401, the same principal the routes deny.
-            directory.confirm("alice", mapOf("groups" to setOf("outsider")))
+            assertTrue(directory.confirm("alice", mapOf("groups" to setOf("outsider"))))
             assertEquals(
                 HttpStatusCode.Unauthorized,
                 client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, authCookie) }.status,
@@ -507,13 +520,11 @@ class OidcLoginFlowTest {
             fun cookie(payload: OidcSessionPayload): String = c.seal(payload, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
 
             val valid = cookie(sessionPayload(now, renewAt = now + 600, sessionExp = now + 1800))
-            // The provider has seeded nothing yet, so /me mirrors it: the entry is rebuilt from the cookie.
-            val seeded =
-                apiJson.decodeFromString(
-                    MeResponse.serializer(),
-                    client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, "${settings.cookieName}=$valid") }.bodyAsText(),
-                )
-            assertEquals("alice", seeded.username)
+            // A valid cookie whose principal has no directory row authenticates but gets no grants: /me is 401.
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, "${settings.cookieName}=$valid") }.status,
+            )
             assertEquals(
                 HttpStatusCode.Unauthorized,
                 client
@@ -570,15 +581,8 @@ class OidcLoginFlowTest {
                     header(CSRF_HEADER, "1")
                 }
             assertEquals(HttpStatusCode.OK, agents.status)
-            assertTrue(agents.bodyAsText().contains("alpha"))
+            assertFalse(agents.bodyAsText().contains("alpha"))
             assertFalse(agents.bodyAsText().contains("beta"))
-            val me =
-                apiJson.decodeFromString(
-                    MeResponse.serializer(),
-                    client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, "${settings.cookieName}=$valid") }.bodyAsText(),
-                )
-            assertEquals("alice", me.username)
-            assertNull(me.role)
             val bearerMe =
                 client.get("/api/v1/auth/me") {
                     header(HttpHeaders.Cookie, "${settings.cookieName}=$valid")
@@ -847,7 +851,7 @@ class OidcLoginFlowTest {
         listOf(null, " ").forEach { token ->
             testApplication {
                 val settings = directSettings()
-                val directory = OidcAuthorityDirectory({ settings }, FIXED_CLOCK)
+                val directory = directoryFor(settings)
                 val client = readyClient(exchange = { tokenResult(refreshToken = token) })
                 application { installDirectRoutes(wiring(settings, client, directory)) }
                 LogCapture().use { logs ->
@@ -882,7 +886,7 @@ class OidcLoginFlowTest {
         cases.forEach { claims ->
             testApplication {
                 val settings = directSettings()
-                val directory = OidcAuthorityDirectory({ settings }, FIXED_CLOCK)
+                val directory = directoryFor(settings)
                 val client = readyClient(exchange = { tokenResult(claims = claims) })
                 application { installDirectRoutes(wiring(settings, client, directory)) }
                 LogCapture().use { logs ->
@@ -915,7 +919,7 @@ class OidcLoginFlowTest {
             )
         scenarios.forEach { (settings, result, reason) ->
             testApplication {
-                val directory = OidcAuthorityDirectory({ settings }, FIXED_CLOCK)
+                val directory = directoryFor(settings)
                 val client = readyClient(exchange = { result })
                 application { installDirectRoutes(wiring(settings, client, directory)) }
                 LogCapture().use { logs ->
@@ -934,10 +938,20 @@ class OidcLoginFlowTest {
     fun `callback at directory capacity is login_failed with a warning`() =
         testApplication {
             val settings = directSettings()
-            val directory = OidcAuthorityDirectory({ settings }, FIXED_CLOCK)
-            repeat(MAX_OIDC_PRINCIPALS) { i ->
-                check(directory.confirm("user-$i", mapOf("groups" to setOf("member"))))
+            val dbPath = PersistenceTestSupport.tempDatabasePath()
+            val db = PersistenceTestSupport.tempDatabase(dbPath)
+            directDatabases += db
+            DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
+                c.createStatement().use { st ->
+                    st.execute(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $MAX_OIDC_PRINCIPALS) " +
+                            "INSERT INTO oidc_principal_authority (principal, claim_values, confirmed_at) " +
+                            "SELECT 'user-' || i, '{\"groups\":[\"member\"]}', ${FIXED_CLOCK.millis()} FROM n",
+                    )
+                }
             }
+            val directory = OidcAuthorityDirectory({ settings }, FIXED_CLOCK, OidcAuthorityRepository(db))
+            directory.load()
             val client = readyClient()
             application { installDirectRoutes(wiring(settings, client, directory)) }
             LogCapture().use { logs ->
@@ -949,6 +963,102 @@ class OidcLoginFlowTest {
                 assertNull(directory.grantsFor("alice"))
             }
         }
+
+    @Test
+    fun `a RunAgent sub-run of an oidc user's run is authorized after a restart`() {
+        seedRunAgentAlpha()
+        val server = idp()
+        enqueue(server, "alice", listOf("member"))
+        val settings = liveSettings(server, runAgentMappings())
+        val config = fullConfig()
+        var authCookie = ""
+        testApplication {
+            application { configureServer(config, oidc = settings) }
+            val client = createClient { followRedirects = false }
+            val callback = signIn(client, settings)
+            val session = setCookieNamed(callback, settings.cookieName)
+            authCookie = "${settings.cookieName}=${session.value}"
+        }
+        testApplication {
+            application { configureServer(config, oidc = settings) }
+            val client = createClient { followRedirects = false }
+            val start =
+                client.post("/api/v1/agent/alpha") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                }
+            assertEquals(HttpStatusCode.OK, start.status)
+            val rootId = apiJson.decodeFromString(ExecuteResponse.serializer(), start.bodyAsText()).processId
+            val child = assertNotNull(client.awaitSubRun(rootId, authCookie), "RunAgent did not start the beta sub-run")
+            assertEquals("beta", child.agentName)
+            assertEquals(
+                HttpStatusCode.OK,
+                client
+                    .get("/api/v1/status/${child.id}") {
+                        header(HttpHeaders.Cookie, authCookie)
+                        header(CSRF_HEADER, "1")
+                    }.status,
+            )
+            client.awaitTerminal(rootId, authCookie)
+            client.awaitTerminal(child.id, authCookie)
+        }
+    }
+
+    @Test
+    fun `after remove the same sub-run is refused`() {
+        seedRunAgentAlpha()
+        val server = idp()
+        enqueue(server, "alice", listOf("member"))
+        val settings = liveSettings(server, runAgentMappings())
+        val config = fullConfig()
+        lateinit var directory: OidcAuthorityDirectory
+        var authCookie = ""
+        var childId = 0
+        testApplication {
+            application {
+                configureServer(config, oidc = settings)
+                directory = this.get<OidcAuthorityDirectory>()
+            }
+            val client = createClient { followRedirects = false }
+            val callback = signIn(client, settings)
+            val session = setCookieNamed(callback, settings.cookieName)
+            authCookie = "${settings.cookieName}=${session.value}"
+            val start =
+                client.post("/api/v1/agent/alpha") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                }
+            assertEquals(HttpStatusCode.OK, start.status)
+            val rootId = apiJson.decodeFromString(ExecuteResponse.serializer(), start.bodyAsText()).processId
+            val child = assertNotNull(client.awaitSubRun(rootId, authCookie), "RunAgent did not start the beta sub-run")
+            childId = child.id
+            client.awaitTerminal(rootId, authCookie)
+            client.awaitTerminal(childId, authCookie)
+
+            directory.remove("alice")
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client
+                    .post("/api/v1/processes/$childId/retry") {
+                        header(HttpHeaders.Cookie, authCookie)
+                        header(CSRF_HEADER, "1")
+                    }.status,
+            )
+        }
+        testApplication {
+            application { configureServer(config, oidc = settings) }
+            val client = createClient { followRedirects = false }
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client
+                    .post("/api/v1/processes/$childId/retry") {
+                        header(HttpHeaders.Cookie, authCookie)
+                        header(CSRF_HEADER, "1")
+                    }.status,
+                "the removed authority must not come back after a restart",
+            )
+        }
+    }
 
     @Test
     fun `session cookie over the size cap is login_failed with a warning naming the size`() =
@@ -1042,7 +1152,76 @@ class OidcLoginFlowTest {
                 ),
         )
 
-    private fun liveSettings(server: MockOAuth2Server): OidcSettings = settingsFor(server.issuerUrl(ISSUER_ID).toString())
+    private fun liveSettings(
+        server: MockOAuth2Server,
+        mappings: List<OidcMapping> = DEFAULT_MAPPINGS,
+    ): OidcSettings = settingsFor(server.issuerUrl(ISSUER_ID).toString(), mappings = mappings)
+
+    private fun runAgentMappings(): List<OidcMapping> =
+        listOf(
+            OidcMapping(
+                "groups",
+                "member",
+                grants = listOf(Grant(listOf("alpha", "beta"), listOf(Action.READ, Action.RUN))),
+            ),
+        )
+
+    private fun seedRunAgentAlpha() {
+        File(File(agentsDir, "alpha"), "agent.yaml").writeText(
+            """
+            name: alpha
+            commands:
+              - !<agent>
+                agentName: beta
+            """.trimIndent(),
+        )
+    }
+
+    private suspend fun HttpClient.awaitSubRun(
+        parentId: Int,
+        authCookie: String,
+        timeoutMs: Long = 10_000,
+    ): ProcessInfoResponse? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val resp =
+                get("/api/v1/status/all") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                    parameter("parentProcessId", parentId)
+                }
+            if (resp.status == HttpStatusCode.OK) {
+                val child =
+                    apiJson
+                        .decodeFromString(ProcessListResponse.serializer(), resp.bodyAsText())
+                        .processes
+                        .firstOrNull { it.parentProcessId == parentId }
+                if (child != null) return child
+            }
+            delay(50)
+        }
+        return null
+    }
+
+    private suspend fun HttpClient.awaitTerminal(
+        processId: Int,
+        authCookie: String,
+        timeoutMs: Long = 10_000,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val response =
+                get("/api/v1/status/$processId") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                }
+            if (response.status == HttpStatusCode.OK) {
+                val status = apiJson.decodeFromString(ProcessInfoResponse.serializer(), response.bodyAsText()).status
+                if (status == "FINISHED" || status == "FAILED" || status == "KILLED" || status == "UNKNOWN") return
+            }
+            delay(50)
+        }
+    }
 
     private fun unreachableSettings(): OidcSettings = settingsFor("http://localhost:1")
 
@@ -1074,10 +1253,16 @@ class OidcLoginFlowTest {
 
     private fun codec(settings: OidcSettings): OidcCookieCodec = OidcCookieCodec(settings.sessionSecret, null)
 
+    private fun directoryFor(settings: OidcSettings): OidcAuthorityDirectory {
+        val db = PersistenceTestSupport.tempDatabase()
+        directDatabases += db
+        return OidcAuthorityDirectory({ settings }, FIXED_CLOCK, OidcAuthorityRepository(db))
+    }
+
     private fun wiring(
         settings: OidcSettings,
         client: OidcProviderClient,
-        directory: OidcAuthorityDirectory = OidcAuthorityDirectory({ settings }, FIXED_CLOCK),
+        directory: OidcAuthorityDirectory = directoryFor(settings),
     ): OidcRouteWiring = OidcRouteWiring(settings, codec(settings), client, directory, FIXED_CLOCK)
 
     private fun readyClient(

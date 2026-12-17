@@ -296,6 +296,20 @@ internal object ResultTokens : Table("result_tokens") {
     }
 }
 
+internal object OidcPrincipalAuthority : Table("oidc_principal_authority") {
+    // Last-confirmed OIDC authority: principal, claim values JSON and epoch-millis confirmation. See ADR-0120.
+    val principal = text("principal")
+    val claimValues = text("claim_values")
+    val confirmedAt = long("confirmed_at")
+
+    override val primaryKey = PrimaryKey(principal)
+
+    // v37: the startup load and the retention sweep's range delete.
+    init {
+        index("oidc_principal_authority_confirmed_at", false, confirmedAt)
+    }
+}
+
 internal object Continuations : Table("continuations"), FiredRecordTable {
     override val id = integer("id").autoIncrement()
     val watchedProcessId = integer("watched_process_id")

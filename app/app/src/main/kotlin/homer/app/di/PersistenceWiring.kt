@@ -6,6 +6,7 @@ import homer.app.services.persistence.ContinuationRepository
 import homer.app.services.persistence.CostRepository
 import homer.app.services.persistence.DatabaseService
 import homer.app.services.persistence.DispatchRepository
+import homer.app.services.persistence.OidcAuthorityRepository
 import homer.app.services.persistence.ProcessRepository
 import homer.app.services.persistence.QuestionsRepository
 import homer.app.services.persistence.ResultTokenRepository
@@ -42,6 +43,8 @@ internal val persistenceModule =
         single { ContinuationRepository(db = get()) }
 
         single { ResultTokenRepository(db = get()) }
+
+        single { OidcAuthorityRepository(db = get()) }
 
         single { CostRepository(db = get()) }
 

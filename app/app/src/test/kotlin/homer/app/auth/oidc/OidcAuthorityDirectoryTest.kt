@@ -1,8 +1,24 @@
 package homer.app.auth.oidc
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import homer.app.models.Action
 import homer.app.models.Grant
+import homer.app.services.persistence.DatabaseService
+import homer.app.services.persistence.OidcAuthorityRepository
+import homer.app.services.persistence.OidcPrincipalAuthority
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.slf4j.LoggerFactory
+import java.nio.file.Path
+import java.sql.DriverManager
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -12,8 +28,28 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 class OidcAuthorityDirectoryTest {
+    private lateinit var db: DatabaseService
+    private lateinit var dbPath: String
+    private lateinit var repo: OidcAuthorityRepository
+
+    @BeforeEach
+    fun setup(
+        @TempDir dir: Path,
+    ) {
+        dbPath = dir.resolve("oidc.db").toString()
+        db = DatabaseService(dbPath, LoggerFactory.getLogger("t"), Dispatchers.Unconfined)
+        db.migrate()
+        repo = OidcAuthorityRepository(db)
+    }
+
+    @AfterEach
+    fun teardown() {
+        db.close()
+    }
+
     private class MutableClock(
         var now: Instant,
     ) : Clock() {
@@ -22,6 +58,28 @@ class OidcAuthorityDirectoryTest {
         override fun getZone(): ZoneOffset = ZoneOffset.UTC
 
         override fun withZone(zone: java.time.ZoneId): Clock = this
+    }
+
+    private class LogCapture : AutoCloseable {
+        private val appender = ListAppender<ILoggingEvent>().apply { start() }
+        private val root = LoggerFactory.getLogger(LogbackLogger.ROOT_LOGGER_NAME) as LogbackLogger
+
+        init {
+            root.addAppender(appender)
+        }
+
+        val messages: List<String>
+            get() =
+                synchronized(appender) {
+                    appender.list
+                        .filter { it.loggerName.startsWith("homer") }
+                        .map { "${it.formattedMessage} ${it.throwableProxy?.message.orEmpty()}" }
+                }
+
+        override fun close() {
+            root.detachAppender(appender)
+            appender.stop()
+        }
     }
 
     private fun settings(
@@ -49,85 +107,255 @@ class OidcAuthorityDirectoryTest {
 
     private fun memberClaims() = mapOf("groups" to setOf("member"))
 
-    @Test
-    fun `confirm grantsFor and remove manage one principal entry`() {
-        val directory = OidcAuthorityDirectory({ settings() }, MutableClock(Instant.parse("2026-01-01T00:00:00Z")))
-        assertTrue(directory.confirm("alice", memberClaims()))
-        val held = assertNotNull(directory.grantsFor("alice"))
-        assertFalse(held.admin)
-        assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), held.grants)
-        directory.remove("alice")
-        assertNull(directory.grantsFor("alice"))
-    }
+    private fun directory(
+        settings: OidcSettings?,
+        clock: Clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z")),
+    ): OidcAuthorityDirectory = OidcAuthorityDirectory({ settings }, clock, repo)
 
-    @Test
-    fun `a mapping uses the current settings on each read`() {
-        var current = settings()
-        val directory = OidcAuthorityDirectory({ current }, MutableClock(Instant.parse("2026-01-01T00:00:00Z")))
-        assertTrue(directory.confirm("alice", memberClaims()))
-        assertFalse(assertNotNull(directory.grantsFor("alice")).admin)
-        current =
-            settings(
-                mappings = listOf(OidcMapping("groups", "member", role = "admin")),
-            )
-        assertTrue(assertNotNull(directory.grantsFor("alice")).admin)
-    }
-
-    @Test
-    fun `a lapsed entry counts as absent`() {
-        val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
-        val directory = OidcAuthorityDirectory({ settings(sessionMaxAgeMin = 10) }, clock)
-        assertTrue(directory.confirm("alice", memberClaims()))
-        clock.now = clock.now.plus(Duration.ofMinutes(10))
-        assertNull(directory.grantsFor("alice"))
-    }
-
-    @Test
-    fun `capacity refuses a new principal and a lapsed entry frees a slot`() {
-        val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
-        val directory = OidcAuthorityDirectory({ settings(sessionMaxAgeMin = 10) }, clock)
-        repeat(MAX_OIDC_PRINCIPALS) { i ->
-            assertTrue(directory.confirm("user-$i", memberClaims()))
+    private suspend fun insertRow(
+        principal: String,
+        claimValues: String,
+        confirmedAt: Long,
+    ) {
+        db.query {
+            OidcPrincipalAuthority.insert {
+                it[OidcPrincipalAuthority.principal] = principal
+                it[OidcPrincipalAuthority.claimValues] = claimValues
+                it[OidcPrincipalAuthority.confirmedAt] = confirmedAt
+            }
         }
-        assertFalse(directory.confirm("one-too-many", memberClaims()))
-        assertTrue(directory.confirm("user-0", memberClaims()), "an existing principal still confirms at capacity")
-        clock.now = clock.now.plus(Duration.ofMinutes(11))
-        assertTrue(directory.confirm("after-lapse", memberClaims()))
     }
 
-    @Test
-    fun `null settings grant nothing and refuse confirmation`() {
-        val directory = OidcAuthorityDirectory({ null }, MutableClock(Instant.parse("2026-01-01T00:00:00Z")))
-        assertFalse(directory.confirm("alice", memberClaims()))
-        assertNull(directory.grantsFor("alice"))
-    }
-
-    @Test
-    fun `not-allowed and no-mapping entries grant nothing`() {
-        val directory = OidcAuthorityDirectory({ settings() }, MutableClock(Instant.parse("2026-01-01T00:00:00Z")))
-        assertTrue(directory.confirm("outsider", mapOf("groups" to setOf("other"))))
-        assertNull(directory.grantsFor("outsider"))
-        val unmappedDirectory =
-            OidcAuthorityDirectory(
-                { settings(mappings = listOf(OidcMapping("groups", "staff", role = "admin"))) },
-                MutableClock(Instant.parse("2026-01-01T00:00:00Z")),
-            )
-        assertTrue(unmappedDirectory.confirm("unmapped", mapOf("groups" to setOf("member"))))
-        assertNull(unmappedDirectory.grantsFor("unmapped"))
-    }
-
-    @Test
-    fun `seedIfAbsent seeds an absent principal and respects capacity`() {
-        val directory = OidcAuthorityDirectory({ settings() }, MutableClock(Instant.parse("2026-01-01T00:00:00Z")))
-        directory.seedIfAbsent("alice", memberClaims())
-        assertNotNull(directory.grantsFor("alice"))
-        directory.seedIfAbsent("alice", mapOf("groups" to setOf("other")))
-        assertNotNull(directory.grantsFor("alice"), "an existing entry is not reseeded")
-        repeat(MAX_OIDC_PRINCIPALS - 1) { i ->
-            assertTrue(directory.confirm("user-$i", memberClaims()))
+    private fun seedCapacityRows(
+        count: Int,
+        confirmedAt: Long,
+    ) {
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
+            c.createStatement().use { st ->
+                st.execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $count) " +
+                        "INSERT INTO oidc_principal_authority (principal, claim_values, confirmed_at) " +
+                        "SELECT 'user-' || i, '{\"groups\":[\"member\"]}', $confirmedAt FROM n",
+                )
+            }
         }
-        directory.seedIfAbsent("overflow", memberClaims())
-        assertNull(directory.grantsFor("overflow"), "seeding refuses a new principal at capacity")
-        assertNotNull(directory.grantsFor("alice"), "an existing principal still reads at capacity")
     }
+
+    @Test
+    fun `confirm grantsFor and remove manage one principal entry`() =
+        runTest {
+            val directory = directory(settings())
+            assertTrue(directory.confirm("alice", memberClaims()))
+            val held = assertNotNull(directory.grantsFor("alice"))
+            assertFalse(held.admin)
+            assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), held.grants)
+            directory.remove("alice")
+            assertNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `remove deletes the row so a restart does not restore the grant`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = directory(settings(), clock)
+            assertTrue(directory.confirm("alice", memberClaims()))
+            directory.remove("alice")
+            assertTrue(repo.loadConfirmedSince(0).isEmpty())
+            val restarted = directory(settings(), clock)
+            restarted.load()
+            assertNull(restarted.grantsFor("alice"))
+        }
+
+    @Test
+    fun `a mapping uses the current settings on each read`() =
+        runTest {
+            var current = settings()
+            val directory = OidcAuthorityDirectory({ current }, MutableClock(Instant.parse("2026-01-01T00:00:00Z")), repo)
+            assertTrue(directory.confirm("alice", memberClaims()))
+            assertFalse(assertNotNull(directory.grantsFor("alice")).admin)
+            current =
+                settings(
+                    mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+                )
+            assertTrue(assertNotNull(directory.grantsFor("alice")).admin)
+        }
+
+    @Test
+    fun `a lapsed entry counts as absent`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = directory(settings(sessionMaxAgeMin = 10), clock)
+            assertTrue(directory.confirm("alice", memberClaims()))
+            clock.now = clock.now.plus(Duration.ofMinutes(10))
+            assertNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `authority survives a restart`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val settings = settings()
+            val first = directory(settings, clock)
+            assertTrue(first.confirm("alice", memberClaims()))
+
+            val restarted = OidcAuthorityDirectory({ settings }, clock, OidcAuthorityRepository(db))
+            restarted.load()
+            val held = assertNotNull(restarted.grantsFor("alice"))
+            assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), held.grants)
+        }
+
+    @Test
+    fun `lapsed row grants nothing after restart`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val settings = settings(sessionMaxAgeMin = 10)
+            val first = directory(settings, clock)
+            assertTrue(first.confirm("alice", memberClaims()))
+            clock.now = clock.now.plus(Duration.ofMinutes(10))
+
+            val restarted = OidcAuthorityDirectory({ settings }, clock, repo)
+            restarted.load()
+            assertNull(restarted.grantsFor("alice"))
+        }
+
+    @Test
+    fun `malformed row is skipped`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val now = clock.millis()
+            insertRow("bad-json", "{not json secret-claim-canary", now)
+            insertRow("wrong-shape", "{\"groups\":\"wrong-shape-canary\"}", now)
+            insertRow("good", "{\"groups\":[\"member\"]}", now)
+
+            val directory = directory(settings(), clock)
+            LogCapture().use { logs ->
+                directory.load()
+                assertNull(directory.grantsFor("bad-json"))
+                assertNull(directory.grantsFor("wrong-shape"))
+                assertNotNull(directory.grantsFor("good"), "the good row still loads")
+                val warns = logs.messages.filter { it.contains("malformed") }
+                assertTrue(warns.any { it.contains("bad-json") })
+                assertTrue(warns.any { it.contains("wrong-shape") })
+                assertFalse(warns.any { it.contains("secret-claim-canary") || it.contains("wrong-shape-canary") })
+            }
+        }
+
+    @Test
+    fun `future or non-positive confirmed_at counts as lapsed`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val now = clock.millis()
+            insertRow("future", "{\"groups\":[\"member\"]}", now + 60_000)
+            insertRow("epoch-zero", "{\"groups\":[\"member\"]}", 0)
+            insertRow("negative", "{\"groups\":[\"member\"]}", -1)
+
+            val directory = directory(settings(), clock)
+            LogCapture().use { logs ->
+                directory.load()
+                assertNull(directory.grantsFor("future"))
+                assertNull(directory.grantsFor("epoch-zero"))
+                assertNull(directory.grantsFor("negative"))
+                assertTrue(logs.messages.any { it.contains("future") })
+            }
+        }
+
+    @Test
+    fun `capacity refuses a new principal and a lapsed entry frees a slot`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = directory(settings(sessionMaxAgeMin = 10), clock)
+            seedCapacityRows(MAX_OIDC_PRINCIPALS, clock.millis())
+            directory.load()
+
+            assertFalse(directory.confirm("one-too-many", memberClaims()))
+            assertNull(directory.grantsFor("one-too-many"))
+            assertFalse(repo.loadConfirmedSince(0).containsKey("one-too-many"))
+            assertEquals(MAX_OIDC_PRINCIPALS, repo.loadConfirmedSince(0).size)
+
+            clock.now = clock.now.plus(Duration.ofMinutes(5))
+            assertTrue(directory.confirm("user-1", memberClaims()), "an existing principal still confirms at capacity")
+            assertEquals(clock.millis(), repo.loadConfirmedSince(0).getValue("user-1").second)
+
+            clock.now = clock.now.plus(Duration.ofMinutes(11))
+            assertTrue(directory.confirm("after-lapse", memberClaims()))
+        }
+
+    @Test
+    fun `load warns and ignores rows past capacity`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            seedCapacityRows(MAX_OIDC_PRINCIPALS + 1, clock.millis())
+            val directory = directory(settings(), clock)
+            LogCapture().use { logs ->
+                directory.load()
+                assertNotNull(directory.grantsFor("user-1"))
+                assertNull(directory.grantsFor("user-${MAX_OIDC_PRINCIPALS + 1}"))
+                assertTrue(logs.messages.any { it.contains("full") && it.contains("user-${MAX_OIDC_PRINCIPALS + 1}") })
+            }
+        }
+
+    @Test
+    fun `null settings grant nothing and refuse confirmation`() =
+        runTest {
+            val directory = directory(null)
+            assertFalse(directory.confirm("alice", memberClaims()))
+            assertNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `not-allowed and no-mapping entries grant nothing`() =
+        runTest {
+            val directory = directory(settings())
+            assertTrue(directory.confirm("outsider", mapOf("groups" to setOf("other"))))
+            assertNull(directory.grantsFor("outsider"))
+            val unmappedDirectory =
+                OidcAuthorityDirectory(
+                    { settings(mappings = listOf(OidcMapping("groups", "staff", role = "admin"))) },
+                    MutableClock(Instant.parse("2026-01-01T00:00:00Z")),
+                    repo,
+                )
+            assertTrue(unmappedDirectory.confirm("unmapped", mapOf("groups" to setOf("member"))))
+            assertNull(unmappedDirectory.grantsFor("unmapped"))
+        }
+
+    @Test
+    fun `a valid session cookie does not create an entry`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val settings = settings()
+            val directory = directory(settings, clock)
+            val codec = OidcCookieCodec(settings.sessionSecret, null)
+            val now = clock.instant().epochSecond
+            val cookie =
+                codec.seal(
+                    OidcSessionPayload(
+                        principal = "alice",
+                        sub = "sub-1",
+                        claimValues = memberClaims(),
+                        refreshToken = "refresh-token-value",
+                        renewAt = now + 600,
+                        sessionExp = now + 3600,
+                    ),
+                    OidcSessionPayload.serializer(),
+                    OidcCookiePurpose.SESSION,
+                )
+            assertNotNull(openOidcSession(cookie, codec, clock))
+            assertNull(directory.grantsFor("alice"))
+            assertTrue(repo.loadConfirmedSince(0).isEmpty())
+        }
+
+    @Test
+    fun `a throwing repository leaves no grant in memory`() =
+        runTest {
+            val broken = mockk<OidcAuthorityRepository>()
+            coEvery { broken.upsert(any(), any(), any()) } throws IllegalStateException("disk full")
+            val directory =
+                OidcAuthorityDirectory(
+                    { settings() },
+                    MutableClock(Instant.parse("2026-01-01T00:00:00Z")),
+                    broken,
+                )
+            assertFalse(directory.confirm("alice", memberClaims()))
+            assertNull(directory.grantsFor("alice"))
+        }
 }
