@@ -47,6 +47,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
+import org.koin.ktor.ext.get
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.net.URI
@@ -304,6 +305,85 @@ class OidcLoginFlowTest {
         }
 
     @Test
+    fun `oidc as the only auth scheme mounts the provider and routes and authorizes as unsecured mode`() =
+        testApplication {
+            val server = idp()
+            enqueue(server, "alice", listOf("member"))
+            val settings = liveSettings(server)
+            val client = createClient { followRedirects = false }
+            application { configureServer(fullConfig(apiAuth = AuthConfig.Unsecured), oidc = settings) }
+            val callback = signIn(client, settings)
+            assertEquals(resultRedirect(RETURN_TO, "login", "ok"), callback.headers[HttpHeaders.Location])
+            val session = setCookieNamed(callback, settings.cookieName)
+            val authCookie = "${settings.cookieName}=${session.value}"
+            val me =
+                apiJson.decodeFromString(
+                    MeResponse.serializer(),
+                    client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, authCookie) }.bodyAsText(),
+                )
+            assertEquals("alice", me.username)
+            assertNull(me.role)
+            assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), me.grants)
+            // `!<unsecured>` disables the Authorizer entirely (ADR-0039), so the member-only principal
+            // reaches an admin route and reads every agent, not the directory's filter.
+            val costs =
+                client.get("/api/v1/costs") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                }
+            assertEquals(HttpStatusCode.OK, costs.status)
+            val agents =
+                client.get("/api/v1/agents") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                }
+            assertEquals(HttpStatusCode.OK, agents.status)
+            assertTrue(agents.bodyAsText().contains("alpha"))
+            assertTrue(agents.bodyAsText().contains("beta"))
+        }
+
+    @Test
+    fun `me rebuilds a lost directory entry from the session cookie and refuses when the entry grants nothing`() =
+        testApplication {
+            val server = idp()
+            enqueue(server, "alice", listOf("member"))
+            val settings = liveSettings(server)
+            val client = createClient { followRedirects = false }
+            lateinit var directory: OidcAuthorityDirectory
+            application {
+                configureServer(fullConfig(), oidc = settings)
+                directory = this.get<OidcAuthorityDirectory>()
+            }
+            val callback = signIn(client, settings)
+            val session = setCookieNamed(callback, settings.cookieName)
+            val authCookie = "${settings.cookieName}=${session.value}"
+
+            directory.remove("alice")
+            val me =
+                apiJson.decodeFromString(
+                    MeResponse.serializer(),
+                    client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, authCookie) }.bodyAsText(),
+                )
+            assertEquals("alice", me.username)
+            assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), me.grants)
+            val agents =
+                client.get("/api/v1/agents") {
+                    header(HttpHeaders.Cookie, authCookie)
+                    header(CSRF_HEADER, "1")
+                }
+            assertEquals(HttpStatusCode.OK, agents.status)
+            assertTrue(agents.bodyAsText().contains("alpha"))
+            assertFalse(agents.bodyAsText().contains("beta"))
+
+            // An entry whose claim values grant nothing: /me answers 401, the same principal the routes deny.
+            directory.confirm("alice", mapOf("groups" to setOf("outsider")))
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, authCookie) }.status,
+            )
+        }
+
+    @Test
     fun `provider refuses invalid renew-lapsed session-lapsed and state cookies and accepts a valid one`() =
         testApplication {
             val settings = unreachableSettings()
@@ -315,10 +395,13 @@ class OidcLoginFlowTest {
             fun cookie(payload: OidcSessionPayload): String = c.seal(payload, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
 
             val valid = cookie(sessionPayload(now, renewAt = now + 600, sessionExp = now + 1800))
-            assertEquals(
-                HttpStatusCode.Unauthorized,
-                client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, "${settings.cookieName}=$valid") }.status,
-            )
+            // The provider has seeded nothing yet, so /me mirrors it: the entry is rebuilt from the cookie.
+            val seeded =
+                apiJson.decodeFromString(
+                    MeResponse.serializer(),
+                    client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, "${settings.cookieName}=$valid") }.bodyAsText(),
+                )
+            assertEquals("alice", seeded.username)
             assertEquals(
                 HttpStatusCode.Unauthorized,
                 client

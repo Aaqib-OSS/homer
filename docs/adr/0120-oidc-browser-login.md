@@ -147,6 +147,17 @@ secret values.
 - Bad: a new trust boundary — the configured issuer.
 - Bad: a new dependency, Nimbus `oauth2-oidc-sdk` (Apache-2.0).
 
+> **Amendment (2026-12-17) —** The last-confirmed authority directory
+> ships **in memory** for now; the persistence step of the OIDC login
+> work moves it into the SQLite table this ADR records. Until that step
+> lands, two parts of the decision above are interim: the directory does
+> not survive a restart, and nothing deletes an entry when a renewal is
+> refused (renewal itself is not implemented yet — a session past its
+> renewal time is refused outright). The interim loss fails closed: an
+> entry is rebuilt from the holder's own valid session cookie, and grants
+> are always re-mapped through the current config. The whole flow stays
+> production-unreachable until the `!<oidc>` config type arrives.
+
 ## Pros and Cons of the Options
 
 ### Console as public client holding tokens

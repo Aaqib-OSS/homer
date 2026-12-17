@@ -3,8 +3,10 @@ package homer.app.routes
 import homer.app.auth.HomerSession
 import homer.app.auth.bearerCredential
 import homer.app.auth.oidc.OidcRouteWiring
+import homer.app.auth.oidc.OidcSessionPayload
 import homer.app.auth.oidc.handleOidcCallback
 import homer.app.auth.oidc.handleOidcLogin
+import homer.app.auth.oidc.normalizedReturnOrigins
 import homer.app.auth.oidc.openOidcSession
 import homer.app.auth.principalFor
 import homer.app.infra.PasswordVerifier
@@ -61,13 +63,15 @@ private fun Route.oidcAuthRoutes(
     deps: UnsecuredDeps,
     oidc: OidcRouteWiring,
 ) {
+    // Normalized once at wiring, never per request: returnTo matching compares against this one form.
+    val allowedOrigins = normalizedReturnOrigins(deps.corsAllowedOrigins)
     route("/api/v1/auth/oidc") {
         rateLimit(RateLimitName("oidc-login")) {
             get("/login") {
-                handleOidcLogin(call, oidc, deps.corsAllowedOrigins)
+                handleOidcLogin(call, oidc, allowedOrigins)
             }
             get("/callback") {
-                handleOidcCallback(call, oidc, deps.corsAllowedOrigins)
+                handleOidcCallback(call, oidc, allowedOrigins)
             }
         }
     }
@@ -132,7 +136,8 @@ private fun Route.sessionAuthRoutes(
 
 /**
  * `GET /api/v1/auth/me`: the username, role and grants of the caller's own principal — the bearer
- * token's when the request carries one and [bearerScheme] is configured, else the session cookie's.
+ * token's when the request carries one and [bearerScheme] is configured, else a valid OIDC session
+ * cookie's, else the password session's. A dead OIDC cookie falls through to the session.
  */
 private fun Route.meRoute(
     authorizer: Authorizer,
@@ -142,23 +147,28 @@ private fun Route.meRoute(
 ) {
     get("/api/v1/auth/me") {
         val credential = bearerCredential(call.request.headers[HttpHeaders.Authorization])
+        val oidcSession = oidc?.let { openOidcSession(call.request.cookies[it.settings.cookieName], it.codec, it.clock) }
         when {
             bearerScheme != null && credential != null -> call.respondBearerMe(authorizer, bearerScheme, credential)
-            oidc != null && call.request.cookies[oidc.settings.cookieName] != null -> call.respondOidcMe(oidc)
+            oidc != null && oidcSession != null -> call.respondOidcMe(oidc, oidcSession)
             passwordScheme != null -> call.respondSessionMe(passwordScheme)
-            oidc != null -> call.respondOidcMe(oidc)
+            oidc != null -> call.respondOidcMe(oidc, null)
             else -> call.respond(HttpStatusCode.Unauthorized)
         }
     }
 }
 
 /** The `/me` answer for the OIDC session cookie: its directory grants, or `401` when absent, expired or unmatched. */
-private suspend fun ApplicationCall.respondOidcMe(oidc: OidcRouteWiring) {
-    val payload = openOidcSession(request.cookies[oidc.settings.cookieName], oidc.codec, oidc.clock)
+private suspend fun ApplicationCall.respondOidcMe(
+    oidc: OidcRouteWiring,
+    payload: OidcSessionPayload?,
+) {
     if (payload == null) {
         respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))
         return
     }
+    // Mirror the provider: the directory is in memory, so a valid cookie re-seeds the entry a restart lost.
+    oidc.directory.seedIfAbsent(payload.principal, payload.claimValues)
     val held = oidc.directory.grantsFor(payload.principal)
     if (held == null) {
         respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))

@@ -4,6 +4,7 @@ import com.nimbusds.oauth2.sdk.id.State
 import com.nimbusds.oauth2.sdk.pkce.CodeVerifier
 import com.nimbusds.openid.connect.sdk.Nonce
 import homer.app.exceptions.ValidationException
+import homer.app.infra.matchesTokenConstantTime
 import homer.app.models.ErrorResponse
 import io.ktor.http.CookieEncoding
 import io.ktor.http.HttpStatusCode
@@ -14,7 +15,6 @@ import org.slf4j.LoggerFactory
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.time.Clock
 
 private val logger = LoggerFactory.getLogger("homer.app.auth.oidc.OidcLoginRoutes")
@@ -35,7 +35,10 @@ internal class OidcRouteWiring(
 
 internal fun oidcStateCookieName(settings: OidcSettings): String = "${settings.cookieName}_state"
 
-/** `GET /api/v1/auth/oidc/login`: validate `returnTo`, mint state/nonce/PKCE, seal the state cookie, redirect to the IdP. */
+/**
+ * `GET /api/v1/auth/oidc/login`: validate `returnTo`, mint state/nonce/PKCE, seal the state cookie, redirect to the IdP.
+ * [allowedOrigins] is the configured `corsAllowedOrigins` already reduced to [normalizedReturnOrigins]'s form.
+ */
 internal suspend fun handleOidcLogin(
     call: ApplicationCall,
     wiring: OidcRouteWiring,
@@ -58,7 +61,10 @@ internal suspend fun handleOidcLogin(
     call.respondRedirect(authorizationUri)
 }
 
-/** `GET /api/v1/auth/oidc/callback`: validate state, exchange the code, map authority and issue the session cookie. */
+/**
+ * `GET /api/v1/auth/oidc/callback`: validate state, exchange the code, map authority and issue the session cookie.
+ * [allowedOrigins] is the configured `corsAllowedOrigins` already reduced to [normalizedReturnOrigins]'s form.
+ */
 internal suspend fun handleOidcCallback(
     call: ApplicationCall,
     wiring: OidcRouteWiring,
@@ -109,16 +115,11 @@ private fun readStatePayload(
         throw ValidationException("Expired OIDC state")
     }
     val presented = call.request.queryParameters["state"]
-    if (presented == null || !constantTimeEquals(presented, payload.state)) {
+    if (presented == null || !matchesTokenConstantTime(payload.state, presented)) {
         throw ValidationException("OIDC state mismatch")
     }
     return payload
 }
-
-private fun constantTimeEquals(
-    presented: String,
-    expected: String,
-): Boolean = MessageDigest.isEqual(presented.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))
 
 private suspend fun exchangeCode(
     code: String?,
@@ -128,7 +129,9 @@ private suspend fun exchangeCode(
     if (code.isNullOrBlank()) return null
     return try {
         wiring.client.exchangeCode(code, state.codeVerifier, state.nonce)
-    } catch (_: OidcFailure) {
+    } catch (e: OidcFailure) {
+        // The reason is one of the client's fixed strings, never a code or token (ADR-0047 rule 7).
+        logger.warn("OIDC code exchange failed: {}", e.message)
         null
     }
 }
@@ -258,10 +261,15 @@ private fun requireReturnTo(
             ?: throw ValidationException("Invalid returnTo")
     val uri = parseUri(candidate) ?: throw ValidationException("Invalid returnTo")
     val origin = originOf(uri) ?: throw ValidationException("Invalid returnTo")
-    val allowed = allowedOrigins.mapNotNull(::normalizeOrigin)
-    if (uri.rawUserInfo != null || origin !in allowed) throw ValidationException("Invalid returnTo")
+    if (uri.rawUserInfo != null || origin !in allowedOrigins) throw ValidationException("Invalid returnTo")
     return candidate
 }
+
+/**
+ * The configured `corsAllowedOrigins`, boot-validated by `isCorsOrigin`, reduced to [originOf]'s matching form
+ * (the boot check keeps an explicit default port, this elides it) — one parser on both sides of the comparison.
+ */
+internal fun normalizedReturnOrigins(origins: List<String>): List<String> = origins.mapNotNull(::normalizeOrigin)
 
 private fun originOf(uri: URI): String? {
     if (!uri.isAbsolute || uri.host.isNullOrBlank()) return null

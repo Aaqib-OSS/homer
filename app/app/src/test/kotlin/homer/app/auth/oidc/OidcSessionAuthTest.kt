@@ -23,6 +23,7 @@ import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class OidcSessionAuthTest {
     private val now = Instant.parse("2026-01-01T00:00:00Z")
@@ -91,6 +92,32 @@ class OidcSessionAuthTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals("oidc:alice", response.bodyAsText())
             assertNotNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `provider authenticating a present entry keeps its claim values`() =
+        testApplication {
+            val directory = OidcAuthorityDirectory({ settings }, clock)
+            // An entry whose claim values differ from the cookie's: reseeding would overwrite them and grant.
+            assertTrue(directory.confirm("alice", mapOf("groups" to setOf("admin"))))
+            assertNull(directory.grantsFor("alice"))
+            application {
+                install(Authentication) {
+                    oidcSessionProvider(settings, codec, directory, clock)
+                }
+                routing {
+                    authenticate("auth-oidc") {
+                        get("/protected") { call.respondText(call.principal<UserIdPrincipal>()?.name ?: "none") }
+                    }
+                }
+            }
+            val response =
+                client.get("/protected") {
+                    header(HttpHeaders.Cookie, "${settings.cookieName}=${seal()}")
+                }
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals("oidc:alice", response.bodyAsText())
+            assertNull(directory.grantsFor("alice"), "the present entry's claim values are not overwritten by the cookie's")
         }
 
     @Test

@@ -109,6 +109,7 @@ class Authorizer(
     ): Boolean = canSee(principal, owner, agentName) && hasAction(principal, Action.RUN, agentName)
 
     companion object {
+        // Deliberately not `auth/`'s OIDC_PRINCIPAL_PREFIX: services never import auth/ (ADR-0083); drift fails closed.
         private const val OIDC_PRINCIPAL_PREFIX = "oidc:"
 
         fun from(

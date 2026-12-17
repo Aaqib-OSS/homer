@@ -11,6 +11,7 @@ internal const val MAX_OIDC_PRINCIPALS = 10_000
 /**
  * In-memory map from an OIDC principal to the claim values its login confirmed; grants are recomputed
  * from the current settings on read, and entries lapse after `sessionMaxAgeMin` (ADR-0120, ADR-0037).
+ * In memory until the persistence step lands (ADR-0120 amendment, 2026-12-17); its loss fails closed.
  */
 internal class OidcAuthorityDirectory(
     private val settings: () -> OidcSettings?,
@@ -62,15 +63,16 @@ internal class OidcAuthorityDirectory(
         }
     }
 
-    /** Seeds an absent principal from a valid session cookie without refreshing an existing entry; respects capacity. */
+    /**
+     * Seeds an absent principal from a valid session cookie without refreshing an existing entry; respects capacity.
+     * No sweep here: this runs per authenticated request, so lapsed-entry removal stays on [confirm] and [grantsFor].
+     */
     internal fun seedIfAbsent(
         principal: String,
         claimValues: Map<String, Set<String>>,
     ) {
         synchronized(lock) {
-            val current = settings() ?: return
-            purgeLapsed(current)
-            if (entries.containsKey(principal) || entries.size >= MAX_OIDC_PRINCIPALS) return
+            if (settings() == null || entries.containsKey(principal) || entries.size >= MAX_OIDC_PRINCIPALS) return
             entries[principal] = Entry(claimValues, clock.instant())
         }
     }
