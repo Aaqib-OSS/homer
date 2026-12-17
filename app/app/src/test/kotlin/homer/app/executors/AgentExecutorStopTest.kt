@@ -104,6 +104,8 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
             // The stop is stamped when it was detected, not after the stop steps ran: the
             // record's timeline must not place them before the stop itself.
             assertEquals(NOW + 1, executionInfos.last().end, "stop.at must be read before the stop steps run")
+            // The stop phase's first step sets the current command as any phase's first step does.
+            coVerify { mockProcessManager.setCurrentCommand(testProcessId, "Save report", any()) }
         }
 
     @Test
@@ -123,6 +125,39 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
             // The agent's one command is 0, its stop step 1: the streams' `cmd` names those
             // indices, not the rows' positions.
             assertEquals(listOf(0, 1), executionInfos.map { it.commandIndex })
+        }
+
+    @Test
+    fun `a when-skipped stop step records a skip row carrying onStop and its index`() =
+        runTest {
+            // The regular step times out into the stop phase; the stop step's own `when:` predicate
+            // evaluates false, so it is skipped — its row still names the stop step's index and onStop.
+            val agent =
+                stoppableAgent(
+                    listOf(saveReport().copy(whenClause = When(When.Operator.ALL, listOf("false-expr")))),
+                )
+            coEvery { mockExecutor.execute(any(), any(), any()) } coAnswers {
+                throw CancellationException("Timeout reached. 60s.")
+            }
+            coEvery { mockShell.cmd(any(), any()) } answers {
+                TestFixtures.mockCommandResult(
+                    exitCode = 1,
+                    stdOut = secondArg<ExecOutput>().stdOut,
+                    stdErr = secondArg<ExecOutput>().stdErr,
+                )
+            }
+
+            assertThrows<CancellationException> { executor(agent).execute() }
+
+            val skippedStop = executionInfos.last()
+            assertTrue(skippedStop.skipped)
+            assertTrue(skippedStop.onStop)
+            // The agent's one command is 0, its stop step 1.
+            assertEquals(1, skippedStop.commandIndex)
+            assertTrue(
+                skippedStop.errMsg!!.contains("when.all"),
+                "expected the skip reason to reach the row, got: ${skippedStop.errMsg}",
+            )
         }
 
     @Test

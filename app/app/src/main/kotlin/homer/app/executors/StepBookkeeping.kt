@@ -161,14 +161,12 @@ private fun shouldStopAfter(
     }
 
 /**
- * Records [run]'s ExecutionInfo for [outcome] and ends its span; returns the next step's start
+ * Records [run]'s ExecutionInfo for [ending] and ends its span; returns the next step's start
  * time when one starts now.
  */
 internal suspend fun completeCommand(
     run: StepRun,
-    outcome: CommandOutcome,
-    executedResult: CommandResult?,
-    stoppedBy: StopReason?,
+    ending: StepEnding,
     stepRecords: StepRecords,
     processId: Int,
     artifactsDir: Path,
@@ -178,34 +176,41 @@ internal suspend fun completeCommand(
     // A retried attempt may write other files than attempt 0: the result's paths, else the tracked
     // per-attempt ones (the last attempt threw), else attempt 0 (the executor never ran).
     val recordedStdOut =
-        executedResult?.stdOut ?: stepRecords.getCommandArtifacts(processId, index)?.stdOut ?: stdOut
+        ending.executedResult?.stdOut ?: stepRecords.getCommandArtifacts(processId, index)?.stdOut ?: stdOut
     val recordedStdErr =
-        executedResult?.stdErr ?: stepRecords.getCommandArtifacts(processId, index)?.stdErr ?: stdErr
+        ending.executedResult?.stdErr ?: stepRecords.getCommandArtifacts(processId, index)?.stdErr ?: stdErr
     val executionInfo =
         ExecutionInfo(
             label = command.label,
             start = startTime,
             end = endTime,
-            resultCode = outcome.exitCode,
+            resultCode = ending.outcome.exitCode,
             stdOut = recordedStdOut.relativeTo(artifactsDir),
             stdErr = recordedStdErr.relativeTo(artifactsDir),
-            errMsg = (outcome as? CommandOutcome.Failure)?.errMsg,
-            outputTruncated = (outcome as? CommandOutcome.Failure)?.outputTruncated ?: false,
+            errMsg = (ending.outcome as? CommandOutcome.Failure)?.errMsg,
+            outputTruncated = (ending.outcome as? CommandOutcome.Failure)?.outputTruncated ?: false,
             // A step a graceful stop interrupted returns no result; its executor left the charge here,
             // so the step still carries what the CLI spent. ADR-0108.
-            llmAccounting = executedResult?.llmAccounting ?: run.executionContext.facts.interruptedAccounting,
+            llmAccounting = ending.executedResult?.llmAccounting ?: run.executionContext.facts.interruptedAccounting,
             kind = command.kind,
-            stoppedBy = stoppedBy?.wire,
+            stoppedBy = ending.stoppedBy?.wire,
             onStop = onStop,
             commandIndex = index,
         )
     // The current command clears unless the next step starts now; success and skip share
     // nextBoundary, so the two paths cannot drift.
-    val next = nextBoundary(nextCommand, stop = shouldStopAfter(outcome, command), now = endTime)
+    val next = nextBoundary(nextCommand, stop = shouldStopAfter(ending.outcome, command), now = endTime)
     stepRecords.completeStep(processId, executionInfo, next?.first, next?.second)
     commandSpan.end()
     return next?.second
 }
+
+/** A step's ending: how it came out, the result its executor returned (null before it ran), and why a graceful stop interrupted it. */
+internal data class StepEnding(
+    val outcome: CommandOutcome,
+    val executedResult: CommandResult?,
+    val stoppedBy: StopReason?,
+)
 
 /** The `when`-predicate evaluation failure [whenResult] describes, with its operator-authored text redacted. */
 internal fun evalError(

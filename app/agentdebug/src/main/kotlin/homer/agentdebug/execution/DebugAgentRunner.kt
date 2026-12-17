@@ -97,12 +97,13 @@ class DebugAgentRunner(
         println("[INFO] Env: $globalEnvCount global + $agentEnvCount agent + $inputCount input = $totalVars vars")
 
         val executionConfig = ExecutionConfig()
+        val session = DebugSession(workspace, executorFactory, textCompiler, executionConfig)
         val tally = RunTally()
 
         val indicesToRun = if (cmdIndex != null) listOf(cmdIndex) else commands.indices.toList()
 
         for (i in indicesToRun) {
-            if (tally.record(runCommand(i, commands[i], totalCmds, workspace, executorFactory, textCompiler, executionConfig))) break
+            if (tally.record(runCommand(session, i, commands[i], totalCmds))) break
         }
 
         finish(tally, workspace)
@@ -216,13 +217,10 @@ class DebugAgentRunner(
     }
 
     private suspend fun runCommand(
+        session: DebugSession,
         i: Int,
         cmd: Command,
         totalCmds: Int,
-        workspace: Workspace,
-        executorFactory: CommandExecutorFactory,
-        textCompiler: DefaultTextCompiler,
-        executionConfig: ExecutionConfig,
     ): StepOutcome {
         val displayIndex = "$i/${totalCmds - 1}"
 
@@ -238,17 +236,17 @@ class DebugAgentRunner(
         if (dryRun) {
             DryRunPrinter.print(
                 cmd,
-                workspace.config.env,
-                SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames),
+                session.workspace.config.env,
+                SecretRedactor.from(session.workspace.config.env, session.workspace.config.secretEnvNames),
             )
             return StepOutcome.PRINTED
         }
 
         // Evaluate `when` predicate before running the command (real-run only).
         // Dry-run already printed the predicate via DryRunPrinter.
-        evaluateWhen(cmd, i, workspace)?.let { return it }
+        evaluateWhen(cmd, i, session.workspace)?.let { return it }
 
-        return executeCommand(i, cmd, workspace, executorFactory, textCompiler, executionConfig)
+        return executeCommand(session, i, cmd)
     }
 
     /** Why [cmd] is not executed in debug mode, as its `[SKIP]` line; `null` = it runs. */
@@ -308,21 +306,19 @@ class DebugAgentRunner(
     }
 
     private suspend fun executeCommand(
+        session: DebugSession,
         i: Int,
         cmd: Command,
-        workspace: Workspace,
-        executorFactory: CommandExecutorFactory,
-        textCompiler: DefaultTextCompiler,
-        executionConfig: ExecutionConfig,
     ): StepOutcome {
-        val artifactNames = artifactNamesFor(i, workspace, textCompiler)
+        val workspace = session.workspace
+        val artifactNames = artifactNamesFor(i, workspace, session.textCompiler)
         val stdOut = artifactNames.stdOut(0)
         val stdErr = artifactNames.stdErr(0)
 
         val context =
             ExecutionContext(
                 workspace = workspace,
-                config = executionConfig,
+                config = session.executionConfig,
                 shell = workspace.shellExecutor,
                 stdOut = stdOut,
                 stdErr = stdErr,
@@ -330,7 +326,7 @@ class DebugAgentRunner(
             )
 
         val startMs = System.currentTimeMillis()
-        val finalResult = executeTailing(cmd, context, executorFactory)
+        val finalResult = executeTailing(cmd, context, session.executorFactory)
 
         val durationSec = (System.currentTimeMillis() - startMs) / 1000.0
         println("[CMD $i] exit=${finalResult.exitCode}  duration=${durationSec}s")
@@ -433,6 +429,14 @@ class DebugAgentRunner(
         reader.flushRemaining(path.readText())
     }
 }
+
+/** A debug run's execution environment, built once and shared by every command of the run. */
+private data class DebugSession(
+    val workspace: Workspace,
+    val executorFactory: CommandExecutorFactory,
+    val textCompiler: DefaultTextCompiler,
+    val executionConfig: ExecutionConfig,
+)
 
 /** The run's counters, fed one [StepOutcome] per command. */
 private class RunTally {

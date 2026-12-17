@@ -123,10 +123,7 @@ class AgentExecutor(
             val handover =
                 runStep(
                     session = session,
-                    step = step,
-                    indexedCommand = indexedCommand,
-                    nextCommand = steps.getOrNull(step + 1)?.value,
-                    carriedStart = startedAt,
+                    entry = StepEntry(step, indexedCommand.value, steps.getOrNull(step + 1)?.value, startedAt),
                     plan = regularStepPlan(indexedCommand, runDeadline, startedAt, facts),
                 )
             pendingStart = handover.nextStart
@@ -135,22 +132,20 @@ class AgentExecutor(
     }
 
     /**
-     * Runs the [step]-th selected command, [carriedStart] being the start time the previous step's
-     * boundary recorded; the handover says when the next step starts and whether the run finishes here.
+     * Runs the step [entry] names, its [StepEntry.startTime] the previous step's boundary recorded, or now for a
+     * phase's first step and for each stop step; the handover says when the next step starts and whether the run
+     * finishes here.
      */
     private suspend fun runStep(
         session: RunnerSession,
-        step: Int,
-        indexedCommand: IndexedValue<Command>,
-        nextCommand: Command?,
-        carriedStart: Long?,
+        entry: StepEntry,
         plan: StepPlan,
     ): StepHandover {
-        val (_, command) = indexedCommand
-        val startTime = carriedStart ?: nowEpochSec()
+        val command = entry.command
+        val startTime = entry.startTime
         // Only a phase's first step is set here: a later step's start rides the
         // previous step's boundary transaction, so a step boundary is one write.
-        if (step == 0) {
+        if (entry.position == 0) {
             stepRecords.setCurrentCommand(processId, command.label, startTime)
         }
         val commandSpan = startCommandSpan(telemetryService, parentContext, session, plan.artifactIndex, command)
@@ -179,27 +174,12 @@ class AgentExecutor(
         val whenResult =
             evaluateWhen(workspace, command, session, plan.artifactIndex, executorFactory.fileOperations, commandSpan)
 
+        val run =
+            StepRun(plan.artifactIndex, command, entry.nextCommand, startTime, commandSpan, stdOut, stdErr, executionContext, plan.onStop)
         if (whenResult is WhenEvaluator.Result.Skip) {
-            return StepHandover(
-                recordSkip(
-                    command,
-                    startTime,
-                    nextCommand,
-                    executionContext,
-                    commandSpan,
-                    whenResult,
-                    plan.onStop,
-                    plan.artifactIndex,
-                ),
-                finishRun = false,
-            )
+            return StepHandover(recordSkip(run, whenResult), finishRun = false)
         }
-        return runCommand(
-            StepRun(plan.artifactIndex, command, nextCommand, startTime, commandSpan, stdOut, stdErr, executionContext, plan.onStop),
-            artifactNameFailure,
-            whenResult,
-            plan.deadline,
-        )
+        return runCommand(run, artifactNameFailure, whenResult, plan.deadline)
     }
 
     /** The context one command runs under: where its artifacts go, its timeout, and the facts it reports. */
@@ -227,50 +207,42 @@ class AgentExecutor(
             facts = plan.facts,
         )
 
-    /** Records a step its `when` predicate skipped; returns the next step's start time, if one starts now. */
+    /** Records the step [run] describes, which its `when` predicate skipped; returns the next step's start time, if one starts now. */
     private suspend fun recordSkip(
-        command: Command,
-        startTime: Long,
-        nextCommand: Command?,
-        executionContext: ExecutionContext,
-        commandSpan: Span,
-        whenResult: WhenEvaluator.Result.Skip,
-        onStop: Boolean = false,
-        // The skipped step's index in the agent's `commands`, the index the streams' `cmd`
-        // parameter names.
-        commandIndex: Int? = null,
+        run: StepRun,
+        skip: WhenEvaluator.Result.Skip,
     ): Long? {
         var nextStart: Long? = null
         withContext(NonCancellable) {
             val endTime = nowEpochSec()
             // Operator-authored text (the `when` expression) can carry a secret, and errMsg reaches the
             // status API. CWE-532
-            val redactor = executionContext.secretRedactor()
+            val redactor = run.executionContext.secretRedactor()
             // A skip still hands over to the next step: its boundary sets that
             // step's currentCommand, in the same transaction as this append.
-            val next = nextBoundary(nextCommand, stop = false, now = endTime)
+            val next = nextBoundary(run.nextCommand, stop = false, now = endTime)
             if (next != null) nextStart = next.second
             stepRecords.completeStep(
                 processId,
                 ExecutionInfo(
-                    label = command.label,
-                    start = startTime,
+                    label = run.command.label,
+                    start = run.startTime,
                     end = endTime,
                     resultCode = -1,
                     stdOut = null,
                     stdErr = null,
-                    errMsg = redactor.redact(whenResult.reason),
+                    errMsg = redactor.redact(skip.reason),
                     skipped = true,
-                    kind = command.kind,
-                    onStop = onStop,
-                    commandIndex = commandIndex,
+                    kind = run.command.kind,
+                    onStop = run.onStop,
+                    commandIndex = run.index,
                 ),
                 next?.first,
                 next?.second,
             )
-            commandSpan.setAttribute("cmd.skipped", true)
-            commandSpan.setStatus(StatusCode.OK)
-            commandSpan.end()
+            run.commandSpan.setAttribute("cmd.skipped", true)
+            run.commandSpan.setStatus(StatusCode.OK)
+            run.commandSpan.end()
         }
         return nextStart
     }
@@ -324,7 +296,8 @@ class AgentExecutor(
             throw e
         } finally {
             withContext(NonCancellable) {
-                nextStart = completeCommand(run, outcome, executedResult, stoppedBy, stepRecords, processId, artifactsDir)
+                nextStart =
+                    completeCommand(run, StepEnding(outcome, executedResult, stoppedBy), stepRecords, processId, artifactsDir)
             }
         }
 
@@ -393,10 +366,7 @@ class AgentExecutor(
                 val handover =
                     runStep(
                         session = session,
-                        step = ordinal,
-                        indexedCommand = IndexedValue(index, command),
-                        nextCommand = steps.getOrNull(ordinal + 1),
-                        carriedStart = startedAt,
+                        entry = StepEntry(ordinal, command, steps.getOrNull(ordinal + 1), startedAt),
                         plan = stopStepPlan(index, command, deadline, startedAt, stopEnv),
                     )
                 if (handover.finishRun) break
@@ -489,6 +459,14 @@ internal sealed interface CommandOutcome {
 private data class StepHandover(
     val nextStart: Long?,
     val finishRun: Boolean,
+)
+
+/** One selected step of a phase: its position in that phase's list, its command and successor, and its start time. */
+private data class StepEntry(
+    val position: Int,
+    val command: Command,
+    val nextCommand: Command?,
+    val startTime: Long,
 )
 
 /** A step's artifact names, the attempt-0 render (a failure re-thrown inside the step's try), and the paths used. */
