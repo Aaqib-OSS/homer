@@ -259,6 +259,53 @@ class OidcLoginFlowTest {
         }
 
     @Test
+    fun `a valid oidc cookie answers me ahead of a valid password session`() =
+        testApplication {
+            val settings = directSettings()
+            val client = createClient { followRedirects = false }
+            val password =
+                AuthConfig.Password(
+                    users =
+                        mapOf(
+                            "bob" to
+                                PasswordUserConfig(
+                                    passwordHash = PasswordVerifier().hash("pw", cost = 4),
+                                    grants = listOf(Grant(listOf("beta"), listOf(Action.READ))),
+                                ),
+                        ),
+                    sessionSecret = SESSION_SECRET,
+                    cookieSecure = false,
+                    bcryptCost = 4,
+                )
+            application { configureServer(fullConfig(apiAuth = password), oidc = settings) }
+            val login =
+                client.post("/api/v1/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"username":"bob","password":"pw"}""")
+                }
+            assertEquals(HttpStatusCode.OK, login.status)
+            val passwordSession = setCookieNamed(login, password.cookieName)
+            val oidcSession =
+                codec(settings).seal(
+                    sessionPayload(Instant.now().epochSecond),
+                    OidcSessionPayload.serializer(),
+                    OidcCookiePurpose.SESSION,
+                )
+            val me =
+                client.get("/api/v1/auth/me") {
+                    header(
+                        HttpHeaders.Cookie,
+                        "${settings.cookieName}=$oidcSession; ${password.cookieName}=${passwordSession.value}",
+                    )
+                }
+            assertEquals(HttpStatusCode.OK, me.status)
+            val answer = apiJson.decodeFromString(MeResponse.serializer(), me.bodyAsText())
+            // The OIDC identity wins: a stale password session must not shadow it on /me.
+            assertEquals("alice", answer.username)
+            assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), answer.grants)
+        }
+
+    @Test
     fun `non-member is redirected with access_denied and gets no session cookie`() =
         testApplication {
             val server = idp()
