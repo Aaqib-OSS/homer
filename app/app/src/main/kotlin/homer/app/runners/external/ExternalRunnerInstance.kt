@@ -5,20 +5,37 @@ import homer.app.runners.queue.ClaimConsumerInfo
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
+ * An instance's declared registration: the server-assigned identity ([id], [registeredAt]) and the fields the
+ * registering runner declared. A parameter object, so it is exempt from the constructor-width cap (ADR-0082).
+ */
+data class ExternalRunnerRegistration(
+    val id: String,
+    val name: String,
+    val declaredName: String?,
+    val tags: Set<String>,
+    val declaredConcurrency: Int,
+    val version: String?,
+    val registeredAt: Long,
+)
+
+/**
  * One registered pull-mode instance: a claim-queue consumer whose permits are its declared `concurrency` (ADR-0066).
  * [matches] also refuses while saturated or draining, so the queue's `take` never hands it a request it cannot serve.
  */
 class ExternalRunnerInstance(
-    val id: String,
-    val name: String,
     override val alias: String,
-    override val tags: Set<String>,
-    val declaredConcurrency: Int,
-    val version: String?,
-    val registeredAt: Long,
-    /** The name the request declared, null when it sent none ([name] then falls back to an id prefix). */
-    val declaredName: String? = null,
+    private val registration: ExternalRunnerRegistration,
 ) : ClaimConsumerInfo {
+    val id: String get() = registration.id
+    val name: String get() = registration.name
+    override val tags: Set<String> get() = registration.tags
+    val declaredConcurrency: Int get() = registration.declaredConcurrency
+    val version: String? get() = registration.version
+    val registeredAt: Long get() = registration.registeredAt
+
+    /** The name the request declared, null when it sent none ([name] then falls back to an id prefix). */
+    val declaredName: String? get() = registration.declaredName
+
     override val concurrency: Int get() = declaredConcurrency
 
     /**
@@ -33,7 +50,7 @@ class ExternalRunnerInstance(
     override val inUse: Int get() = activeSessions.get()
 
     @Volatile
-    var lastSeenAt: Long = registeredAt
+    var lastSeenAt: Long = registration.registeredAt
 
     @Volatile
     override var draining: Boolean = false

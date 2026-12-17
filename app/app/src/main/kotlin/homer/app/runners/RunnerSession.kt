@@ -5,16 +5,6 @@ import homer.app.models.ExtraUploadSpec
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 
-enum class DownloadMode {
-    OVERLAY,
-
-    OVERWRITE,
-
-    /** Local extras absent remotely are deleted only after a fully successful download; a partial transfer or
-     * missing remote path leaves the target untouched. Single-file downloads have no extras scope (OVERWRITE). See ADR-0055. */
-    MIRROR,
-}
-
 /** A run's soft and hard wall-clock deadlines in epoch seconds: at [softEpochSec] the run must stop gracefully
  * (interrupt the step, then run its stop steps); at [hardEpochSec] the backend kills it. See ADR-0108. */
 data class RunDeadline(

@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
  * `echoScoped` holds `run`+`read` on `echo` only, so it probes a `fail` run started by the admin token.
  */
 class ProcessIsolationTest : E2eTestBase() {
-    private val scopedAuth = "Bearer echo-scoped-token"
+    private val scopedAuth = "Bearer echo-scoped-token-0123456789abcdef0123456789"
 
     @Test
     fun `scoped token cannot see or list another agent's run`() =
@@ -117,7 +117,7 @@ class ProcessIsolationTest : E2eTestBase() {
 
             val scoped =
                 E2e.client.get("/api/v1/status/$skippedId") {
-                    header(HttpHeaders.Authorization, "Bearer skip-scoped-token")
+                    header(HttpHeaders.Authorization, "Bearer skip-scoped-token-0123456789abcdef0123456789")
                 }
             assertEquals(HttpStatusCode.OK, scoped.status, "skipScoped holds a read grant on lock-skip-scoped")
             val scopedInfo = E2e.json.decodeFromString<ProcessInfo>(scoped.bodyAsText())

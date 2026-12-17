@@ -212,6 +212,24 @@ class DependencyVerificationGateTest {
     }
 
     @Test
+    fun `every repository block asks the Maven Central mirror before Maven Central`() {
+        val mirror = """maven("https://maven-central.storage-download.googleapis.com/maven2/")"""
+        for (settings in listOf("app/settings.gradle.kts", "app/buildSrc/settings.gradle.kts")) {
+            for (block in listOf("pluginManagement {", "dependencyResolutionManagement {")) {
+                val text = read(settings)
+                assertTrue(block in text, "$settings no longer declares `$block`, so the mirror guard lost its anchor.")
+                val repositories = text.substringAfter(block).substringBefore("\n}")
+                val central = repositories.indexOf("mavenCentral()")
+                assertTrue(
+                    repositories.indexOf(mirror) in 0 until central,
+                    "$settings no longer lists the Maven Central mirror before mavenCentral() under `$block`: Maven " +
+                        "Central rate-limits GitHub's runner IPs, and a 429 fails the job (ADR-0084, amendment 2026-12-16).",
+                )
+            }
+        }
+    }
+
+    @Test
     fun `plugins Maven Central does not carry are routed to the Plugin Portal alone`() {
         val buildSrc = "app/buildSrc/settings.gradle.kts"
         val portalOnly =

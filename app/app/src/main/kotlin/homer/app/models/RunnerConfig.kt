@@ -3,13 +3,6 @@ package homer.app.models
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/**
- * How long Homer holds a pull runner's `claim` or `next` long-poll before answering 204.
- * `RunnerProtocol.POLL_SEC` is defined as this, so the heartbeat floor below and the protocol
- * cannot drift apart.
- */
-const val RUNNER_LONG_POLL_SEC = 30
-
 /** Kubernetes object a run executes in: a bare Pod (default) or a Job. */
 @Serializable
 enum class KubernetesWorkload { Pod, Job }
@@ -71,6 +64,12 @@ sealed class RunnerConfig {
          * Kubernetes read. See ADR-0108.
          */
         val gracefulStopSeconds: Long? = null,
+        /**
+         * Opt-in: re-run a command whose exec channel was lost before the command started, proven by the
+         * launcher's claim under the pod's runtime dir. A lost channel with the claim taken still kills and
+         * fails (ADR-0103 amendment), and the image needs `sh` and `mkdir`.
+         */
+        val retryUnstartedExec: Boolean = false,
         val jobTtlSecondsAfterFinished: Long? = null,
         val homerApiUrl: String? = null,
         /** Per-runner env, layered between `globalEnv` and agent `env`. See SERVER.md, "Remote runners". */

@@ -62,8 +62,6 @@ class KubernetesApiReadTimeoutTest {
 
     @Test
     fun `an exec silent for longer than the read timeout still completes`() {
-        // Exec resolves the container name with a REST read before it upgrades.
-        server.enqueue(MockResponse.Builder().body(POD_WITH_ONE_CONTAINER).build())
         server.enqueue(MockResponse.Builder().webSocketUpgrade(silentThenExit()).build())
         val exec = KubernetesApiExecClient(KubernetesExec(apiClient()))
 
@@ -111,9 +109,6 @@ class KubernetesApiReadTimeoutTest {
 
         /** Longer than [READ_TIMEOUT_MS], so a stream cut by the bound would show. */
         const val SILENT_MS = 1_500L
-
-        const val POD_WITH_ONE_CONTAINER =
-            """{"kind":"Pod","apiVersion":"v1","metadata":{"name":"homer-1-abc"},"spec":{"containers":[{"name":"main"}]}}"""
 
         /** Stream id 3 carries the exit status: a `V1Status` reading `Success` is exit code 0. */
         val EXIT_STATUS_FRAME =

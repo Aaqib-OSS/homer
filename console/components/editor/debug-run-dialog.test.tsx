@@ -68,12 +68,31 @@ describe('DebugRunDialog', () => {
 
   it('prefills the recalled env and params instead of the declared inputs', () => {
     renderDialog({
-      initialEnv: [{ key: 'FOO', value: 'bar' }],
-      initialParams: [{ key: 'other', value: '1' }],
+      initial: { env: [{ key: 'FOO', value: 'bar' }], params: [{ key: 'other', value: '1' }] },
     });
     expect(screen.getByPlaceholderText('NAME')).toHaveValue('FOO');
     expect(screen.getByPlaceholderText('param')).toHaveValue('other');
     expect(screen.queryByText(/→ ID/)).not.toBeInTheDocument();
+  });
+
+  it('restores the given initial values when the dialog reopens', () => {
+    const initial = { env: [{ key: 'FOO', value: 'bar' }], params: [{ key: 'other', value: '1' }] };
+    const { rerender } = renderDialog({ open: false, initial });
+    expect(screen.queryByPlaceholderText('NAME')).not.toBeInTheDocument();
+
+    rerender(
+      <DebugRunDialog
+        open
+        onOpenChange={vi.fn()}
+        agentName="a"
+        agent={agent}
+        commandIndex={1}
+        initial={initial}
+        onStarted={vi.fn()}
+      />,
+    );
+    expect(screen.getByPlaceholderText('NAME')).toHaveValue('FOO');
+    expect(screen.getByPlaceholderText('param')).toHaveValue('other');
   });
 
   it('does not reset the form while closed', () => {

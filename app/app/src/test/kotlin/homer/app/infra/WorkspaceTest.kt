@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.ExperimentalPathApi
@@ -23,6 +24,7 @@ import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -54,6 +56,7 @@ class WorkspaceTest {
         clearAfterFinish: Boolean = true,
         isSharedWithLiveSibling: suspend () -> Boolean = { false },
         cleanupTimeout: Duration = 2.minutes,
+        makeDirectories: (Path) -> Unit = { it.createDirectories() },
     ): Workspace {
         val config =
             WorkspaceConfig(
@@ -65,7 +68,7 @@ class WorkspaceTest {
                 clearAfterFinish = clearAfterFinish,
                 lockKey = "$serverId-$processId",
             )
-        return Workspace(config, mockSpan, isSharedWithLiveSibling, cleanupTimeout)
+        return Workspace(config, mockSpan, isSharedWithLiveSibling, cleanupTimeout, makeDirectories)
     }
 
     @AfterEach
@@ -139,6 +142,39 @@ class WorkspaceTest {
         workspace.create()
 
         verify { mockSpan.addEvent("Workspace created") }
+    }
+
+    @Test
+    fun `create succeeds when the parent vanishes once mid-creation`() {
+        var vanished = false
+        val workspace =
+            createTestWorkspace(
+                makeDirectories = { dir ->
+                    if (!vanished) {
+                        vanished = true
+                        dir.parent.toFile().deleteRecursively()
+                        throw NoSuchFileException(dir.toString())
+                    }
+                    dir.createDirectories()
+                },
+            )
+
+        workspace.create()
+
+        assertTrue(workspace.config.artifacts.exists(), "Artifacts directory should exist after the retry")
+        assertTrue(workspace.config.workdir.exists(), "Workdir directory should exist after the retry")
+    }
+
+    @Test
+    fun `create fails when the parent vanishes on every mkdir`() {
+        val workspace =
+            createTestWorkspace(
+                makeDirectories = { dir -> throw NoSuchFileException(dir.toString()) },
+            )
+
+        assertFailsWith<NoSuchFileException> { workspace.create() }
+
+        assertFalse(workspace.config.workdir.exists(), "a workspace whose parent keeps vanishing is not half-created")
     }
 
     // ========== Workspace Cleanup Tests ==========

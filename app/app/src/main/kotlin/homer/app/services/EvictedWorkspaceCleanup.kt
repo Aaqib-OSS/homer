@@ -1,8 +1,8 @@
 package homer.app.services
 
 import homer.app.infra.PathSafety
-import homer.app.services.persistence.HeldWorkspaceDelete
 import homer.app.services.persistence.WorkspaceDeleteClaim
+import homer.app.services.persistence.WorkspaceDeleteClaims
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -18,21 +18,15 @@ import java.util.UUID
 internal class EvictedWorkspaceCleanup(
     private val workspaceRoot: Path,
     private val logger: Logger,
-    private val claimDelete: suspend (
-        artifactsDir: Path,
-        evictedProcessId: Int,
-        maxPending: Int,
-        attemptToken: String,
-    ) -> WorkspaceDeleteClaim,
-    private val settleDelete: suspend (artifactsDir: Path, attemptToken: String, deleted: Boolean) -> Unit,
-    private val heldDeletes: suspend (limit: Int) -> List<HeldWorkspaceDelete>,
-    private val countDeletes: suspend () -> Int,
-    private val deleteContained: suspend (root: Path, dir: Path) -> Unit = { root, dir ->
-        PathSafety.deleteContainedRecursively(root, dir)
+    private val claims: WorkspaceDeleteClaims,
+    private val deleteProjectRoot: suspend (root: Path, dir: Path) -> Unit = { root, dir ->
+        PathSafety.deleteProjectRootContained(root, dir) { relativePath, e ->
+            logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, e::class.simpleName)
+        }
     },
 ) {
     /** Deletes still waiting for a retry, for tests that pin the bound. */
-    suspend fun pendingCount(): Int = countDeletes()
+    suspend fun pendingCount(): Int = claims.pendingWorkspaceDeleteCount()
 
     suspend fun delete(
         evictedId: Int,
@@ -77,7 +71,7 @@ internal class EvictedWorkspaceCleanup(
 
     /** Retries every held delete once; one that succeeds, or no longer applies, is dropped. */
     suspend fun retryPending() {
-        for (held in heldDeletes(MAX_PENDING)) {
+        for (held in claims.heldWorkspaceDeletes(MAX_PENDING)) {
             val attempt = claimAndDelete(held.evictedProcessId, held.artifactsDir)
             if (attempt is Attempt.Failed) {
                 logger.debug(
@@ -116,7 +110,7 @@ internal class EvictedWorkspaceCleanup(
         // still throw (CWE-400); a skipped attempt's token matches no row, so its release settles nothing. ADR-0048.
         var released = false
         try {
-            when (claimDelete(artifactsDir, evictedId, MAX_PENDING, attemptToken)) {
+            when (claims.claimWorkspaceDelete(artifactsDir, evictedId, MAX_PENDING, attemptToken)) {
                 WorkspaceDeleteClaim.SHARED -> return Attempt.Shared
                 WorkspaceDeleteClaim.FULL -> return Attempt.Full
                 WorkspaceDeleteClaim.IN_FLIGHT -> return Attempt.InFlight
@@ -128,7 +122,7 @@ internal class EvictedWorkspaceCleanup(
         } finally {
             // An attempt that does not finish never reaches the settle: release its claim, or the in-flight
             // row refuses every run registering the path until the next restart (CWE-400). See ADR-0048.
-            if (!released) withContext(NonCancellable) { settleDelete(artifactsDir, attemptToken, false) }
+            if (!released) withContext(NonCancellable) { claims.settleWorkspaceDelete(artifactsDir, attemptToken, false) }
         }
     }
 
@@ -139,7 +133,7 @@ internal class EvictedWorkspaceCleanup(
         attemptToken: String,
     ): Attempt {
         val failure = deleteFailure(evictedId, artifactsDir)
-        settleDelete(artifactsDir, attemptToken, failure == null)
+        claims.settleWorkspaceDelete(artifactsDir, attemptToken, failure == null)
         return if (failure == null) Attempt.Done else Attempt.Failed(failure)
     }
 
@@ -149,18 +143,20 @@ internal class EvictedWorkspaceCleanup(
         artifactsDir: Path,
     ): Throwable? {
         val workspaceDir = artifactsDir.parent ?: return null
-        return try {
-            deleteContained(workspaceRoot, workspaceDir)
-            null
-        } catch (e: SecurityException) {
-            // A stored path outside the workspace root fails the same way on every attempt (CWE-22).
-            logger.warn("Refused to delete workspace of evicted process {}: {}", evictedId, e.message)
-            null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e
-        }
+        val failure =
+            try {
+                deleteProjectRoot(workspaceRoot, workspaceDir)
+                null
+            } catch (e: SecurityException) {
+                // A stored path outside the workspace root fails the same way on every attempt (CWE-22).
+                logger.warn("Refused to delete workspace of evicted process {}: {}", evictedId, e.message)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+        return failure
     }
 
     companion object {

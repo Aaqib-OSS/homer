@@ -3,6 +3,8 @@ package homer.runner
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.runners.DownloadMode
+import homer.app.runners.TarExtractRequest
+import homer.app.runners.TarPackRequest
 import homer.app.runners.TarStreams
 import homer.app.runners.external.ClaimResponse
 import homer.app.runners.external.RunnerOp
@@ -458,7 +460,7 @@ class SessionWorkerTest {
         live {
             val src = tmp.resolve("src").createDirectories()
             src.resolve("in.txt").writeText("payload")
-            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, src) }.toByteArray()
+            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src)) }.toByteArray()
 
             val w = worker()
             val run = async { w.run() }
@@ -480,12 +482,7 @@ class SessionWorkerTest {
             val back = tmp.resolve("back").createDirectories()
             TarStreams.extract(
                 ByteArrayInputStream(bytes),
-                back,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = true,
-                fileName = ".",
-                sourceLabel = "test",
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                TarExtractRequest(back, DownloadMode.OVERWRITE, true, ".", "test", TarStreams.DEFAULT_MAX_EXTRACTED_BYTES),
             )
             assertEquals("payload", back.resolve("in.txt").readText())
 
@@ -509,7 +506,7 @@ class SessionWorkerTest {
             outside.resolve("host.txt").writeText("host secret")
             val src = tmp.resolve("src").createDirectories()
             src.resolve("in.txt").writeText("payload")
-            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, src) }.toByteArray()
+            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src)) }.toByteArray()
 
             val w = worker()
             val run = async { w.run() }
@@ -544,7 +541,7 @@ class SessionWorkerTest {
             outside.resolve("workdir/host.txt").writeText("host secret")
             val src = tmp.resolve("src").createDirectories()
             src.resolve("in.txt").writeText("payload")
-            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, src) }.toByteArray()
+            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src)) }.toByteArray()
 
             val w = worker()
             val run = async { w.run() }
@@ -777,7 +774,7 @@ class SessionWorkerTest {
             api.nextPollMs = 2_000L
             val src = tmp.resolve("src").createDirectories()
             src.resolve("in.txt").writeText("payload")
-            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, src) }.toByteArray()
+            api.tarToServe = ByteArrayOutputStream().also { TarStreams.pack(it, TarPackRequest(src)) }.toByteArray()
 
             val w = worker()
             val run = async { w.run() }

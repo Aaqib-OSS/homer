@@ -2,6 +2,7 @@ package homer.app.runners.ssh
 
 import homer.app.exceptions.RunnerTransferTooLargeException
 import homer.app.runners.BoundedInputStream
+import homer.app.runners.TransferTooLargeException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -55,7 +56,7 @@ internal class SftpDownloadBudget(
         val before = copied
         try {
             copied += BoundedInputStream(input, maxBytes - copied).copyTo(out)
-        } catch (_: RunnerTransferTooLargeException) {
+        } catch (_: TransferTooLargeException) {
             throw RunnerTransferTooLargeException(
                 "SFTP sync-down exceeds the limit of $maxBytes bytes at '${sanitized(remote)}' (copied $before bytes)",
             )

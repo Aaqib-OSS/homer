@@ -64,17 +64,16 @@ abstract class ApiRouteTestBase {
         }
 
     /**
-     * Wires the run-starting dependencies a retry or debug handler reaches: the given
-     * factory and executor, [mockTelemetryService] and a real [AgentInputResolver].
+     * Wires the run-starting dependencies a retry, resume or debug handler reaches: an [AgentRunStarter] over the
+     * given factory and executor, [mockTelemetryService] and a real [AgentInputResolver].
      */
     internal fun ApiDeps.stubRunDeps(
         factory: ProcessFactory,
         executor: ProcessExecutor,
     ) {
-        every { processFactory } returns factory
-        every { processExecutor } returns executor
         every { telemetryService } returns mockTelemetryService
         every { agentInputResolver } returns AgentInputResolver()
+        every { agentRunStarter } returns routeAgentRunStarter(factory, executor, mockTelemetryService)
     }
 
     /** The `msg` of an [ErrorResponse] body. */

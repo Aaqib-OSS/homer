@@ -8,6 +8,7 @@ import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.OutputLineFilter
 import homer.app.models.PodTermination
+import homer.app.runners.RemoteShell
 import io.kubernetes.client.openapi.ApiException
 import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.kubernetes.client.openapi.models.CoreV1Event
@@ -41,6 +42,7 @@ import kotlin.io.path.readText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -60,7 +62,7 @@ class KubernetesShellExecutorTest {
                 proc
             }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         val result =
             executor.cmd(
                 ExecRequest(command = listOf("echo", "hello"), timeout = 10.seconds, env = mapOf("FOO" to "bar")),
@@ -80,7 +82,7 @@ class KubernetesShellExecutorTest {
         val api = mockk<CoreV1Api>(relaxed = true)
         val proc = fakeProcess(stdout = "hi\n", stderr = "warn\n", exit = 0)
         val client = KubernetesExecClient { _, _, _, _ -> proc }
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
@@ -97,7 +99,7 @@ class KubernetesShellExecutorTest {
         val api = mockk<CoreV1Api>(relaxed = true)
         val proc = fakeProcess(stdout = "keep 1\ndrop me\nkeep 2\n", stderr = "drop err\n", exit = 0)
         val client = KubernetesExecClient { _, _, _, _ -> proc }
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val out = tmp.resolve("out")
         val err = tmp.resolve("err")
@@ -139,7 +141,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else neverFinishes
             }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         val err = tmp.resolve("err")
         // Timeout must propagate so callers fail fast.
         var thrown: Throwable? = null
@@ -188,7 +190,7 @@ class KubernetesShellExecutorTest {
             }
         val client = KubernetesExecClient { _, _, _, _ -> proc }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertThrows<PodFailedDuringExecutionException> {
             executor.cmd(
@@ -229,7 +231,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else neverFinishes
             }
 
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, maxOutputBytes = cap)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, maxOutputBytes = cap)
 
         assertFailsWith<OutputCapExceededException> {
             executor.cmd(
@@ -296,7 +298,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else overflowing
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -364,7 +366,7 @@ class KubernetesShellExecutorTest {
                 if (argv.take(3) == listOf("sh", "-c", "kill -KILL -1")) killProc else overflowing
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -399,7 +401,7 @@ class KubernetesShellExecutorTest {
                 every { exitValue() } returns 0
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> exited },
                 mockk(relaxed = true),
                 "homer",
@@ -430,7 +432,7 @@ class KubernetesShellExecutorTest {
         val exited = CountDownLatch(1)
         val lateClosing = lateClosingProcess(exited, lateStdout = "last stdout line\n")
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> lateClosing },
                 mockk(relaxed = true),
                 "homer",
@@ -456,7 +458,7 @@ class KubernetesShellExecutorTest {
         val exited = CountDownLatch(1)
         val lateClosing = lateClosingProcess(exited, lateStderr = "last stderr line\n")
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> lateClosing },
                 mockk(relaxed = true),
                 "homer",
@@ -498,7 +500,7 @@ class KubernetesShellExecutorTest {
                 every { exitValue() } returns 0
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> exited },
                 mockk(relaxed = true),
                 "homer",
@@ -538,7 +540,7 @@ class KubernetesShellExecutorTest {
                 every { exitValue() } returns 0
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> blockedOnStderr },
                 mockk(relaxed = true),
                 "homer",
@@ -567,7 +569,7 @@ class KubernetesShellExecutorTest {
         // step must not report that exit code as success (ADR-0063).
         val proc = fakeProcess(stdout = "hi\n", stderr = "", exit = 0)
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 { _, _, _, _ -> proc },
                 mockk(relaxed = true),
                 "homer",
@@ -674,7 +676,7 @@ class KubernetesShellExecutorTest {
         val seen = mutableListOf<PodTermination>()
 
         val executor =
-            KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -717,7 +719,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 KubernetesExecClient { _, _, _, _ -> closed },
                 api,
                 "homer",
@@ -750,7 +752,7 @@ class KubernetesShellExecutorTest {
             }
         var killedBeforeFailing = false
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 runningPodApi(),
                 "homer",
@@ -771,7 +773,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val proc = fakeProcess(stdout = "", stderr = "", exit = EXEC_ENDED_WITHOUT_EXIT_CODE)
         val client = KubernetesExecClient { _, _, _, _ -> proc }
-        val executor = KubernetesShellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -789,7 +791,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 proc
             }
-        val executor = KubernetesShellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -808,7 +810,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, runningPodApi(), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -834,7 +836,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -875,7 +877,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -914,7 +916,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -952,7 +954,7 @@ class KubernetesShellExecutorTest {
                     IllegalThreadStateException("wss://api/exec?command=env&command=TOKEN=$encoded raw TOKEN=$secret")
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -991,7 +993,7 @@ class KubernetesShellExecutorTest {
             }
         val seen = mutableListOf<PodTermination>()
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 envFileExecsAnswered { _, _, _, _ -> closed },
                 runningPodApi(),
                 "homer",
@@ -1003,6 +1005,709 @@ class KubernetesShellExecutorTest {
         assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
         assertEquals(512, seen.single().message.length)
+    }
+
+    /**
+     * A pod that answers every exec the executor starts: the env upload and its removal exit 0 at once, the claim
+     * check reads [claimCheck], and the command's own exec comes from [command], one call per attempt. [commandArgvs]
+     * holds each attempt's argv, so a test reads the claim its launcher carries at index 3.
+     */
+    private inner class ClaimPod(
+        private val command: (attempt: Int) -> Process,
+        private val claimCheck: (claim: String) -> Process = { fakeProcess("", "", PodProcessControl.CLAIM_UNTAKEN) },
+    ) {
+        val started = mutableListOf<List<String>>()
+        val commandArgvs = mutableListOf<List<String>>()
+        val checked = mutableListOf<String>()
+        var attempts = 0
+            private set
+
+        /** The claim the launcher of [attempt] carries. */
+        fun claimOf(attempt: Int) = commandArgvs[attempt - 1][3]
+
+        val client =
+            KubernetesExecClient { _, _, argv, _ ->
+                started += argv
+                when {
+                    argv == KILL_ARGV || isSignalling(argv) -> {
+                        fakeProcess("", "", 0)
+                    }
+
+                    isEnvUpload(argv) || argv.take(3) == listOf("rm", "-f", "--") -> {
+                        fakeProcess("", "", 0)
+                    }
+
+                    isClaimCheck(argv) -> {
+                        checked += argv[3]
+                        claimCheck(argv[3])
+                    }
+
+                    else -> {
+                        attempts++
+                        commandArgvs += argv
+                        command(attempts)
+                    }
+                }
+            }
+    }
+
+    /** True when [argv] is the executor's own claim check, not the command's exec. */
+    private fun isClaimCheck(argv: List<String>) = argv.getOrNull(2) == PodProcessControl.CLAIM_CHECK
+
+    @Test
+    fun `without the opt-in a lost channel launches no claim and reports no launch state`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) })
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                onTermination = { seen += it },
+            )
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(EXEC_CHANNEL_LOST, thrown.reason)
+        assertTrue(
+            thrown.message.orEmpty().contains("exec channel to pod pod-1 was lost while the pod was running"),
+            "the opt-in off message is the one the executor carried before it: ${thrown.message}",
+        )
+        assertEquals(1, pod.attempts)
+        assertEquals(emptyList(), pod.checked, "no claim is checked without the opt-in")
+        assertTrue(pod.started.none { it.any { arg -> arg.contains("homer-claim-") } }, "no claim in the argv: ${pod.started}")
+        assertTrue(KILL_ARGV in pod.started, "the leftover command is killed: ${pod.started}")
+        assertEquals(null, seen.single().launched, "a loss the opt-in does not cover states no launch")
+    }
+
+    @Test
+    fun `the opt-in re-runs a command whose claim the pod never took, and the step succeeds`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt == 1) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                },
+            )
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val result = run(executor, tmp)
+
+        assertEquals(0, result.exitCode)
+        assertEquals(2, pod.attempts, "the command is re-exec'd once: ${pod.commandArgvs}")
+        assertEquals(pod.claimOf(1), pod.checked.single(), "the claim of the lost attempt is checked")
+        assertTrue(pod.started.none { it == KILL_ARGV }, "nothing ran, so no pod-wide kill: ${pod.started}")
+        assertEquals(emptyList(), seen, "a re-run step records no termination")
+        assertNotEquals(pod.claimOf(1), pod.claimOf(2), "the re-exec takes a fresh claim")
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "the re-exec does not remove the claim Homer won: ${pod.commandArgvs[1]}",
+        )
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[2].none { it.contains(pod.claimOf(1)) },
+            "no later launch removes the claim Homer won: ${pod.commandArgvs[2]}",
+        )
+        assertTrue(
+            pod.commandArgvs[2][2].contains("rmdir ${RemoteShell.quote(pod.claimOf(2))}"),
+            "the re-exec's own claim, which returned an exit status, is removed: ${pod.commandArgvs[2]}",
+        )
+    }
+
+    @Test
+    fun `a claim of a step that returned an exit status is removed by the next launch alone`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { fakeProcess("", "", 2) })
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        repeat(3) { assertEquals(2, run(executor, tmp).exitCode) }
+
+        assertEquals(3, pod.attempts)
+        assertTrue(
+            pod.commandArgvs[1][2].contains("rmdir ${RemoteShell.quote(pod.claimOf(1))}"),
+            "the next launch removes the finished step's claim: ${pod.commandArgvs[1]}",
+        )
+        assertTrue(
+            pod.commandArgvs[2][2].contains("rmdir ${RemoteShell.quote(pod.claimOf(2))}"),
+            "the launch after that removes the next step's claim: ${pod.commandArgvs[2]}",
+        )
+        assertTrue(
+            pod.commandArgvs[2].none { it.contains(pod.claimOf(1)) },
+            "a claim is removed once, never listed again: ${pod.commandArgvs[2]}",
+        )
+    }
+
+    @Test
+    fun `a claim a step won and then lost to the re-exec cap is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt <= 2) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+        assertEquals(2, pod.attempts, "the step spends its one re-exec, then fails: ${pod.commandArgvs}")
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        val won = listOf(pod.claimOf(1), pod.claimOf(2))
+        assertTrue(
+            pod.commandArgvs[2].none { arg -> won.any { arg.contains(it) } },
+            "a claim the step never finished is never removed: ${pod.commandArgvs[2]}",
+        )
+    }
+
+    @Test
+    fun `a claim whose check answered unknown or exists is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        for (answer in listOf(2, EXEC_NO_EXIT_STATUS_SENTINEL, PodProcessControl.CLAIM_EXISTS)) {
+            val pod =
+                ClaimPod(
+                    command = { attempt ->
+                        if (attempt == 1) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                    },
+                    claimCheck = { fakeProcess("", "", answer) },
+                )
+            val executor =
+                shellExecutor(
+                    pod.client,
+                    runningPodApi(),
+                    "homer",
+                    "pod-1",
+                    maxRunSeconds = RUN_LIMIT_SECONDS,
+                    retryUnstartedExec = true,
+                )
+
+            assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+            assertEquals(0, run(executor, tmp).exitCode)
+
+            assertTrue(
+                pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+                "a claim the check could not clear is never removed (answer $answer): ${pod.commandArgvs[1]}",
+            )
+        }
+    }
+
+    @Test
+    fun `a claim of a step that timed out is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { attempt -> if (attempt == 1) neverFinishing() else fakeProcess("", "", 0) })
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            executor.cmd(
+                ExecRequest(command = listOf("sleep"), timeout = 1.seconds),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
+        }
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "a claim of a step that never returned is not removed: ${pod.commandArgvs[1]}",
+        )
+    }
+
+    @Test
+    fun `a claim of a step killed by the output cap is never removed by a later launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val cap = 1024L
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt == 1) fakeProcess("A".repeat((cap * 2).toInt()), "", 0) else fakeProcess("", "", 0)
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                mockk(relaxed = true),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                maxOutputBytes = cap,
+                retryUnstartedExec = true,
+            )
+
+        assertFailsWith<OutputCapExceededException> { run(executor, tmp) }
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "a claim of a step killed by the cap is not removed: ${pod.commandArgvs[1]}",
+        )
+    }
+
+    @Test
+    fun `a claim the launcher took fails the step as a lost channel that ran`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) },
+                claimCheck = { fakeProcess("", "", PodProcessControl.CLAIM_EXISTS) },
+            )
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(EXEC_CHANNEL_LOST, thrown.reason)
+        assertEquals(1, pod.attempts, "a command that started is never re-run: ${pod.commandArgvs}")
+        assertTrue(KILL_ARGV in pod.started, "the leftover command is killed: ${pod.started}")
+        assertEquals(true, seen.single().launched)
+        assertTrue(
+            thrown.message.orEmpty().contains("was lost while the command was running"),
+            "the message names the command as running: ${thrown.message}",
+        )
+    }
+
+    @Test
+    fun `an opt-in lost-channel message carries no exec URL and masks a credential-length env value`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val secret = "supersecretvalue"
+        val closed =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns ByteArrayOutputStream()
+                every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+                every { exitValue() } throws
+                    IllegalThreadStateException("stream reset after TOKEN=$secret at https://pod/exec?command=true")
+            }
+        val pod =
+            ClaimPod(
+                command = { closed },
+                claimCheck = { fakeProcess("", "", PodProcessControl.CLAIM_EXISTS) },
+            )
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown =
+            assertFailsWith<PodFailedDuringExecutionException> {
+                executor.cmd(
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("TOKEN" to secret)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
+            }
+
+        assertFalse(thrown.message.orEmpty().contains(secret), "the secret must not reach the step error: ${thrown.message}")
+        assertTrue(thrown.message.orEmpty().contains("***"), "the secret must be masked: ${thrown.message}")
+        assertFalse(thrown.message.orEmpty().contains("?command="), "the exec URL must be gone: ${thrown.message}")
+        assertFalse(seen.single().message.contains(secret), "the secret must not reach the termination: ${seen.single().message}")
+    }
+
+    @Test
+    fun `a claim check that answers neither way fails the step as an unknown launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) },
+                claimCheck = { fakeProcess("", "", 2) },
+            )
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(1, pod.attempts)
+        assertTrue(KILL_ARGV in pod.started, "an unproven claim kills rather than re-runs: ${pod.started}")
+        assertEquals(null, seen.single().launched)
+        assertTrue(
+            thrown.message.orEmpty().contains("whether the command launched is unknown"),
+            "the message says the launch is unknown: ${thrown.message}",
+        )
+    }
+
+    @Test
+    fun `a claim check that loses its own channel fails the step as an unknown launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) },
+                claimCheck = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) },
+            )
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(1, pod.attempts)
+        assertTrue(KILL_ARGV in pod.started, "an unproven claim kills rather than re-runs: ${pod.started}")
+        assertEquals(null, seen.single().launched)
+        assertTrue(thrown.message.orEmpty().contains("whether the command launched is unknown"), "the message: ${thrown.message}")
+    }
+
+    @Test
+    fun `a claim check that runs out its bound fails the step as an unknown launch`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod =
+            ClaimPod(
+                command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) },
+                claimCheck = { neverFinishing() },
+            )
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(1, pod.attempts)
+        assertTrue(KILL_ARGV in pod.started, "an unproven claim kills rather than re-runs: ${pod.started}")
+        assertEquals(null, seen.single().launched)
+        assertTrue(thrown.message.orEmpty().contains("whether the command launched is unknown"), "the message: ${thrown.message}")
+    }
+
+    @Test
+    fun `a re-exec whose channel is lost again fails without a kill once the claim is untaken`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) })
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(2, pod.attempts, "one re-exec, then the step fails: ${pod.commandArgvs}")
+        assertTrue(pod.started.none { it == KILL_ARGV }, "neither attempt ran, so nothing is killed: ${pod.started}")
+        assertEquals(false, seen.single().launched)
+        assertTrue(
+            thrown.message.orEmpty().contains("was lost before the command launched"),
+            "the message says the command never launched: ${thrown.message}",
+        )
+    }
+
+    @Test
+    fun `a re-exec of a step with an env file re-uploads it before the second attempt`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val secret = "s3cr3t-Ab9-env-value"
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt == 1) fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) else fakeProcess("", "", 0)
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+            )
+
+        val result =
+            executor.cmd(
+                ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("TOKEN" to secret)),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
+
+        assertEquals(0, result.exitCode)
+        assertEquals(2, pod.attempts, "the command is re-exec'd once: ${pod.commandArgvs}")
+        val uploads = pod.started.filter(::isEnvUpload)
+        assertEquals(2, uploads.size, "the env file is uploaded once per attempt: ${pod.started}")
+        val secondExec = pod.started.indexOf(pod.commandArgvs[1])
+        assertTrue(
+            secondExec > pod.started.lastIndexOf(uploads[1]),
+            "the second upload precedes the second exec: ${pod.started}",
+        )
+        val envPath = pod.commandArgvs[1].single { it.matches(ENV_FILE) }
+        assertTrue(
+            envPath.startsWith("${uploads[1][4]}/"),
+            "the re-exec sources the file the second upload wrote: ${pod.commandArgvs[1]}",
+        )
+        assertTrue(pod.started.none { it == KILL_ARGV }, "nothing ran, so no pod-wide kill: ${pod.started}")
+        assertTrue(
+            pod.commandArgvs.none { argv -> argv.any { it.contains(secret) } },
+            "no claim argv carries an env value: ${pod.commandArgvs}",
+        )
+    }
+
+    @Test
+    fun `a re-exec with no time left for one poll fails as a lost channel, not a timeout`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val deadlineSpent =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns ByteArrayOutputStream()
+                // The lost attempt holds its channel until the step's whole timeout is nearly spent.
+                every { waitFor(any<Long>(), any<TimeUnit>()) } answers {
+                    Thread.sleep(900)
+                    true
+                }
+                every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+            }
+        val pod = ClaimPod(command = { attempt -> if (attempt == 1) deadlineSpent else fakeProcess("", "", 0) })
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val thrown =
+            assertFailsWith<PodFailedDuringExecutionException> {
+                executor.cmd(
+                    ExecRequest(command = listOf("sleep"), timeout = 1.seconds),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
+            }
+
+        assertEquals(1, pod.attempts, "a re-exec the deadline cannot fund never starts: ${pod.commandArgvs}")
+        assertTrue(pod.started.none { it == KILL_ARGV }, "nothing ran, so the pod is not killed: ${pod.started}")
+        assertEquals(false, seen.single().launched)
+        assertTrue(
+            thrown.message.orEmpty().contains("was lost before the command launched"),
+            "the message says the command never launched: ${thrown.message}",
+        )
+
+        assertEquals(0, run(executor, tmp).exitCode)
+
+        assertTrue(
+            pod.commandArgvs[1].none { it.contains(pod.claimOf(1)) },
+            "a claim the deadline left no time to re-exec is never removed: ${pod.commandArgvs[1]}",
+        )
+    }
+
+    @Test
+    fun `the per-session cap leaves the next step's won claim unre-runnable`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL) })
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+        val cap = KubernetesShellExecutor.MAX_UNSTARTED_REEXECS_PER_SESSION
+
+        repeat(cap) {
+            assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+        }
+        assertEquals(2 * cap, pod.attempts, "each of the first steps re-execs once: ${pod.commandArgvs}")
+        assertEquals(cap, seen.size, "each of them fails on its second loss")
+
+        val thrown = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
+
+        assertEquals(2 * cap + 1, pod.attempts, "the session has spent its re-execs: ${pod.commandArgvs}")
+        assertTrue(pod.started.none { it == KILL_ARGV }, "no attempt ran: ${pod.started}")
+        assertEquals(cap + 1, seen.size)
+        assertTrue(seen.all { it.launched == false }, "no attempt ran, so none launched: $seen")
+        assertTrue(
+            thrown.message.orEmpty().contains("was lost before the command launched"),
+            "the message says the command never launched: ${thrown.message}",
+        )
+        assertTrue(
+            pod.commandArgvs.none { it[2].contains("rmdir") },
+            "no step returned, so no launch removes a claim it won: ${pod.commandArgvs}",
+        )
+    }
+
+    @Test
+    fun `an ordinary non-zero exit with the opt-in on checks no claim and re-runs nothing`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val pod = ClaimPod(command = { fakeProcess("", "", 2) })
+        val seen = mutableListOf<PodTermination>()
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                retryUnstartedExec = true,
+                onTermination = { seen += it },
+            )
+
+        val result = run(executor, tmp)
+
+        assertEquals(2, result.exitCode)
+        assertEquals(1, pod.attempts)
+        assertEquals(emptyList(), pod.checked, "a real exit needs no claim check")
+        assertEquals(emptyList(), seen)
+    }
+
+    @Test
+    fun `a re-exec rewrites the artifacts, re-sends stdin and spends only the time the step had left`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        val gate = CountDownLatch(1)
+        val stdin1 = ByteArrayOutputStream()
+        val stdin2 = ByteArrayOutputStream()
+        val waits = mutableListOf<Long>()
+        val lost =
+            mockk<Process>(relaxed = true) {
+                // The lost attempt's pump is still blocked when the re-exec starts: its late write must not land.
+                every { inputStream } returns LateTailStream(gate, "late-first")
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns stdin1
+                every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+                every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+            }
+        val second =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream("second".toByteArray())
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns stdin2
+                every { waitFor(any<Long>(), any<TimeUnit>()) } answers {
+                    waits += firstArg<Long>()
+                    true
+                }
+                every { exitValue() } returns 0
+            }
+        val pod =
+            ClaimPod(
+                command = { attempt ->
+                    if (attempt == 1) lost else second.also { gate.countDown() }
+                },
+            )
+        val executor =
+            shellExecutor(
+                pod.client,
+                runningPodApi(),
+                "homer",
+                "pod-1",
+                maxRunSeconds = RUN_LIMIT_SECONDS,
+                pumpJoinMs = 200L,
+                retryUnstartedExec = true,
+            )
+
+        val result =
+            executor.cmd(
+                ExecRequest(command = listOf("cat"), timeout = 10.seconds, stdIn = "payload"),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
+
+        assertEquals(0, result.exitCode)
+        assertEquals(2, pod.attempts)
+        assertEquals("second", tmp.resolve("out").readText(), "the artifacts hold the re-exec's output alone")
+        assertEquals("payload", stdin1.toString(Charsets.UTF_8), "the lost attempt was fed the whole stdin")
+        assertEquals("payload", stdin2.toString(Charsets.UTF_8), "the re-exec is fed the whole stdin again")
+        assertEquals(1, waits.size)
+        assertTrue(waits.single() in 1..9_999, "the re-exec waits only what is left of the step's timeout: ${waits.single()}")
     }
 
     @Test
@@ -1025,7 +1730,7 @@ class KubernetesShellExecutorTest {
                 proc
             }
 
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
         executor.cmd(
             ExecRequest(command = listOf("sh", "-s", "-"), timeout = 10.seconds, stdIn = "echo hi"),
             ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
@@ -1045,7 +1750,7 @@ class KubernetesShellExecutorTest {
         val stdErr = tmp.resolve("err")
 
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -1102,7 +1807,7 @@ class KubernetesShellExecutorTest {
         val seen = mutableListOf<PodTermination>()
         val client = KubernetesExecClient { _, _, _, _ -> fakeProcess("", "", 137) }
         val executor =
-            KubernetesShellExecutor(client, stoppedPodApi(), "homer", "pod-1", maxRunSeconds = 60, onTermination = { seen += it })
+            shellExecutor(client, stoppedPodApi(), "homer", "pod-1", maxRunSeconds = 60, onTermination = { seen += it })
 
         val e = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -1119,7 +1824,7 @@ class KubernetesShellExecutorTest {
         var called = false
         val client = KubernetesExecClient { _, _, _, _ -> fakeProcess("", "", 1) }
         val executor =
-            KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 called =
                     true
             })
@@ -1136,7 +1841,7 @@ class KubernetesShellExecutorTest {
         val api = podStatusApi(podWithStatus("Failed"))
         val client = KubernetesExecClient { _, _, _, _ -> fakeProcess("", "", 0) }
 
-        assertEquals(0, run(KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS), tmp).exitCode)
+        assertEquals(0, run(shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS), tmp).exitCode)
         verify(exactly = 0) { api.readNamespacedPodStatus(any(), any()) }
     }
 
@@ -1160,7 +1865,7 @@ class KubernetesShellExecutorTest {
             }
         var starts = 0
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 KubernetesExecClient { _, _, _, _ ->
                     starts++
                     proc
@@ -1194,7 +1899,7 @@ class KubernetesShellExecutorTest {
                 every { fieldSelector(any()) } returns this
                 every { execute() } returns CoreV1EventList()
             }
-        val executor = KubernetesShellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val e = assertFailsWith<PodFailedDuringExecutionException> { run(executor, tmp) }
 
@@ -1209,7 +1914,7 @@ class KubernetesShellExecutorTest {
         val seen = mutableListOf<PodTermination>()
         val api = stoppedPodApi(podWithStatus("Failed", "Evicted", "The node was low on resource: memory."))
         val executor =
-            KubernetesShellExecutor(killedClient(1), api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(killedClient(1), api, "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -1235,7 +1940,7 @@ class KubernetesShellExecutorTest {
                 fakeProcess("", "", EXEC_NO_EXIT_STATUS_SENTINEL)
             }
         val executor =
-            KubernetesShellExecutor(client, stoppedPodApi(oomKilled), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
+            shellExecutor(client, stoppedPodApi(oomKilled), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS, onTermination = {
                 seen +=
                     it
             })
@@ -1259,7 +1964,7 @@ class KubernetesShellExecutorTest {
                 ),
             )
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(EXEC_NO_EXIT_STATUS_SENTINEL),
                 sequencedPodApi(sidecarFailed, sidecarFailed),
                 "homer",
@@ -1306,7 +2011,7 @@ class KubernetesShellExecutorTest {
         val failed = podWithStatus("Failed", "DeadlineExceeded", "Pod was active longer than the deadline")
         val api = sequencedPodApi(running, running, failed, failed)
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1328,7 +2033,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = podStatusApi(podWithStatus("Running"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(143),
                 api,
                 "homer",
@@ -1348,7 +2053,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = podStatusApi(podWithStatus("Running"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(1),
                 api,
                 "homer",
@@ -1368,7 +2073,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = sequencedPodApi(podWithStatus("Running"), error = ApiException(404, "gone"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1390,7 +2095,7 @@ class KubernetesShellExecutorTest {
     ) = runTest {
         val api = sequencedPodApi(podWithStatus("Running"), error = ApiException(500, "boom"))
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1416,7 +2121,7 @@ class KubernetesShellExecutorTest {
             running
         }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 killedClient(137),
                 api,
                 "homer",
@@ -1443,7 +2148,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         val result =
             executor.cmd(
@@ -1476,7 +2181,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
             ExecRequest(command = listOf("echo"), timeout = 10.seconds, interruptGrace = 5.seconds),
@@ -1496,7 +2201,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
             ExecRequest(
@@ -1528,7 +2233,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 if (isSignalling(argv) || argv.last() == "true") fakeProcess("", "", 0) else neverFinishing()
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
@@ -1595,7 +2300,7 @@ class KubernetesShellExecutorTest {
                     else -> neverFinishing()
                 }
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
@@ -1626,7 +2331,7 @@ class KubernetesShellExecutorTest {
                     else -> neverFinishing()
                 }
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             executor.cmd(
@@ -1668,7 +2373,7 @@ class KubernetesShellExecutorTest {
                 }
             }
         val executor =
-            KubernetesShellExecutor(
+            shellExecutor(
                 client,
                 mockk(relaxed = true),
                 "homer",
@@ -1706,7 +2411,7 @@ class KubernetesShellExecutorTest {
                 started += argv
                 if (argv.last() == "true") throw IllegalStateException("setsid: not found") else fakeProcess("", "", 0)
             }
-        val executor = KubernetesShellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
+        val executor = shellExecutor(client, mockk(relaxed = true), "homer", "pod-1", maxRunSeconds = RUN_LIMIT_SECONDS)
 
         executor.cmd(
             ExecRequest(
@@ -1767,6 +2472,49 @@ class KubernetesShellExecutorTest {
             every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
             every { exitValue() } returns exit
         }
+
+    @Test
+    fun `the exec settings' defaults are the tuning the executor carried before they were grouped`() {
+        val settings = KubernetesExecSettings(maxRunSeconds = RUN_LIMIT_SECONDS)
+
+        assertEquals(Long.MAX_VALUE, settings.maxOutputBytes)
+        assertEquals(5_000L, settings.pumpJoinMs)
+        assertEquals(500L, settings.stopReasonPollMs)
+        assertEquals(5_000L, settings.stopReasonBudgetMs)
+        assertEquals(5_000L, settings.signalExecSlackMs)
+        assertEquals(KubernetesRunnerSession.REMOTE_ENV_DIR, settings.envDir)
+    }
+
+    /** The executor under test, with the pod identity fixed and the tuning passed as settings. */
+    private fun shellExecutor(
+        client: KubernetesExecClient,
+        api: CoreV1Api,
+        namespace: String = "homer",
+        podName: String = "pod-1",
+        maxRunSeconds: Long,
+        maxOutputBytes: Long = Long.MAX_VALUE,
+        pumpJoinMs: Long = 5_000L,
+        stopReasonPollMs: Long = 500L,
+        stopReasonBudgetMs: Long = 5_000L,
+        signalExecSlackMs: Long = 5_000L,
+        retryUnstartedExec: Boolean = false,
+        onTermination: suspend (PodTermination) -> Unit = {},
+    ) = KubernetesShellExecutor(
+        client,
+        api,
+        namespace,
+        podName,
+        KubernetesExecSettings(
+            maxRunSeconds = maxRunSeconds,
+            maxOutputBytes = maxOutputBytes,
+            pumpJoinMs = pumpJoinMs,
+            stopReasonPollMs = stopReasonPollMs,
+            stopReasonBudgetMs = stopReasonBudgetMs,
+            signalExecSlackMs = signalExecSlackMs,
+            retryUnstartedExec = retryUnstartedExec,
+        ),
+        onTermination,
+    )
 
     private companion object {
         /** The pod-wide kill the channel-loss path runs, as the executor's killInsidePod starts it. */

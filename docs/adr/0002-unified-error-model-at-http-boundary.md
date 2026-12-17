@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-04-21
 deciders: Lukáš Vlk
+amended: 2026-12-06
 ---
 # ADR-0002: Unified error model at the HTTP boundary
 
@@ -95,6 +96,22 @@ Mapping:
 - Bad: silent-null transformers (`ResultToEnvMapper`,
   `AgentQueryParams`) and nullable `ProcessManager` returns remain as
   they were; fixing those is explicitly out of scope.
+
+## Amendment (2026-12-06): module-local exceptions outside the sealed hierarchy
+
+The compile-time mapping guarantee above holds only for the sealed
+`HomerException` hierarchy, and that hierarchy is sealed to `:app`. Since
+ADR-0119, some code throwing at the HTTP boundary lives in
+`:runner-protocol` and cannot subclass it: the shared tar/transfer code
+refuses an over-bound transfer with
+`homer.app.runners.TransferTooLargeException`, a plain `Exception` the
+exhaustive `when` never sees. Such module-local refusals are outside this
+ADR's mapping table, so the rule for them is: **an exception thrown from
+`:runner-protocol` and caught at the HTTP boundary must have its own
+explicit `exception<...>` handler in `configureStatusPages()`**, beside
+the handlers above — there is no compile-time nudge to add one, and an
+unmapped one silently answers 500. ADR-0119 records why the carve-out is
+forced.
 
 ## More Information
 

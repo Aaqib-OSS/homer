@@ -54,7 +54,7 @@ class RunCommandTest {
         keepWorkspace: Boolean = false,
         cmd: String = "echo hi",
         cmdIndex: Int? = null,
-    ) = RunCommand(appConfig(cmd), agentName, envFile, inputFile, dryRun, keepWorkspace, cmdIndex)
+    ) = RunCommand(appConfig(cmd), agentName, RunOptions(envFile, inputFile, dryRun, keepWorkspace, cmdIndex))
 
     @Test
     fun `an unknown agent fails naming the available ones`() {

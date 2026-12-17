@@ -1,16 +1,22 @@
 package homer.app.executors
 
+import homer.app.SpanAttributes
 import homer.app.config.ExecutionConfig
 import homer.app.fixtures.TestFixtures
+import homer.app.infra.ExecOutput
 import homer.app.infra.LocalShellExecutor
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
 import homer.app.models.Command
+import homer.app.models.ExecLoss
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
+import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Span
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
@@ -330,6 +336,29 @@ class CmdExecutorTest {
                     match { it.stdOut == mockStdOutPath && it.stdErr == mockStdErrPath },
                 )
             }
+        }
+
+    @Test
+    fun `a lost exec channel the shell reports lands on the step's span`() =
+        runTest {
+            // The runner reports the loss through the sink the executor hands its shell call; the
+            // step's span is where the diagnostics end up (ADR-0103).
+            val command = Command.Cmd(cmd = listOf("echo", "hi"), timeout = 60)
+            val event = slot<Attributes>()
+            val output = slot<ExecOutput>()
+
+            every { mockFileOperations.fileSize(mockStdOutPath) } returns 0
+            every { mockFileOperations.readTextBounded(mockStdOutPath, any()) } returns ""
+            coEvery { mockShellExecutor.cmd(any(), capture(output)) } answers {
+                output.captured.execLoss.record(ExecLoss(kind = "no_status_close", closeCode = 1006, closeReason = "gone"))
+                TestFixtures.mockCommandResult(exitCode = 0, stdOut = mockStdOutPath, stdErr = mockStdErrPath)
+            }
+
+            cmdExecutor.execute(command, executionContext, mockSpan)
+
+            verify { mockSpan.addEvent(SpanAttributes.EXEC_LOSS_EVENT, capture(event)) }
+            assertEquals("no_status_close", event.captured.get(AttributeKey.stringKey(SpanAttributes.EXEC_LOSS_KIND)))
+            assertEquals(1006L, event.captured.get(AttributeKey.longKey(SpanAttributes.EXEC_LOSS_CLOSE_CODE)))
         }
 
     @Test

@@ -169,7 +169,17 @@ fun RunnerState.toResponse(
                     events = it.events,
                 )
             },
-        termination = this.termination?.let { PodTerminationResponse(reason = it.reason, message = it.message) },
+        termination =
+            this.termination?.let {
+                PodTerminationResponse(
+                    reason = it.reason,
+                    message = it.message,
+                    launched = it.launched,
+                    // The loss's close reason and status frame can name a host, like the alias:
+                    // admin-only text; a non-admin keeps the loss's counts without it (CWE-200).
+                    execLoss = it.execLoss?.let { loss -> if (aliasVisible) loss else loss.copy(closeReason = "", status = null) },
+                )
+            },
         jobName = this.jobName,
     )
 
@@ -217,7 +227,7 @@ fun Dispatch.toResponse(redactedParams: Map<String, String>): DispatchResponse =
 fun Dispatch.toSummary(): DispatchSummary =
     DispatchSummary(id = id, agentName = agentName, status = status.name, dispatchedProcessId = dispatchedProcessId, error = error)
 
-/** [answer] must come from `DispatchService.maskedAnswer`: a dispatch-bound answer is the target run's secret
+/** [answer] must come from `DispatchRecordService.maskedAnswer`: a dispatch-bound answer is the target run's secret
  * input, and the raw value may not leave the server. See ADR-0052. */
 fun QuestionsService.Question.toResponse(answer: String?): QuestionResponse =
     QuestionResponse(

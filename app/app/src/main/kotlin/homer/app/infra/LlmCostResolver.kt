@@ -7,9 +7,6 @@ import homer.app.models.SessionSpendConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.network.sockets.ConnectTimeoutException
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -24,8 +21,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.readByteArray
 import org.slf4j.LoggerFactory
-import java.net.SocketTimeoutException
-import java.nio.channels.UnresolvedAddressException
 
 /**
  * Prices one Claude attempt from the session-spend endpoint, degrading any failure to the CLI figure
@@ -41,19 +36,7 @@ class LlmCostResolver(
 
     val configured: Boolean get() = config != null
 
-    private val client: HttpClient? =
-        config?.let { cfg ->
-            HttpClient(engine) {
-                expectSuccess = false
-                // A followed redirect would send the spend-API credential to its target. See ADR-0061.
-                followRedirects = false
-                install(HttpTimeout) {
-                    requestTimeoutMillis = cfg.timeoutMs
-                    connectTimeoutMillis = cfg.timeoutMs
-                    socketTimeoutMillis = cfg.timeoutMs
-                }
-            }
-        }
+    private val client: HttpClient? = config?.let { cfg -> BoundedHttp.client(engine, cfg.timeoutMs) }
 
     private val pricing: SessionSpendPricing? = config?.let(::SessionSpendPricing)
 
@@ -71,8 +54,9 @@ class LlmCostResolver(
         // See ADR-0061, ADR-0047 rule 2.
         if (!SESSION_ID_PATTERN.matches(sessionId)) return fallback(cliCostUsd, "invalid session id")
         val url = responsePricing.config.url.replace(SessionSpendConfig.SESSION_ID_PLACEHOLDER, sessionId.encodeURLPathPart())
+        val lookup = SessionSpendLookup(url, expectedCalls, startedAtMs, endedAtMs)
 
-        return pollForCost(cliCostUsd, expectedCalls) { attempt(responsePricing, http, url, expectedCalls, startedAtMs, endedAtMs) }
+        return pollForCost(cliCostUsd, expectedCalls) { attempt(responsePricing, http, lookup) }
     }
 
     /**
@@ -157,14 +141,19 @@ class LlmCostResolver(
         return ResolvedCost(best.cost, CostSource.SESSION, reason)
     }
 
+    /** One session-spend request: the resolved URL, the expected call count and the poll's window. */
+    private data class SessionSpendLookup(
+        val url: String,
+        val expectedCalls: Int?,
+        val startedAtMs: Long?,
+        val endedAtMs: Long?,
+    )
+
     @Suppress("SuspendFunSwallowedCancellation") // failureFor rethrows a caller's cancellation
     private suspend fun attempt(
         pricing: SessionSpendPricing,
         http: HttpClient,
-        url: String,
-        expectedCalls: Int?,
-        startedAtMs: Long?,
-        endedAtMs: Long?,
+        lookup: SessionSpendLookup,
     ): SessionSpendOutcome {
         val cfg = pricing.config
         // `execute`'s block is not inlined, so its early exits are signalled through this variable.
@@ -175,7 +164,7 @@ class LlmCostResolver(
                 withTimeout(cfg.timeoutMs) {
                     // prepareGet + execute releases the response on every exit from the block.
                     http
-                        .prepareGet(url) {
+                        .prepareGet(lookup.url) {
                             cfg.headers.forEach { (k, v) -> header(k, v) }
                         }.execute { response ->
                             if (!response.status.isSuccess()) {
@@ -194,7 +183,7 @@ class LlmCostResolver(
                 return failureFor(e)
             }
         val body: String = rawBody ?: return SessionSpendOutcome.Failed(httpFailureReason ?: "lookup failed")
-        return pricing.price(body, expectedCalls, startedAtMs, endedAtMs)
+        return pricing.price(body, lookup.expectedCalls, lookup.startedAtMs, lookup.endedAtMs)
     }
 
     /**
@@ -207,25 +196,17 @@ class LlmCostResolver(
             // Our own timeout leaves the coroutine active; a caller's does not and propagates. See ADR-0061.
             is TimeoutCancellationException -> {
                 if (!currentCoroutineContext().isActive) throw e
-                SessionSpendOutcome.Failed("timeout")
-            }
-
-            is HttpRequestTimeoutException, is SocketTimeoutException, is ConnectTimeoutException -> {
-                SessionSpendOutcome.Failed("timeout")
-            }
-
-            is UnresolvedAddressException, is java.io.IOException -> {
-                SessionSpendOutcome.Failed("connection failed")
+                SessionSpendOutcome.Failed(BoundedHttp.REASON_TIMEOUT)
             }
 
             // HttpTimeout may cancel with a bare CancellationException: only a caller's propagates.
             is CancellationException -> {
-                if (currentCoroutineContext().isActive) SessionSpendOutcome.Failed("timeout") else throw e
+                if (currentCoroutineContext().isActive) SessionSpendOutcome.Failed(BoundedHttp.REASON_TIMEOUT) else throw e
             }
 
             // Cost is metadata, never a reason to fail the run; an Error is not caught and propagates.
             else -> {
-                SessionSpendOutcome.Failed("lookup failed")
+                SessionSpendOutcome.Failed(BoundedHttp.transportExceptionReason(e) ?: "lookup failed")
             }
         }
 

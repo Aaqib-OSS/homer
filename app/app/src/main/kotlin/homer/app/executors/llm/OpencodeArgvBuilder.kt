@@ -4,7 +4,6 @@ import homer.app.executors.addBoolOpt
 import homer.app.executors.addRepeatableOpt
 import homer.app.executors.addStringOpt
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.TextCompiler
 import homer.app.models.OpencodeCmdOptions
 
 /**
@@ -12,7 +11,7 @@ import homer.app.models.OpencodeCmdOptions
  * against [env]. [OpencodeHarness] and the agentdebug printer share it, so a dry run shows the argv that would run.
  */
 class OpencodeArgvBuilder(
-    private val textCompiler: TextCompiler = DefaultTextCompiler(),
+    private val textCompiler: DefaultTextCompiler = DefaultTextCompiler(),
 ) {
     fun build(
         cmd: String,

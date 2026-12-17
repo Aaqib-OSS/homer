@@ -191,8 +191,7 @@ export function DebugCommandPanel({
           agentName={agentName}
           agent={agent}
           commandIndex={dialogFor}
-          initialEnv={lastParamsByIndex[dialogFor]?.env}
-          initialParams={lastParamsByIndex[dialogFor]?.params}
+          initial={lastParamsByIndex[dialogFor]}
           onStarted={(processId, env, params) => {
             setLastParamsByIndex((prev) => ({
               ...prev,

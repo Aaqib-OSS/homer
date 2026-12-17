@@ -20,6 +20,7 @@ import homer.app.infra.TelemetryService
 import homer.app.infra.Workspace
 import homer.app.infra.WorkspaceConfig
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.infra.WorkspaceEnvConfig
 import homer.app.models.Agent
 import homer.app.models.Command
 import homer.app.models.LockStrategy
@@ -895,7 +896,7 @@ class ProcessTest {
     @Test
     fun `a run of a free subject starts while another subject's run waits for the lock`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent =
                 testAgent.copy(
@@ -931,7 +932,7 @@ class ProcessTest {
     @Test
     fun `runs waiting for slots never put more than maxParallelRuns in WORKING`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent =
                 testAgent.copy(
@@ -962,7 +963,7 @@ class ProcessTest {
     @Test
     fun `KILL_OLD_RUN_CURRENT kills the victim only once the new run holds a slot`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent =
                 testAgent.copy(
@@ -991,7 +992,7 @@ class ProcessTest {
     @Test
     fun `a refused slot attempt leaves the displaced holder alive and the lock released`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent =
                 testAgent.copy(
@@ -1020,7 +1021,7 @@ class ProcessTest {
     @Test
     fun `three KILL_OLD_RUN_CURRENT runs on one key never execute concurrently (CWE-667)`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             // Free slots for every run, so the lock alone keeps same-key runs apart; runs 2 and 3
             // are held at the slot until both have taken the key, which opens the handover window.
             val slotsOpen = CompletableDeferred<Unit>()
@@ -1119,7 +1120,7 @@ class ProcessTest {
     @Test
     fun `SKIP_CURRENT fails on the lock before any slot is taken`() =
         runTest {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = mockk<ParallelRunsManager>(relaxed = true)
             val agent = testAgent.copy(lockStrategy = LockStrategy(key = "shared", onCollision = OnKeyCollisionStrategy.SKIP_CURRENT))
             stubSharedLockKey()
@@ -1138,7 +1139,7 @@ class ProcessTest {
     @Test
     fun `a WAIT collision takes the slot only after the lock is granted`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = mockk<ParallelRunsManager>(relaxed = true)
             val agent = testAgent.copy(lockStrategy = LockStrategy(key = "shared", onCollision = OnKeyCollisionStrategy.WAIT))
             stubSharedLockKey()
@@ -1157,7 +1158,7 @@ class ProcessTest {
     @Test
     fun `a surplus lock waiter is refused instead of parked`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent =
                 testAgent.copy(
@@ -1184,7 +1185,7 @@ class ProcessTest {
     @Test
     fun `a surplus lock waiter is refused by the shared maxQueuedRuns cap`() =
         runTest(timeout = 10.seconds) {
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent =
                 testAgent.copy(
@@ -1225,15 +1226,14 @@ class ProcessTest {
     private fun processOverRealFactory(
         agent: Agent,
         queryParams: Map<String, String>,
-        lockManager: LockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger()),
+        lockManager: LockManager = LockManager(mockProcessManager, TestFixtures.mockLogger()),
         parallelRunsManager: ParallelRunsManager = DefaultParallelRunsManager(),
     ): Process =
         Process(
             processDeps().copy(
                 workspaceConfigFactory =
                     WorkspaceConfigFactory(
-                        workspaceRoot = "/tmp/homer",
-                        globalEnv = emptyMap(),
+                        config = WorkspaceEnvConfig(workspaceRoot = "/tmp/homer", globalEnv = emptyMap()),
                         textCompiler = DefaultTextCompiler(),
                     ),
                 lockManager = lockManager,
@@ -1254,7 +1254,7 @@ class ProcessTest {
      */
     private suspend fun assertDeniedTwice(strategy: OnKeyCollisionStrategy) {
         val agent = testAgent.copy(lockStrategy = LockStrategy(key = "ticket-{{TICKET_ID}}", onCollision = strategy))
-        val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+        val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
         val process = processOverRealFactory(agent, queryParams = emptyMap(), lockManager = lockManager)
 
         val denied = assertFailsWith<UnresolvedLockKeyPlaceholderException> { process.execute(1, mockSpan) }
@@ -1322,8 +1322,7 @@ class ProcessTest {
                     processDeps().copy(
                         workspaceConfigFactory =
                             WorkspaceConfigFactory(
-                                workspaceRoot = "/tmp/homer",
-                                globalEnv = emptyMap(),
+                                config = WorkspaceEnvConfig(workspaceRoot = "/tmp/homer", globalEnv = emptyMap()),
                                 textCompiler = DefaultTextCompiler(),
                             ),
                         lockManager = lockManager,
@@ -1353,7 +1352,7 @@ class ProcessTest {
         runTest(timeout = 10.seconds) {
             // Availability: another subject's run holds its own key while this agent's run is denied;
             // KILL_OLD_RUN_CURRENT on the denied run must kill nothing, so the holder still holds the lock (ADR-0047).
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             lockManager.acquireThenDisplace("other-subject", OnKeyCollisionStrategy.WAIT, 1)
 
             val agent =
@@ -1681,7 +1680,7 @@ class ProcessTest {
     fun `second run acquires lock and slot after a run whose cleanup threw`() =
         runTest(timeout = 10.seconds) {
             // Real managers: with the leak, run 2 suspends forever in acquireSlot/waitForLock.
-            val lockManager = DefaultLockManager(mockProcessManager, TestFixtures.mockLogger())
+            val lockManager = LockManager(mockProcessManager, TestFixtures.mockLogger())
             val parallelRunsManager = DefaultParallelRunsManager()
             val agent = testAgent.copy(maxParallelRuns = 1)
             every {

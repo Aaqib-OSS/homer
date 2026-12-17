@@ -55,12 +55,12 @@ private fun Route.questionListRoute(deps: QuestionRouteDeps) {
                     processId = processId,
                     request = RecordPageRequest(principal, visibleAgentNames(authorizer, agentsService, principal), offset, limit),
                 )
-            val dispatches = dispatchService.findByQuestionIds(page.items.map { it.id })
+            val dispatches = dispatchRecordService.findByQuestionIds(page.items.map { it.id })
             call.respond(
                 QuestionsListResponse(
                     questions =
                         page.items.map {
-                            it.toResponse(dispatchService.maskedAnswer(it, dispatches[it.id]), dispatches[it.id]?.toSummary())
+                            it.toResponse(dispatchRecordService.maskedAnswer(it, dispatches[it.id]), dispatches[it.id]?.toSummary())
                         },
                     total = page.total,
                     offset = offset,

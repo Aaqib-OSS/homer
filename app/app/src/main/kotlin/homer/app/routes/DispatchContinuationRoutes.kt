@@ -31,7 +31,7 @@ internal fun Route.dispatchRoutes(deps: DispatchContinuationDeps) {
                 // Visibility runs in SQL before the limit, so the page and `total` hold only
                 // rows this caller can see (ADR-0047 rule 3, ADR-0039).
                 val page =
-                    dispatchService.page(
+                    dispatchRecordService.page(
                         query.status,
                         query.agentName,
                         RecordPageRequest(principal, visibleAgentNames(authorizer, agentsService, principal), query.offset, query.limit),
@@ -57,7 +57,7 @@ internal fun Route.dispatchRoutes(deps: DispatchContinuationDeps) {
                 if (!authorizer.canControl(call.principalName(), dispatch.owner, dispatch.agentName)) {
                     throw DispatchNotFoundException(dispatch.id)
                 }
-                dispatchService.cancel(dispatch.id)
+                dispatchRecordService.cancel(dispatch.id)
                 call.respond(HttpStatusCode.NoContent)
             }
         }
@@ -144,7 +144,7 @@ private fun ApplicationCall.recordId(kind: String): Int =
 /** The dispatch the `{id}` path parameter names; a non-integer id is a `400`, an unknown one a `404`. */
 private suspend fun DispatchContinuationDeps.storedDispatch(call: ApplicationCall): Dispatch {
     val id = call.recordId("dispatch")
-    return dispatchService.get(id) ?: throw DispatchNotFoundException(id)
+    return dispatchRecordService.get(id) ?: throw DispatchNotFoundException(id)
 }
 
 /** The continuation the `{id}` path parameter names; a non-integer id is a `400`, an unknown one a `404`. */

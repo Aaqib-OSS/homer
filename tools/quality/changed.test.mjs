@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import {
   parseArgs,
   relatedTests,
   reportStep,
+  requireConsoleModules,
   scope,
   selectChecks,
 } from './changed.mjs';
@@ -171,6 +172,23 @@ test('relatedTests reads a file name with regex characters literally', () => {
   };
   const { tests } = relatedTests([`${SRC}/A(1).kt`], [`${TEST}/OddTest.kt`, `${TEST}/OtherTest.kt`], (f) => files[f]);
   assert.deepEqual([...tests.get('app')], ['homer.app.OddTest']);
+});
+
+test('a runner-protocol change runs its own module tests and the backend checks', () => {
+  const main = 'app/runner-protocol/src/main/kotlin/homer/app/runners/TarStreams.kt';
+  const testFile = 'app/runner-protocol/src/test/kotlin/homer/app/runners/TarStreamsTest.kt';
+  const files = { [main]: 'package homer.app.runners\nobject TarStreams', [testFile]: 'package homer.app.runners\nclass TarStreamsTest' };
+  const { tests, unmeasured } = relatedTests([main], [testFile], (f) => files[f]);
+  assert.deepEqual([...tests.get('runner-protocol')], ['homer.app.runners.TarStreamsTest']);
+  assert.deepEqual(unmeasured, []);
+  assert.ok(selectChecks([main], ALL).has('crap'));
+  assert.deepEqual(gradleTasks({ modules: new Set(['runner-protocol']), tests, covered: new Set(['runner-protocol']), crap: true }), [
+    ':runner-protocol:testClasses',
+    ':runner-protocol:test',
+    '--tests',
+    'homer.app.runners.TarStreamsTest*',
+    ':runner-protocol:crapReport',
+  ]);
 });
 
 test('gradleTasks lints the changed modules when asked', () => {
@@ -543,4 +561,34 @@ test('results gives each selected check its status, and drops a build row that d
 
   const withBuild = results(checks, new Map([...found, ['build', []]]), new Map(), new Map());
   assert.deepEqual(withBuild[0], { name: 'build', mode: 'required', findings: 0, list: [], status: 'ok', error: undefined, missing: [] });
+});
+
+test('requireConsoleModules names the npm ci fix when console/node_modules is missing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-modules-'));
+  try {
+    assert.throws(() => requireConsoleModules(root), /console\/node_modules is missing: run `npm ci` in console\//);
+    fs.mkdirSync(path.join(root, 'console', 'node_modules'), { recursive: true });
+    assert.doesNotThrow(() => requireConsoleModules(root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('changed.mjs refuses a console change without console/node_modules, naming npm ci', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-guard-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q');
+    fs.writeFileSync(path.join(root, 'README.md'), 'x\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    fs.mkdirSync(path.join(root, 'console'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'console', 'x.ts'), 'export const x = 1\n');
+
+    const result = spawnSync(process.execPath, [path.join(import.meta.dirname, 'changed.mjs'), '--base', 'HEAD'], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /console\/node_modules is missing: run `npm ci` in console\//);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

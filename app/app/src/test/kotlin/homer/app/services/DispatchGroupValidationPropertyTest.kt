@@ -1,5 +1,6 @@
 package homer.app.services
 
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
 import homer.app.exceptions.DispatchGroupTooLargeException
 import homer.app.exceptions.ValidationException
@@ -8,6 +9,7 @@ import homer.app.infra.AgentInputResolver
 import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
 import homer.app.models.DispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.QuestionsConfig
 import homer.app.services.persistence.DispatchRepository
 import homer.app.services.persistence.DispatchRepository.GroupCreateOutcome
@@ -51,16 +53,13 @@ class DispatchGroupValidationPropertyTest {
         maxGroupSize: Int,
         questionsService: QuestionsService = questions,
     ) = DispatchGroupService(
-        repo,
-        questionsService,
-        agents,
-        authorizer,
-        inputResolver,
-        processManager,
-        broadcaster,
-        LoggerFactory.getLogger("t"),
-        DispatchConfig(maxGroupSize = maxGroupSize),
-    ) { 1000L }
+        repository = repo,
+        questionsService = questionsService,
+        targetGate = DispatchTargetGate(authorizer, agents, inputResolver, processManager, LoggerFactory.getLogger("t")),
+        broadcaster = broadcaster,
+        logger = LoggerFactory.getLogger("t"),
+        tuning = DispatchTuning(dispatch = DispatchConfig(maxGroupSize = maxGroupSize), nowSec = { 1000L }),
+    )
 
     init {
         every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
@@ -76,7 +75,7 @@ class DispatchGroupValidationPropertyTest {
             checkAll(Arb.int(1..12), Arb.int(0..20)) { maxGroupSize, n ->
                 val specs = List(n) { DispatchGroupService.QuestionSpec("q$it") }
                 val call: suspend () -> DispatchGroupService.CreateResult = {
-                    service(maxGroupSize).create(7, specs, "h", "answer", emptyMap(), null)
+                    service(maxGroupSize).create(DispatchRegistration(7, "h", "answer", emptyMap(), null), specs)
                 }
 
                 if (n == 0) {
@@ -125,7 +124,7 @@ class DispatchGroupValidationPropertyTest {
             checkAll(Arb.list(Arb.string(0..12), 1..4)) { texts ->
                 val specs = texts.map { DispatchGroupService.QuestionSpec(it) }
                 val call: suspend () -> DispatchGroupService.CreateResult = {
-                    svc.create(7, specs, "h", "answer", emptyMap(), null)
+                    svc.create(DispatchRegistration(7, "h", "answer", emptyMap(), null), specs)
                 }
 
                 if (texts.any { it.isBlank() || it.length > 8 }) {

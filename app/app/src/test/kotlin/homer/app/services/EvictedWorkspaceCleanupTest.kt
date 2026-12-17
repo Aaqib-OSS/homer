@@ -11,6 +11,7 @@ import homer.app.services.persistence.DefaultProcessRetentionRecords
 import homer.app.services.persistence.HeldWorkspaceDelete
 import homer.app.services.persistence.ProcessRepository
 import homer.app.services.persistence.WorkspaceDeleteClaim
+import homer.app.services.persistence.WorkspaceDeleteClaims
 import homer.app.services.persistence.getWorkspacePurgeableProcesses
 import homer.app.services.persistence.pendingWorkspaceDeleteCount
 import homer.app.services.persistence.setArtifactsDir
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -41,7 +43,7 @@ class EvictedWorkspaceCleanupTest {
     private val retention = DefaultProcessRetentionRecords(repository)
 
     /** A delete that fails with an IO error for its first [failures] calls, then deletes for real. */
-    private class FlakyDelete(
+    private inner class FlakyDelete(
         private var failures: Int,
         private val whileDeleting: suspend (Path, Path) -> Unit = { _, _ -> },
     ) {
@@ -54,7 +56,9 @@ class EvictedWorkspaceCleanupTest {
             calls++
             whileDeleting(root, dir)
             if (failures-- > 0) throw IOException("busy")
-            PathSafety.deleteContainedRecursively(root, dir)
+            PathSafety.deleteProjectRootContained(root, dir) { relativePath, e ->
+                logger.warn("Failed to remove empty parent workspace directory {}: {}", relativePath, e::class.simpleName)
+            }
         }
     }
 
@@ -70,15 +74,7 @@ class EvictedWorkspaceCleanupTest {
     private fun cleanup(
         root: Path,
         delete: FlakyDelete,
-    ) = EvictedWorkspaceCleanup(
-        root,
-        logger,
-        retention::claimWorkspaceDelete,
-        retention::settleWorkspaceDelete,
-        retention::heldWorkspaceDeletes,
-        retention::pendingWorkspaceDeleteCount,
-        delete::delete,
-    )
+    ) = EvictedWorkspaceCleanup(root, logger, retention, delete::delete)
 
     /** A live run row referencing [artifacts], the shape a shared fixed-path workspace takes. */
     private suspend fun runOwning(artifacts: Path): Int =
@@ -218,22 +214,23 @@ class EvictedWorkspaceCleanupTest {
         // The claim transaction commits and the write handle still throws afterwards (ADR-0020): the release
         // must already be armed, or the in-flight claim refuses every registering run until the next restart.
         var firstClaim = true
-        val cleanup =
-            EvictedWorkspaceCleanup(
-                root,
-                logger,
-                { dir, evicted, maxPending, token ->
-                    retention.claimWorkspaceDelete(dir, evicted, maxPending, token)
+        val claims =
+            object : WorkspaceDeleteClaims by retention {
+                override suspend fun claimWorkspaceDelete(
+                    artifactsDir: Path,
+                    evictedProcessId: Int,
+                    maxPending: Int,
+                    attemptToken: String,
+                ): WorkspaceDeleteClaim {
+                    val claim = retention.claimWorkspaceDelete(artifactsDir, evictedProcessId, maxPending, attemptToken)
                     if (firstClaim) {
                         firstClaim = false
                         throw IOException("lost after commit")
                     }
-                    WorkspaceDeleteClaim.CLAIMED
-                },
-                retention::settleWorkspaceDelete,
-                retention::heldWorkspaceDeletes,
-                retention::pendingWorkspaceDeleteCount,
-            )
+                    return claim
+                }
+            }
+        val cleanup = EvictedWorkspaceCleanup(root, logger, claims)
 
         assertFailsWith<IOException> { cleanup.delete(7, artifacts) }
 
@@ -410,5 +407,54 @@ class EvictedWorkspaceCleanupTest {
         }
 
         assertEquals(EvictedWorkspaceCleanup.MAX_PENDING, cleanup.pendingCount())
+    }
+
+    @Test
+    fun `an evicted nested workspace removes its empty parent folder`(
+        @TempDir root: Path,
+    ) = runTest {
+        val artifacts = workspace(root, "TICKET-1/run1")
+        val cleanup = cleanup(root, FlakyDelete(failures = 0))
+
+        cleanup.delete(7, artifacts)
+
+        assertFalse(Files.exists(artifacts.parent), "run directory should be gone")
+        assertFalse(Files.exists(root.resolve("TICKET-1")), "empty parent should be gone")
+        assertEquals(0, cleanup.pendingCount())
+    }
+
+    @Test
+    fun `a non-empty parent keeps the sibling and still settles the claim as done`(
+        @TempDir root: Path,
+    ) = runTest {
+        val artifacts = workspace(root, "TICKET-1/run1")
+        val sibling = Files.createDirectories(root.resolve("TICKET-1/run2"))
+        val cleanup = cleanup(root, FlakyDelete(failures = 0))
+
+        cleanup.delete(7, artifacts)
+
+        assertTrue(Files.exists(sibling), "sibling run's folder survives")
+        assertEquals(0, cleanup.pendingCount())
+    }
+
+    @Test
+    fun `a failing parent removal is logged and still settles the claim as done`(
+        @TempDir root: Path,
+    ) = runTest {
+        val artifacts = workspace(root, "TICKET-1/run1")
+        val cleanup = EvictedWorkspaceCleanup(root, logger, retention)
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
+        try {
+            cleanup.delete(7, artifacts)
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        assertFalse(Files.exists(artifacts.parent), "run directory is deleted")
+        assertTrue(Files.exists(root.resolve("TICKET-1")), "parent could not be removed")
+        assertEquals(0, cleanup.pendingCount())
+        verify(exactly = 1) {
+            logger.warn(match<String> { "empty parent" in it }, "TICKET-1", "AccessDeniedException")
+        }
     }
 }

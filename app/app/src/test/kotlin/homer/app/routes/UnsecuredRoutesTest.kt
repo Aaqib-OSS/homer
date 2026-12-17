@@ -86,6 +86,7 @@ class UnsecuredRoutesTest {
                 every { this@mockk.bearerScheme } returns bearerScheme
                 every { passwordVerifier } returns PasswordVerifier()
                 every { isDraining } returns AtomicBoolean(false)
+                every { oidc } returns null
             }
         application {
             passwordScheme?.let { installPasswordSessions(it) }

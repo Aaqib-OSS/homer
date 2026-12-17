@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-10-02
 deciders: Lukáš Vlk
-amended: 2026-10-08, 2026-10-09, 2026-11-20
+amended: 2026-10-08, 2026-10-09, 2026-11-20, 2026-12-15
 ---
 # ADR-0073: LangGraph topology is structured data, drawn by the console
 
@@ -149,6 +149,46 @@ index-based internal ids and maps them back to the real ones afterwards
 caught and answered like an over-cap graph (the fallback list), so an id shape
 nobody anticipated cannot take the page down. Self-loops are drawn by the
 console, not by dagre, whose points for them land away from the node.
+
+## Amendment (2026-12-15): large graphs fit the canvas, repeat exit nodes, and focus on the run
+
+Dagre sizes its graph box from the nodes and its own routing, and some long or
+reversed edges fall outside it. The console therefore computes the viewBox as
+the union of every drawn node rect, edge point, edge label and self-loop, then
+translates the whole drawing by the negated minimum and sizes the canvas from
+that box (clamped to a finite range). Nothing drawn is clipped, and the same
+pure layout still answers for every viewer.
+
+An *exit* is a node other than `__start__` whose outgoing edges all go to
+`__end__` (or which has none) and whose in-degree is at least four. Such a node
+is laid out once, with only its own edge to `__end__`, and every other incoming
+edge becomes a short stub ending in a small dashed ghost copy beside its
+source. `__end__` is treated the same way. This replaces the fan of long
+parallel routes into a shared sink with local stubs, at the cost that one
+logical node appears several times: ghosts keep the real node's id for
+`traversed` matching and popovers, hovering a ghost highlights the real node,
+and a ghost is never a drop target or a second source of truth. A node below
+the threshold is drawn once, as before.
+
+On a run graph with more than 40 edges and a non-empty `traversed`, edges the
+run did not take are dimmed, while hovering or focusing a node raises its
+incident edges to full opacity. This is a display aid layered on the existing
+`traversed` field, not a correctness input (ADR-0075). A per-viewer **Show all
+routes** toggle beside the legend restores every route; it is stored in
+`localStorage` under a `homer:` key with a try/catch and defaults to the
+focused view. Agent-detail graphs have no `traversed` and stay undimmed.
+
+Zoom is a scale on the root `<g>`, clamped to a finite range, with buttons and
+Ctrl/⌘ + wheel; the scroll box remains the panning surface and a graph wider
+than its card opens scaled down to the card width — fitted only while the
+clamp's 0.25 floor still fits it, so a graph more than four times the card's
+width needs panning. No new dependency is introduced
+(ADR-0056). The greedy acyclicer was trialled on the 28-node / 82-edge fixture
+and not kept: with ghosts, dagre's default draws 109 segment crossings against
+170 for `acyclicer: 'greedy'` (without ghosts, 191 against 212). A stub whose
+straight run to its ghost would cross a node or another ghost's box, or whose
+label does not fit on the line, rides the gap above its row instead, so no
+stub disappears under a box and every ghost sits clear of the drawn labels.
 
 ## More Information
 

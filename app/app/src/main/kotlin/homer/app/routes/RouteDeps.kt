@@ -1,12 +1,10 @@
 package homer.app.routes
 
+import homer.app.auth.oidc.OidcRouteWiring
 import homer.app.executors.ParallelRunsManager
-import homer.app.executors.ProcessExecutor
-import homer.app.executors.ProcessFactory
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
 import homer.app.infra.PasswordVerifier
-import homer.app.infra.TelemetryService
 import homer.app.models.AppConfig
 import homer.app.runners.RunnerRegistry
 import homer.app.runners.kubernetes.SweepStatus
@@ -16,9 +14,11 @@ import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
 import homer.app.services.Authorizer
 import homer.app.services.ContinuationService
+import homer.app.services.ContinuationStartService
 import homer.app.services.CostMeter
 import homer.app.services.CronSchedulerService
 import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.LangGraphInspectService
 import homer.app.services.LangGraphRunStatusService
@@ -32,19 +32,15 @@ import homer.app.services.RunMessagesService
 import java.util.concurrent.atomic.AtomicBoolean
 
 // One dependency class per route file, built from ApiDeps by its `xxxDeps()` builder; field names match ApiDeps,
-// except `directStart`, the group the two files starting a run outside AgentRunStarter share.
+// except `directStart`, the group the retry, resume and debug handlers share.
 
 /**
- * What a run start that builds its process itself, not through AgentRunStarter, needs: retry and resume
- * (`RunRoutes.kt`) and debug (`AgentRoutes.kt`), which take the maintenance gate themselves (ADR-0092).
+ * What the run-start handlers of `RunRoutes.kt` and `AgentRoutes.kt` need beyond their own route's dependencies:
+ * the input resolver and the starter every start path goes through. ADR-0092.
  */
 internal data class DirectStartDeps(
-    val serverId: String,
     val agentInputResolver: AgentInputResolver,
-    val telemetryService: TelemetryService,
-    val processFactory: ProcessFactory,
-    val processExecutor: ProcessExecutor,
-    val maintenanceModeService: MaintenanceModeService,
+    val agentRunStarter: AgentRunStarter,
 )
 
 /** What `CallbackRoutes.kt` needs: the token-scoped services behind the `/api/v1/callback` endpoints. */
@@ -55,9 +51,9 @@ internal data class CallbackDeps(
     val fileOperations: FileOperations,
     val questionsService: QuestionsService,
     val runMessagesService: RunMessagesService,
-    val dispatchService: DispatchService,
+    val dispatchRecordService: DispatchRecordService,
     val dispatchGroupService: DispatchGroupService,
-    val continuationService: ContinuationService,
+    val continuationStartService: ContinuationStartService,
     val resultTokenService: ResultTokenService,
 )
 
@@ -91,7 +87,6 @@ internal data class RunRouteDeps(
     val agentsService: AgentsService,
     val langGraphRunStatusService: LangGraphRunStatusService,
     val agentRunStarter: AgentRunStarter,
-    val costMeter: CostMeter,
     val directStart: DirectStartDeps,
 )
 
@@ -99,7 +94,7 @@ internal data class RunRouteDeps(
 internal data class DispatchContinuationDeps(
     val authorizer: Authorizer,
     val agentsService: AgentsService,
-    val dispatchService: DispatchService,
+    val dispatchRecordService: DispatchRecordService,
     val continuationService: ContinuationService,
 )
 
@@ -142,12 +137,15 @@ internal data class QuestionRouteDeps(
     val agentsService: AgentsService,
     val questionsService: QuestionsService,
     val dispatchService: DispatchService,
+    val dispatchRecordService: DispatchRecordService,
 )
 
-/** What `UnsecuredRoutes.kt` needs: the drain flag and the password verifier the session handshake uses. */
+/** What `UnsecuredRoutes.kt` needs: the drain flag, the password verifier and the optional OIDC wiring. */
 internal data class UnsecuredDeps(
     val isDraining: AtomicBoolean,
     val passwordVerifier: PasswordVerifier,
+    val corsAllowedOrigins: List<String> = emptyList(),
+    val oidc: OidcRouteWiring? = null,
 )
 
 internal fun ApiDeps.callbackDeps(): CallbackDeps =
@@ -158,9 +156,9 @@ internal fun ApiDeps.callbackDeps(): CallbackDeps =
         fileOperations = fileOperations,
         questionsService = questionsService,
         runMessagesService = runMessagesService,
-        dispatchService = dispatchService,
+        dispatchRecordService = dispatchRecordService,
         dispatchGroupService = dispatchGroupService,
-        continuationService = continuationService,
+        continuationStartService = continuationStartService,
         resultTokenService = resultTokenService,
     )
 
@@ -178,12 +176,8 @@ internal fun ApiDeps.agentRouteDeps(): AgentRouteDeps =
 
 internal fun ApiDeps.directStartDeps(): DirectStartDeps =
     DirectStartDeps(
-        serverId = serverId,
         agentInputResolver = agentInputResolver,
-        telemetryService = telemetryService,
-        processFactory = processFactory,
-        processExecutor = processExecutor,
-        maintenanceModeService = maintenanceModeService,
+        agentRunStarter = agentRunStarter,
     )
 
 internal fun ApiDeps.processRouteDeps(): ProcessRouteDeps =
@@ -204,7 +198,6 @@ internal fun ApiDeps.runRouteDeps(): RunRouteDeps =
         agentsService = agentsService,
         langGraphRunStatusService = langGraphRunStatusService,
         agentRunStarter = agentRunStarter,
-        costMeter = costMeter,
         directStart = directStartDeps(),
     )
 
@@ -212,7 +205,7 @@ internal fun ApiDeps.dispatchContinuationDeps(): DispatchContinuationDeps =
     DispatchContinuationDeps(
         authorizer = authorizer,
         agentsService = agentsService,
-        dispatchService = dispatchService,
+        dispatchRecordService = dispatchRecordService,
         continuationService = continuationService,
     )
 
@@ -255,10 +248,13 @@ internal fun ApiDeps.questionRouteDeps(): QuestionRouteDeps =
         agentsService = agentsService,
         questionsService = questionsService,
         dispatchService = dispatchService,
+        dispatchRecordService = dispatchRecordService,
     )
 
 internal fun ApiDeps.unsecuredDeps(): UnsecuredDeps =
     UnsecuredDeps(
         isDraining = isDraining,
         passwordVerifier = passwordVerifier,
+        corsAllowedOrigins = if (oidc != null) config.server.corsAllowedOrigins else emptyList(),
+        oidc = oidc,
     )

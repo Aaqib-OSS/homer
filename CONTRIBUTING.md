@@ -22,19 +22,25 @@
 
 ## Before submitting
 
-Run the relevant verification command and make sure it's green:
+Run the verify command for every area your change touches:
 
-| Area touched | Verify |
-| --- | --- |
-| `app/**` | `JAVA_HOME=<path to a JDK 25> app/gradlew -p app ktlintFormat :app:test :app:checkThirdPartyNotices` |
-| `app/buildSrc/**` | `JAVA_HOME=<path to a JDK 25> app/gradlew -p app/buildSrc check` (a separate build — `-p app check` does not cover it) |
-| `console/**` | `cd console && npm run lint && npm test && npm run build && npm run licenses:check` |
-| `clients/python/**` | `cd clients/python && .venv/bin/ruff check && .venv/bin/pytest` (venv: [`clients/python/homer_langgraph/CLAUDE.md`](clients/python/homer_langgraph/CLAUDE.md)) |
-| `tools/quality/**` | `cd tools/quality && npm ci && npm test` |
-| a `*.sh` file, `.github/workflows/**`, a `Dockerfile` or `.hadolint.yaml` | `node tools/quality/infra-lint.mjs` (shellcheck, actionlint, zizmor and hadolint must be on the `PATH`; CI's versions are in [`docs/quality-checks.md`](docs/quality-checks.md)) |
-| `site/**`, any tracked `*.md` file, or a file the site publishes (listed in `site/scripts/sources.mjs`, every ADR) | `cd site && npm ci && npm test && npm run docs:build` (fails on a link to a missing file or to a heading the target page does not have; `npm test` also on a dead relative link or heading anchor in a tracked `*.md` outside `site/pages/` (the site build checks those), or a missing backticked path in a `CLAUDE.md`) |
-| `app/schemas/**`, `app/AGENT.md`, `app/SERVER.md`, or `Agent.kt` / `AppConfig.kt` | backend verify (runs the contract tests: `ModelSchemaContractTest`, `SchemaDocTableContractTest`, `SchemaValidationTest`, `AgentMdExamplesTest`, `ServerMdExamplesTest`, `AuthoringPluginBundleTest`) |
-| `.github/ISSUE_TEMPLATE/**` or `.github/pull_request_template.md` | `JAVA_HOME=<path to a JDK 25> app/gradlew -p app :app:test --tests 'homer.app.CommunityTemplatesTest'` (the community-template guard; `node tools/quality/changed.mjs` selects no check for a template-only change) |
+```bash
+node tools/verify.mjs            # every row the change since origin/main selects
+node tools/verify.mjs --dry-run  # print the plan without running it
+```
+
+The row table (changed path → command) lives in `tools/verify.mjs`
+alone. It covers `app/**` and `app/buildSrc/**` (Gradle, needs a
+JDK 25 `JAVA_HOME`), `console/**`, `clients/python/**`,
+`tools/quality/**` and `tools/verify.mjs` itself, a `*.sh` file, a
+workflow, a `Dockerfile` or `.hadolint.yaml`, `site/**` and any tracked
+`*.md` or published file, the contract paths (`app/schemas/**`,
+`app/AGENT.md`, `app/SERVER.md`, `Agent.kt`, `AppConfig.kt`) and the
+`.github/` community templates. It runs each command once, prints the
+row it came from and stops at the first failure. What each command needs
+(the `clients/python` venv, `infra-lint`'s tools on the `PATH`, the site
+build's link and heading checks) is in
+[`docs/quality-checks.md`](docs/quality-checks.md).
 
 ## Expectations
 

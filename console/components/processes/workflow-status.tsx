@@ -6,6 +6,12 @@ import { WorkflowGraph } from '@/components/agents/workflow-graph';
 import { SubRunRow } from '@/components/processes/sub-run-row';
 import type { LangGraphRunStatus, LangGraphSubProgress } from '@/types/homer';
 
+/** The panel's inputs: the status once fetched, or the loading state while the first fetch runs. */
+export interface WorkflowPanelState {
+  status?: LangGraphRunStatus | null;
+  loading: boolean;
+}
+
 type NodeTint = 'done' | 'failed' | 'parked' | 'pending' | 'subDone';
 
 // Translucent tints over the theme's card color, so status reads on every

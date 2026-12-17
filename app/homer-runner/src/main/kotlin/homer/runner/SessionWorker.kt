@@ -14,6 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.util.UUID
@@ -32,7 +33,7 @@ class SessionWorker(
     private val claim: ClaimResponse,
     root: Path,
     private val heartbeatTimeout: Duration,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     // Random per session, never the process id alone: ids repeat after a database reset, and a reused
     // path under a surviving --root volume would hand one run another's files. CWE-200.
@@ -68,7 +69,6 @@ class SessionWorker(
             try {
                 dispatchLoop()
             } finally {
-                poller.cancel()
                 killAll()
                 // Every exit reclaims the root, a lost session included (ADR-0047 rule 4); a refused
                 // pre-existing root is not ours to delete.
@@ -85,16 +85,23 @@ class SessionWorker(
                             }
                     }
                 }
+                // Stopped, not cancelled mid-request: a cancelled `next` can strand a CIO pool permit for good (ADR-0066).
+                stopPolling = true
+                withContext(NonCancellable) { withTimeoutOrNull(POLLER_STOP_GRACE) { poller.join() } }
+                poller.cancel()
             }
         }
 
+    @Volatile
+    private var stopPolling = false
+
     private suspend fun pollLoop() {
-        var lastOkAt = clock()
-        while (true) {
-            val startedAt = clock()
+        var lastOkAt = nowMs()
+        while (!stopPolling) {
+            val startedAt = nowMs()
             try {
                 val op = api.next(claim.sessionId, null)
-                lastOkAt = clock()
+                lastOkAt = nowMs()
                 onPolled(op, startedAt)
             } catch (e: CancellationException) {
                 throw e
@@ -103,7 +110,7 @@ class SessionWorker(
                 // lastOkAt while re-failing this send, and the heartbeat deadline would never trip.
                 return
             } catch (e: Exception) {
-                when (val verdict = pollFailureVerdict(e, claim.sessionId, clock() - lastOkAt, heartbeatTimeout)) {
+                when (val verdict = pollFailureVerdict(e, claim.sessionId, nowMs() - lastOkAt, heartbeatTimeout)) {
                     is PollVerdict.Lost -> {
                         return lost(verdict.reason)
                     }
@@ -126,7 +133,7 @@ class SessionWorker(
             op != null -> ops.send(op)
 
             // A 204 well under the long-poll window means Homer is not holding the poll open: pace it, no busy-loop.
-            clock() - startedAt < FAST_POLL_THRESHOLD.inWholeMilliseconds -> delay(FAST_POLL_DELAY)
+            nowMs() - startedAt < FAST_POLL_THRESHOLD.inWholeMilliseconds -> delay(FAST_POLL_DELAY)
         }
     }
 
@@ -303,6 +310,7 @@ class SessionWorker(
         private val RETRY_DELAY = 1.seconds
         private val FAST_POLL_THRESHOLD = 1.seconds
         private val FAST_POLL_DELAY = 250.milliseconds
+        private val POLLER_STOP_GRACE = 5.seconds
     }
 }
 

@@ -25,7 +25,7 @@ private const val MAX_STOP_STEP_SECONDS = 300L
  * deadline that applies to it, the facts its executor reports back, and — for an `onStop:` step —
  * the stop context it runs with. See ADR-0108.
  */
-internal class StepPlan(
+internal data class StepPlan(
     val artifactIndex: Int,
     val timeoutSeconds: Long,
     val interruptGrace: Duration?,

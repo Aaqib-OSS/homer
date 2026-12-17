@@ -1,12 +1,12 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { Check, X, Loader2, MinusCircle } from 'lucide-react';
 import { formatTimestamp, formatDuration } from '@/lib/utils/format';
 import { costReasonText, costSourceLabel, costSourceTitle, stepCostLabel } from '@/lib/utils/cost-source';
-import { WorkflowStatus } from '@/components/processes/workflow-status';
-import { ArtifactOutputTabs } from '@/components/processes/artifact-output-tabs';
-import type { ProcessExecution, LangGraphRunStatus, LlmAccounting } from '@/types/homer';
+import { WorkflowStatus, type WorkflowPanelState } from '@/components/processes/workflow-status';
+import { ArtifactOutputTabs, type ArtifactDownloader, type CommandArtifacts } from '@/components/processes/artifact-output-tabs';
+import type { ProcessExecution, LlmAccounting } from '@/types/homer';
 
 interface ExecutionItemProps {
   execution: ProcessExecution;
@@ -14,10 +14,8 @@ interface ExecutionItemProps {
   expanded: boolean;
   onToggle: (index: number) => void;
   processId: number;
-  onDownloadArtifact: (artifactPath: string | null) => void;
-  downloadPending: boolean;
-  workflow?: LangGraphRunStatus | null;
-  workflowLoading?: boolean;
+  download: ArtifactDownloader;
+  workflow: WorkflowPanelState;
 }
 
 // The step's resolved LLM cost: amount, source, fallback reason, token usage and session.
@@ -54,18 +52,12 @@ function LlmCostLine({ accounting }: { accounting: LlmAccounting }) {
   );
 }
 
-function WorkflowSection({
-  workflow,
-  loading,
-}: {
-  workflow?: LangGraphRunStatus | null;
-  loading?: boolean;
-}) {
-  return workflow ? (
+function WorkflowSection({ status, loading }: WorkflowPanelState) {
+  return status ? (
     <div className="pt-2">
       <span className="font-medium">Workflow:</span>
       <div className="mt-2">
-        <WorkflowStatus status={workflow} />
+        <WorkflowStatus status={status} />
       </div>
     </div>
   ) : loading ? (
@@ -113,11 +105,19 @@ function ExecutionDetails({
   execution,
   index,
   processId,
-  onDownloadArtifact,
-  downloadPending,
+  download,
   workflow,
-  workflowLoading,
 }: Omit<ExecutionItemProps, 'expanded' | 'onToggle'>) {
+  // Memoized on the step, so the page's 1 s tick leaves `memo(ArtifactOutputTabs)` holding.
+  const artifacts = useMemo<CommandArtifacts>(
+    () => ({
+      processId,
+      executionIndex: execution.commandIndex ?? index,
+      stdoutPath: execution.stdOut,
+      stderrPath: execution.stdErr,
+    }),
+    [processId, execution.commandIndex, execution.stdOut, execution.stdErr, index],
+  );
   return (
     <div className="space-y-2 pt-2 border-t text-sm">
       {execution.errMsg && (
@@ -131,21 +131,17 @@ function ExecutionDetails({
       )}
       {execution.stdOut || execution.stdErr ? (
         <ArtifactOutputTabs
-          processId={processId}
-          stdoutPath={execution.stdOut}
-          stderrPath={execution.stdErr}
-          executionIndex={execution.commandIndex ?? index}
+          artifacts={artifacts}
+          download={download}
           defaultTab={execution.stdOut ? 'stdout' : 'stderr'}
           kind={execution.kind}
           accounting={execution.llmAccounting ?? null}
           enabled
-          onDownload={onDownloadArtifact}
-          downloadPending={downloadPending}
         />
       ) : (
         <p className="text-sm text-muted-foreground">No output artifacts</p>
       )}
-      <WorkflowSection workflow={workflow} loading={workflowLoading} />
+      <WorkflowSection status={workflow.status} loading={workflow.loading} />
     </div>
   );
 }
@@ -156,10 +152,8 @@ export const ExecutionItem = memo(function ExecutionItem({
   expanded,
   onToggle,
   processId,
-  onDownloadArtifact,
-  downloadPending,
+  download,
   workflow,
-  workflowLoading,
 }: ExecutionItemProps) {
   return (
     <div className="border rounded-lg p-4 space-y-2">
@@ -184,10 +178,8 @@ export const ExecutionItem = memo(function ExecutionItem({
           execution={execution}
           index={index}
           processId={processId}
-          onDownloadArtifact={onDownloadArtifact}
-          downloadPending={downloadPending}
+          download={download}
           workflow={workflow}
-          workflowLoading={workflowLoading}
         />
       )}
     </div>

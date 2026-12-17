@@ -133,8 +133,11 @@ class RunMessageRoutesTest {
             val path = "/api/v1/status/${f.processId}/messages"
 
             val post = client.send(path, "read-token")
+            val missing = client.send("/api/v1/status/9999/messages", "owner-token")
 
             assertEquals(HttpStatusCode.NotFound, post.status)
+            assertEquals(missing.status, post.status)
+            assertEquals(missing.bodyAsText(), post.bodyAsText())
             assertEquals("Process not found", apiJson.decodeFromString<ErrorResponse>(post.bodyAsText()).msg)
             assertEquals(HttpStatusCode.OK, client.list(path, "read-token").status)
             assertTrue(runBlocking { f.service.list(f.processId) }.isEmpty(), "a denied send must store nothing")
@@ -197,18 +200,26 @@ class RunMessageRoutesTest {
             val missing = listOf(client.send(unknown, "owner-token"), client.list(unknown, "owner-token"))
 
             (denied + missing).forEach { assertEquals(HttpStatusCode.NotFound, it.status) }
-            val bodies = (denied + missing).map { apiJson.decodeFromString<ErrorResponse>(it.bodyAsText()) }
+            val bodies = (denied + missing).map { it.bodyAsText() }
             assertEquals(1, bodies.toSet().size)
-            assertEquals("Process not found", bodies.first().msg)
+            assertEquals("Process not found", apiJson.decodeFromString<ErrorResponse>(bodies.first()).msg)
         }
 
     @Test
-    fun `invalid processId is 400 and unknown processId is 404`() =
+    fun `a non-numeric processId answers the fixed 400 on GET and POST, an unknown one 404`() =
         testApplication {
             mount(fixture())
 
-            assertEquals(HttpStatusCode.BadRequest, client.send("/api/v1/status/abc/messages", "owner-token").status)
-            assertEquals(HttpStatusCode.BadRequest, client.list("/api/v1/status/abc/messages", "owner-token").status)
+            val invalid =
+                listOf(
+                    client.send("/api/v1/status/abc/messages", "owner-token"),
+                    client.list("/api/v1/status/abc/messages", "owner-token"),
+                )
+            invalid.forEach {
+                assertEquals(HttpStatusCode.BadRequest, it.status)
+                // The one fixed body, echoing nothing of the raw id.
+                assertEquals("Invalid process ID", apiJson.decodeFromString<ErrorResponse>(it.bodyAsText()).msg)
+            }
             assertEquals(HttpStatusCode.NotFound, client.send("/api/v1/status/9999/messages", "owner-token").status)
         }
 

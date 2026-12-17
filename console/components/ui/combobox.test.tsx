@@ -84,13 +84,38 @@ describe('Combobox', () => {
 
   it('renders the empty state when nothing matches', async () => {
     const user = userEvent.setup();
-    renderCombobox({ emptyText: 'No agents found.' });
+    renderCombobox({ texts: { empty: 'No agents found.' } });
 
     await user.click(screen.getByRole('combobox', { name: 'Filter by agent' }));
     await user.type(screen.getByPlaceholderText('Search…'), 'zzz');
 
     expect(screen.getByText('No agents found.')).toBeInTheDocument();
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
+  });
+
+  it('applies the default texts when none are given', async () => {
+    const user = userEvent.setup();
+    renderCombobox({ value: 'unset' });
+    expect(screen.getByRole('combobox', { name: 'Filter by agent' })).toHaveTextContent('Select…');
+
+    await user.click(screen.getByRole('combobox', { name: 'Filter by agent' }));
+    await user.type(screen.getByPlaceholderText('Search…'), 'zzz');
+
+    expect(screen.getByText('No results found.')).toBeInTheDocument();
+  });
+
+  it('renders the given texts in place of the defaults', async () => {
+    const user = userEvent.setup();
+    renderCombobox({
+      value: 'unset',
+      texts: { placeholder: 'Pick an agent', search: 'Filter…', empty: 'Nothing here.' },
+    });
+    expect(screen.getByRole('combobox', { name: 'Filter by agent' })).toHaveTextContent('Pick an agent');
+
+    await user.click(screen.getByRole('combobox', { name: 'Filter by agent' }));
+    await user.type(screen.getByPlaceholderText('Filter…'), 'zzz');
+
+    expect(screen.getByText('Nothing here.')).toBeInTheDocument();
   });
 
   it('does not open when disabled', async () => {

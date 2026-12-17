@@ -1,5 +1,7 @@
 package homer.app.di
 
+import homer.app.auth.oidc.OidcAuthorityDirectory
+import homer.app.auth.oidc.OidcSettingsRef
 import homer.app.config.ExecutionConfig
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.DescriptorOpen
@@ -7,7 +9,6 @@ import homer.app.infra.FileOperations
 import homer.app.infra.InputSchemaValidator
 import homer.app.infra.LocalFileOperations
 import homer.app.infra.PasswordVerifier
-import homer.app.infra.TextCompiler
 import homer.app.runners.ActiveSessionsRegistry
 import homer.app.runners.kubernetes.RunnerStateSink
 import homer.app.services.Authorizer
@@ -16,6 +17,7 @@ import homer.app.services.ProcessManager
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import org.slf4j.LoggerFactory
+import java.time.Clock
 
 /**
  * The cross-cutting Koin definitions: the per-class logger factory, the execution defaults and the ports
@@ -32,7 +34,7 @@ val appModule =
         // Configuration
         single { ExecutionConfig() }
 
-        single<TextCompiler> { DefaultTextCompiler() }
+        single { DefaultTextCompiler() }
 
         // Eager, so DescriptorOpen's status line is logged at boot (ADR-0047, amendment 2026-11-21).
         single<FileOperations>(createdAtStart = true) {
@@ -45,7 +47,9 @@ val appModule =
 
         single { PasswordVerifier() }
 
-        single { Authorizer.from(get()) }
+        single { OidcAuthorityDirectory({ get<OidcSettingsRef>().value }, Clock.systemUTC()) }
+
+        single { Authorizer.from(get(), oidcGrants = get<OidcAuthorityDirectory>()::grantsFor) }
 
         single { ActiveSessionsRegistry() }
 

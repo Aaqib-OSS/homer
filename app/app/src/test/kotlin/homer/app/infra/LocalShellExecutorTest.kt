@@ -23,7 +23,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Unit tests for LocalShellExecutor
@@ -249,6 +253,53 @@ class LocalShellExecutorTest {
                 exceptionThrown || (result != null && result.exitCode != 0),
                 "Should either throw exception or return non-zero exit code",
             )
+        }
+
+    @Test
+    fun `a wall-clock step forward does not end the completion wait early`() =
+        runTest {
+            // The wait reads only the injected monotonic source, held still here: the child outlives the
+            // timeout in real time, so a wall clock jumping forward cannot cut the wait short (ADR-0047 rule 8).
+            val executor = LocalShellExecutor(workDir, timeSource = TestTimeSource())
+
+            val result =
+                executor.cmd(
+                    ExecRequest(command = listOf("sleep", "2"), timeout = 1.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
+                )
+
+            assertEquals(0, result.exitCode)
+        }
+
+    @Test
+    fun `a wall-clock step back does not stretch the completion wait`() =
+        runBlocking {
+            // The injected source reports the timeout already spent, so the hung child is killed on the first
+            // check whatever the wall clock says: the wait cannot be stretched beyond it (ADR-0047 rule 8).
+            val timeSource =
+                object : TimeSource {
+                    override fun markNow(): TimeMark =
+                        object : TimeMark {
+                            override fun elapsedNow(): Duration = 2.seconds
+                        }
+                }
+            val executor = LocalShellExecutor(workDir, timeSource = timeSource)
+
+            val started = System.currentTimeMillis()
+            var thrown: Throwable? = null
+            try {
+                executor.cmd(
+                    ExecRequest(command = listOf("sleep", "30"), timeout = 1.seconds),
+                    ExecOutput(stdOut = stdOutFile, stdErr = stdErrFile),
+                )
+            } catch (e: Throwable) {
+                thrown = e
+            }
+            val elapsedMs = System.currentTimeMillis() - started
+
+            assertTrue(thrown is CancellationException, "the wait past its timeout must throw (got: $thrown)")
+            assertTrue(elapsedMs < 10_000, "the wait must not run the child's 30 s; took $elapsedMs ms")
+            assertTrue(stdErrFile.readText().contains("[HOMER]"), "the TTL marker must still be appended")
         }
 
     @Test

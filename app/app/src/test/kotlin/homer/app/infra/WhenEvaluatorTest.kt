@@ -1,6 +1,7 @@
 package homer.app.infra
 
 import homer.app.models.CommandResult
+import homer.app.models.ExecLoss
 import homer.app.models.When
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -359,4 +360,25 @@ class WhenEvaluatorTest {
             assertEquals(artifacts.resolve("when_3_1.out"), outputs[1].stdOut)
             assertEquals(artifacts.resolve("when_3_1.err"), outputs[1].stdErr)
         }
+
+    @Test
+    fun `the predicate's exec reports a lost channel to the sink the caller handed the evaluator`() =
+        runTest {
+            val shell = mockk<ShellExecutor>()
+            val recorded = mutableListOf<ExecLoss>()
+            val sink = ExecLossSink { recorded += it }
+            coEvery { shell.cmd(any(), any()) } answers {
+                secondArg<ExecOutput>().execLoss.record(lostExecLoss())
+                result(2, secondArg<ExecOutput>().stdOut, secondArg<ExecOutput>().stdErr)
+            }
+
+            val evaluator = WhenEvaluator(shell, artifacts, fileOperations, execLoss = sink)
+            val r = evaluator.evaluate(When(When.Operator.ALL, listOf("e")), emptyMap(), 0)
+
+            assertTrue(r is WhenEvaluator.Result.EvalError)
+            assertEquals(1, recorded.size)
+        }
 }
+
+/** A loss like the runner's own, only for asserting the sink wiring. */
+private fun lostExecLoss() = ExecLoss(kind = "no_status_close")

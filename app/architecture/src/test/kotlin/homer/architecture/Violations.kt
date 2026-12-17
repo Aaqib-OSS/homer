@@ -9,8 +9,8 @@ import kotlin.test.fail
 
 /** Source sets the rules scan, by module directory relative to the Gradle root (`app/`). */
 internal object Sources {
-    /** :app and the two modules built on it; their tests mirror their packages too. */
-    val modules = listOf("app", "agentdebug", "homer-runner")
+    /** :app and the three modules built on it; their tests mirror their packages too. */
+    val modules = listOf("app", "agentdebug", "homer-runner", "runner-protocol")
 
     fun main(module: String): KoScope = Konsist.scopeFromDirectory("$module/src/main/kotlin")
 

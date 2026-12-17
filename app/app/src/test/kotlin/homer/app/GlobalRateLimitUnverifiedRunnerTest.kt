@@ -1,9 +1,12 @@
 package homer.app
 
+import homer.app.auth.SessionLimitVerifier
+import homer.app.fixtures.PersistenceTestSupport
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.LangfuseConfig
 import homer.app.models.OpenTelemetryExport
+import homer.app.models.PasswordUserConfig
 import homer.app.models.RateLimitConfig
 import homer.app.models.RunnerConfig
 import homer.app.models.Server
@@ -34,12 +37,13 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * A runner-protocol request whose domain token does not verify is charged to one aggregate unverified-runner bucket,
- * never to the global bucket authenticated operator requests ride (ADR-0014). Each test asserts a denial path
- * (ADR-0047 rule 8): the flood is still refused and still bounded, and it takes nothing from anyone else.
+ * never to the global bucket operator requests ride; the same holds for an operator or callback credential that does
+ * not verify (ADR-0014). Each test asserts a denial path (ADR-0047 rule 8).
  */
 @ExtendWith(ResetDrainingExtension::class)
 class GlobalRateLimitUnverifiedRunnerTest {
@@ -121,8 +125,141 @@ class GlobalRateLimitUnverifiedRunnerTest {
             }
         }
 
+    @Test
+    fun `a flood of unverifiable credentials is shed on the shared bucket while a verified principal is served`() =
+        testApplication {
+            application { configureServer(config(globalLimit = 3)) }
+
+            // Three unverifiable requests — no token, a wrong operator bearer, a wrong callback token — spend the
+            // shared bucket; the fourth is shed.
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/heartbeat").status)
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                client.get("/api/v1/agents") { header(HttpHeaders.Authorization, "Bearer not-an-operator-token-0123456") }.status,
+            )
+            assertEquals(
+                HttpStatusCode.Unauthorized,
+                client.get("/api/v1/callback/whoami") { header(HomerHeaders.CALLBACK_TOKEN, "not-a-callback-token") }.status,
+            )
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                client.get("/api/v1/callback/whoami") { header(HomerHeaders.CALLBACK_TOKEN, "not-a-callback-token") }.status,
+                "an unverifiable callback token must stay bounded by the shared bucket",
+            )
+
+            // The verified principal's own bucket is untouched, and so is its runner domain's.
+            repeat(3) {
+                val heartbeat = operatorHeartbeat()
+                assertEquals(HttpStatusCode.OK, heartbeat.status, heartbeat.bodyAsText())
+            }
+            assertEquals(HttpStatusCode.Created, register(WORKERS_TOKEN).status)
+        }
+
+    @Test
+    fun `a token that is a prefix or a near-miss of a configured token never keys to that principal`() {
+        fun key(token: String?) =
+            globalRateLimitKey(
+                HttpMethod.Get,
+                "/api/v1/heartbeat",
+                token,
+                emptyList(),
+                loginMounted = false,
+                GlobalLimitCredentials(bearerToken = token, principals = listOf(PrincipalToken("operator", OPERATOR_TOKEN))),
+            )
+
+        assertEquals(PrincipalLimitKey("operator"), key(OPERATOR_TOKEN))
+        // Denial paths: only the exact token keys the principal's bucket.
+        assertEquals(GLOBAL_LIMIT_KEY, key(OPERATOR_TOKEN.dropLast(1)))
+        assertEquals(GLOBAL_LIMIT_KEY, key(OPERATOR_TOKEN.drop(1)))
+        assertEquals(GLOBAL_LIMIT_KEY, key(OPERATOR_TOKEN + "x"))
+        assertEquals(GLOBAL_LIMIT_KEY, key(OPERATOR_TOKEN.uppercase()))
+        assertEquals(GLOBAL_LIMIT_KEY, key("operator"))
+        assertEquals(GLOBAL_LIMIT_KEY, key(""))
+        assertEquals(GLOBAL_LIMIT_KEY, key(null))
+    }
+
+    @Test
+    fun `no presented credential can name a limiter key outside the configured and live set`() =
+        runTest {
+            val live = mapOf(LIVE_CALLBACK_TOKEN to 7)
+            val sessionLimit = SessionLimitVerifier(password)
+            val bounded =
+                setOf(
+                    PROBE_LIMIT_KEY,
+                    LOGIN_LIMIT_KEY,
+                    GLOBAL_LIMIT_KEY,
+                    RUNNER_UNVERIFIED_LIMIT_KEY,
+                    PrincipalLimitKey("operator"),
+                    PrincipalLimitKey("session:alice"),
+                    RunLimitKey(7),
+                )
+            val paths = Arb.element("/api/v1/heartbeat", "/api/v1/agents", "/api/v1/callback/whoami", "/api/v1/runner/register")
+            val text = Arb.string(0..64, Codepoint.ascii())
+            checkAll(paths, text, text.orNull(), text.orNull(), text.orNull()) { path, bearer, callback, cookie, runnerToken ->
+                val key =
+                    globalRateLimitKey(
+                        HttpMethod.Get,
+                        path,
+                        runnerToken,
+                        emptyList(),
+                        loginMounted = true,
+                        GlobalLimitCredentials(
+                            bearerToken = bearer,
+                            callbackToken = callback,
+                            sessionCookie = cookie,
+                            principals = listOf(PrincipalToken("operator", OPERATOR_TOKEN)),
+                            sessionLimit = sessionLimit,
+                            callbackProcess = { live[it] },
+                        ),
+                    )
+                assertTrue(key in bounded, "key $key for $path is outside the bounded set")
+            }
+        }
+
+    @Test
+    fun `a run's callback token stops naming its own bucket once the run is gone`() =
+        runTest {
+            val service = PersistenceTestSupport.questionsService()
+            val token = service.registerProcess(7, "agent-a")
+            val credentials = GlobalLimitCredentials(callbackToken = token, callbackProcess = service::resolveToken)
+
+            fun key() = globalRateLimitKey(HttpMethod.Get, "/api/v1/callback/whoami", null, emptyList(), loginMounted = false, credentials)
+
+            assertEquals(RunLimitKey(7), key())
+            service.removeForProcess(7)
+            assertEquals(GLOBAL_LIMIT_KEY, key(), "an evicted run's token must not keep a bucket of its own")
+        }
+
+    @Test
+    fun `no limiter key renders a credential`() {
+        val credentials = listOf(WORKERS_TOKEN, OPERATOR_TOKEN, LIVE_CALLBACK_TOKEN)
+        val keys =
+            listOf(
+                RunnerDomainLimitKey("workers"),
+                PrincipalLimitKey("operator"),
+                RunLimitKey(7),
+                PROBE_LIMIT_KEY,
+                LOGIN_LIMIT_KEY,
+                GLOBAL_LIMIT_KEY,
+                RUNNER_UNVERIFIED_LIMIT_KEY,
+            )
+        keys.forEach { key ->
+            credentials.forEach { credential ->
+                assertFalse(key.toString().contains(credential), "$key renders a credential (Ktor logs keys at trace)")
+            }
+        }
+    }
+
+    private val password =
+        AuthConfig.Password(
+            users = mapOf("alice" to PasswordUserConfig(passwordHash = "irrelevant")),
+            sessionSecret = "secret-key-v1-aaaaaaaaaaaaaaaaaa",
+            cookieSecure = false,
+        )
+
     private companion object {
         const val WORKERS_TOKEN = "workers-token-0123456789abcdef01"
         const val OPERATOR_TOKEN = "operator-token-0123456789abcdef0"
+        const val LIVE_CALLBACK_TOKEN = "live-callback-token-0123456789ab"
     }
 }

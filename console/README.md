@@ -4,7 +4,7 @@ A modern, self-hosted web application for monitoring and managing Homer processe
 
 ## Features
 
-- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot). While the stream is failing but not yet dead, a banner at the top of every dashboard page shows a "Reconnecting to live updates" notice without a **Reconnect** action; once the stream spends its retry budget the banner says live updates have stopped and offers **Reconnect** (a stream stopped by an expired session ends there without the action, since signing in again owns the recovery). Any other stopped stream also re-arms on its own when the tab becomes visible again or the browser comes back online.
+- **Real-time Process Monitoring**: Live updates via Server-Sent Events (`/api/v1/stream/*`) — process status, current command, and log tail stream in over SSE, with the process list and detail views also polling every 30 s as a fallback (the detail poll stops once a run is terminal, the list poll once every row on the page is terminal). Event channels: `process.status`, `process.cmd`, `agent.reload`, `log.chunk`, `log.end`, `llm.event`, `llm.end`, `question.asked`, `question.answered`, `question.expired`, `message.queued`, `message.delivered`, `message.undelivered`. Uses [`@microsoft/fetch-event-source`](https://github.com/Azure/fetch-event-source) so requests can carry the bearer `Authorization` header (the native `EventSource` API cannot). While the stream is failing but not yet dead, a banner at the top of every dashboard page shows a "Reconnecting to live updates" notice without a **Reconnect** action; once the stream spends its retry budget the banner says live updates have stopped and offers **Reconnect** (a stream stopped by an expired session ends there without the action, since signing in again owns the recovery). Any other stopped stream also re-arms on its own when the tab becomes visible again or the browser comes back online. A chatty or hostile run cannot grow the tab without bound: the log tail keeps a capped tail (the most recent output), the artifact view reads only the first bytes of the file and gives up with an error if the body stalls past a 30 s limit, and both show a **truncated — download for the full output** note once content past the cap has been dropped; the download button still returns the whole file.
 - **Process Management**: View detailed process information, retry finished/failed/killed processes, and kill running processes
 - **Agents Overview**: Browse available agents with parameter details; create, edit, and debug-run agents from the console
 - **Themes**: Light, Dark, System, Terminal, and Windows 95 — dark by default, switchable from the header; operator themes via `CONSOLE_THEMES` join the same dropdown, and `CONSOLE_THEME_MODES` can replace the built-ins with one approved light/dark pair
@@ -268,6 +268,12 @@ it; hover for the full sentence, which the run's own page shows in full.
       content; a **Live** badge shows while the process is still running,
       and the tabs pick up the completed snapshot automatically once the
       process reaches a terminal status
+    - Very large logs and artifacts are capped: the log view keeps the most
+      recent output, the artifact view reads only the first bytes of the file
+      and gives up with an error if the body stalls past a 30 s limit, and
+      both show a **truncated — download for the full output** note once
+      content past the cap has been dropped. The download button always
+      returns the whole file, and the JSON tree parses only the capped slice
   - Error messages (if any)
 - Click on an execution to expand and see full details. LangGraph runs show
   a per-node workflow status overlay (drawn natively from the graph's
@@ -282,8 +288,21 @@ it; hover for the full sentence, which the run's own page shows in full.
   shown for: …"). The
   per-sub lines sit behind the counter as a collapsible list (collapsed by
   default; the graph's dots carry the same progress). Edges the run has
-  actually taken are drawn green. Clicking a node that
-  dispatched sub-agent runs opens a popover listing them, each linking to its
+  actually taken are drawn green. Once the run has taken at least one route,
+  on a graph with more than 40 edges the
+  untaken routes are dimmed so the taken path stands out; hovering or
+  focusing a node brings its incident edges back to full opacity, and the
+  **Show all routes** toggle beside the legend opts out (the choice is kept
+  per viewer in `localStorage`). A high fan-in exit node (one whose only
+  outgoing edge is to `__end__`, or that has none, with at least four
+  incoming edges) is drawn once as a small dashed ghost beside each source
+  and once for real; hovering a ghost highlights the real node. The graph
+  fits its canvas to everything drawn, opens scaled down to the card width
+  when it is wider — fitted only while the scale's 0.25 floor still fits it,
+  so a graph more than four times the card's width needs panning — and has
+  zoom in / zoom out / reset controls plus
+  Ctrl/⌘ + wheel zoom, with the scroll box kept for panning. Clicking a node
+  that dispatched sub-agent runs opens a popover listing them, each linking to its
   agent and its process. The console draws at most 200 nodes and 300 edges
   (labels truncate at 40 characters); above that the overlay falls back to the
   node-status list. That is a console rendering cap, separate from the API's
@@ -518,7 +537,15 @@ backend has swept at least once.
      collapsed by default. Solid edges are fixed (`add_edge`), dashed ones are
      conditional (a router's choice, labelled with its route key when it has
      one); a legend under the graph explains fixed vs conditional edges. A node
-     that can route back to itself carries a small loop on its right side. A graph above the console's 200-node / 300-edge
+     that can route back to itself carries a small loop on its right side. A
+     high fan-in exit node (only outgoing edge to `__end__` or none, at least
+     four incoming edges) appears as a small dashed ghost beside each source,
+     with the real node laid out once; hovering a ghost highlights the real
+     node. The graph fits its canvas to everything drawn, opens scaled down
+     to the card width when it is wider — fitted only while the scale's 0.25
+     floor still fits it, so a graph more than four times the card's width
+     needs panning — and has zoom in / zoom out / reset controls
+     plus Ctrl/⌘ + wheel zoom, with the scroll box kept for panning. A graph above the console's 200-node / 300-edge
      drawing cap shows a "Graph could not be drawn" note instead.
    - **Run history** — a paginated table of processes created by this agent;
      the current page is kept in the URL's `offset` param
@@ -661,9 +688,7 @@ active one (one active at a time — not a merged dashboard).
   active one) if it should be signed out. Cookie sessions are per-origin in
   the browser, so switching back to an already-authed instance needs no re-login.
 - **Per-instance tokens** — bearer tokens are namespaced per instance
-  (`homer_auth_token::{instanceId}`) and deleted with the instance. A token
-  the single-instance console left under the bare key is deleted on load, never
-  carried over, so its users sign in again.
+  (`homer_auth_token::{instanceId}`) and deleted with the instance.
 - **Backend setup for cross-origin** — each instance must allow the console
   origin in `server.corsAllowedOrigins`, and cookie-mode instances must run
   HTTPS with `cookieSameSite: none`. See

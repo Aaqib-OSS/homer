@@ -32,7 +32,7 @@ import kotlin.test.assertNotNull
  * dispatch goes through `continuation-inherit`, since `dispatcher` dispatches to `echo`, which it can read.
  */
 class AuthBoundaryTest : E2eTestBase() {
-    private val scopedAuth = "Bearer echo-scoped-token"
+    private val scopedAuth = "Bearer echo-scoped-token-0123456789abcdef0123456789"
 
     /** An id no row can hold: the not-found half of the ADR-0047 rule 3 body comparison. */
     private val unknownId = 2_000_000_000

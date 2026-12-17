@@ -658,7 +658,7 @@ curl "http://localhost:8080/api/v1/artifacts?processId=1&amp;path=report.txt"</c
           <rect class="d-panel" x="96" y="428" width="935" height="102" rx="4" />
           <text class="d-key" x="112" y="452">ON FINISHED · FAILED · KILLED</text>
           <text class="d-row" x="112" y="474">workdir + .homer deleted (cleanAfterFinish) · continuations fire · open questions expire</text>
-          <text class="d-row" x="112" y="492">purgeAfter removes the workspace · record + retained artifacts per retain</text>
+          <text class="d-row" x="112" y="492">purgeAfter removes the workspace and its empty parent folders · record + retained artifacts per retain</text>
           <text class="d-row" x="112" y="514">UNKNOWN (set at startup): questions expire · continuations refire · purgeAfter + retain apply, counted from the restart</text>
         </svg>
         <figcaption>What a run passes through. Everything left of <strong>CREATED</strong> happens before a process
@@ -766,7 +766,8 @@ curl "$HOMER/api/v1/artifacts?processId=12345&amp;path=report.md"</code></pre>
           <p><code>cleanAfterFinish</code> deletes <code>workdir/</code> and the <code>.homer/</code> run tooling
             the moment the run ends, for at most two minutes — a workspace too large to remove in that budget is
             left for the second stage; <code>purgeAfter</code> (default <code>5d</code> — omitting it does not mean
-            "never") later deletes the whole workspace, and the process record with it unless <code>retain</code>
+            "never") later deletes the whole workspace and any parent folders it left empty up to the
+            workspace root, and the process record with it unless <code>retain</code>
             holds the record — and any declared artifacts — back. When runs share a fixed <code>path</code>,
             <code>cleanAfterFinish</code> skips both deletes while another run on that path is still live, so a
             finishing run cannot strip the helper binaries from a sibling.</p>
@@ -2355,7 +2356,12 @@ if payload["status"] != "FINISHED":
         <article class="f">
           <h3>Workflow diagram <span class="where">http · console</span></h3>
           <p>Renders each <code>!&lt;langgraph&gt;</code> command's graph natively for the agent detail page, without
-            running anything.</p>
+            running anything. A high fan-in exit node (only outgoing edge to <code>__end__</code> or none, at least four
+            incoming edges) appears as a small dashed ghost beside each source, with the real node laid out once;
+            hovering a ghost highlights the real node. The canvas fits everything drawn, wide graphs open scaled down
+            to the card &mdash; fitted only while the scale's 0.25 floor still fits them, so a graph more than four times
+            the card's width needs panning &mdash; and zoom in / zoom out / reset controls plus Ctrl/⌘ + wheel zoom
+            keep the scroll box for panning.</p>
           <pre><code>curl "$HOMER/api/v1/agents/approval_flow/langgraph"</code></pre>
         </article>
 
@@ -2541,7 +2547,13 @@ sftpTransferTimeoutSeconds: 60 # per-operation SFTP deadline (default 300)</code
             the pod in a one-pod Job that waits out namespace quota and is removed by its TTL. A stalled API server fails
             the run after a fixed 30 s instead of holding it, while the exec and workspace streams stay open. An exec
             channel that closes while the pod still runs is reported as <code>ExecChannelLost</code> in the run's
-            <code>runner.termination</code>, and the leftover command is killed before the step fails.</p>
+            <code>runner.termination</code>, which records why it ended (<code>execLoss</code>: the close code for every caller, and the close reason and
+            the pod's <code>v1.Status</code> frame only for an <code>admin</code> caller like the runner
+            alias, plus the channel's open time and byte counts) next to
+            <code>homer.exec.loss_kind</code> on the step's span, and the leftover command is killed before the step
+            fails; a step's env-file
+            upload is re-sent when its channel dies mid-transfer, and opt-in <code>retryUnstartedExec</code> re-runs a
+            command whose channel was lost before it started, recording <code>launched</code> in the termination.</p>
           <pre><code>runners:
   k8s: !&lt;kubernetes&gt;
     namespace: homer
@@ -2550,7 +2562,8 @@ sftpTransferTimeoutSeconds: 60 # per-operation SFTP deadline (default 300)</code
     homerApiUrl: http://homer.homer.svc.cluster.local:8080
     workload: Job        # default Pod
     maxRunSeconds: 7200       # default 86400
-    gracefulStopSeconds: 300  # soft deadline 300 s earlier</code></pre>
+    gracefulStopSeconds: 300  # soft deadline 300 s earlier
+    retryUnstartedExec: true  # re-run a command lost before it started</code></pre>
         </article>
 
         <article class="f">
@@ -2971,7 +2984,9 @@ apk add --no-cache tar gzip curl</code></pre>
           <p>Named tokens for CLI, CI and MCP callers. Unknown token → <code>401</code>; valid token missing the action on an
             agent route → <code>403</code>, or — on the run, debug, agent-file and LangGraph-inspect routes — <code>404</code> when it
             holds no grant on the agent at all. A missing control/run action on a run it can see (kill, retry, resume,
-            answer, cancel) is <code>404</code>.</p>
+            answer, cancel) is <code>404</code>. Each token must be at least 32 characters after <code>@SYSENV</code> resolution —
+            shorter tokens are deprecated, warned about at startup and refused from the next minor release
+            (<code>openssl rand -hex 32</code>).</p>
           <pre><code>apiAuth: !&lt;bearer&gt;
   tokens:
     admin: { token: "@SYSENV:ADMIN_TOKEN", role: admin }
@@ -2983,7 +2998,9 @@ apk add --no-cache tar gzip curl</code></pre>
           <h3>HMAC webhooks <span class="where">server config</span></h3>
           <p>Verifies a signature over the body (and optionally method, path, query, timestamp). Header, prefix,
             algorithm, encoding and payload template are configurable, covering Vikunja-, GitHub- and Stripe-style
-            signatures.</p>
+            signatures. Each key's secret must be at least 32 characters after <code>@SYSENV</code> resolution —
+            shorter secrets are deprecated, warned about at startup and refused from the next minor release
+            (<code>openssl rand -hex 32</code>).</p>
           <pre><code>apiAuth: !&lt;hmac&gt;
   keys:
     github:
@@ -3087,11 +3104,16 @@ sessionSecretPrevious: "@SYSENV:OLD_SECRET"</code></pre>
 
         <article class="f">
           <h3>Rate limiting <span class="where">server config</span></h3>
-          <p>Layered buckets: a global ceiling, a per-identity bucket on secured routes, a stricter per-IP one on login
-            under an aggregate login ceiling, one per runner domain, and an aggregate one for runner requests without a
-            valid domain token. Login and runner requests use their own buckets instead of the global one, so draining it
-            cannot lock operators out or stall run pickup, and a runner-protocol flood cannot drain it. The <code>/livez</code> and <code>/readyz</code> probes bypass all of them and never
-            answer <code>429</code>, so a drained bucket cannot make the kubelet restart the pod. Raise a configured limit
+          <p>Layered buckets: a global ceiling shared by requests that present no credential the limiter can verify (HMAC
+            traffic included, since its signature verifies only with the request body), one bucket per
+            verified operator token, signed-in session and live run, a per-identity bucket on secured routes, a stricter
+            per-IP one on login under an aggregate login ceiling, one per runner domain, and an aggregate one for runner
+            requests without a valid domain token. Login, runner and verified-credential requests use their own buckets
+            instead of the global one, so draining it cannot lock operators out, stall run pickup, or throttle a
+            signed-in operator or a live run, and a runner-protocol flood cannot drain it. A credential is verified
+            before any key is chosen, so a forged cookie or an ended run's token falls back to the shared bucket. The
+            <code>/livez</code> and <code>/readyz</code> probes bypass all of them and never answer <code>429</code>, so a
+            drained bucket cannot make the kubelet restart the pod. Raise a configured limit
             to effectively disable it; the per-domain runner bucket is sized from the runner config, not set here.</p>
           <pre><code>server:
   rateLimit:        { limit: 1000, refillPeriod: 60 }
@@ -3308,8 +3330,8 @@ globalEnv: { API_TOKEN: "@SYSENV:MY_TOKEN" }  # → *** too</code></pre>
         <article class="f">
           <h3>Cost caps <span class="where">server config</span></h3>
           <p>Rolling-window soft throttles checked at the request boundary: over-cap requests get <code>429</code> before
-            any tokens are spent. Debug runs (<code>POST /api/v1/agents/{name}/debug</code>) are never capped — scope
-            <code>debug</code> grants accordingly.</p>
+            any tokens are spent, on every start path — live runs, cron, dispatch, retry, resume and debug runs
+            (<code>POST /api/v1/agents/{name}/debug</code>) alike.</p>
           <pre><code>costLimits:
   globalUsdPerMin: 5.0
   perAgentUsdPerDay: { pr-reviewer: 50.0, nightly-batch: 200.0 }</code></pre>
@@ -3429,7 +3451,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
         <article class="f">
           <h3>Process detail <span class="where">console</span></h3>
           <p>Status timeline, executions in run order with exit icons and durations, stdout/stderr viewers with a Live
-            badge, artifact downloads, and Kill / Retry actions. A run that failed before it started shows its stored
+            badge, artifact downloads, and Kill / Retry actions. The live log tail keeps only the most recent output,
+            the artifact view the first bytes of the file, and both show a <strong>truncated — download for the full
+            output</strong> note once content past the cap has been dropped; the download still returns the whole file.
+            A run that failed before it started shows its stored
             reason in a <strong>Failed before it started</strong> panel below the header. The header shows the run's
             subject tags as chips and its
             cost — taken from the ledger through the status API, so it is still there after the artifacts are purged —
@@ -3543,6 +3568,14 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
             live while the command runs, plus a Resume button in the header for a failed, killed or unknown run.
             Edges the run has actually taken are drawn green; a legend explains fixed vs conditional edges, and a node
             that can route back to itself carries a small loop on its right side.
+            Once the run has taken at least one route, on a graph with more than 40 edges the untaken routes are dimmed
+            so the taken path stands out; hovering or
+            focusing a node restores its incident edges, and the <strong>Show all routes</strong> toggle beside the
+            legend opts out (remembered per viewer). High fan-in exit nodes appear as dashed ghosts beside each source
+            with the real node laid out once. The canvas fits everything drawn, wide graphs open scaled down
+            to the card &mdash; fitted only while the scale's 0.25 floor still fits them, so a graph more than four times
+            the card's width needs panning &mdash; and zoom controls plus Ctrl/⌘ + wheel zoom keep the scroll box
+            for panning.
             Clicking a node that dispatched sub-agent runs opens a popover listing them, linked to their agent and process.
             The console draws at most 200 nodes and 300 edges (labels truncate at 40 characters); a larger graph falls back to
             the node-status list. That cap is the console's, separate from the API's 200-node / 1000-edge bound.</p>
@@ -3906,8 +3939,7 @@ docker compose up -d          # console :3000, API :8080</code></pre>
         <article class="f qa">
           <h3>How do I stop an agent burning money? <span class="where">cost</span></h3>
           <p>Three levels. Server-side <code>costLimits</code> refuse a run with <code>429</code> at the request
-            boundary once the rolling window is at the cap (debug runs are never capped, so scope <code>debug</code>
-            grants accordingly). Per-command, <code>maxBudgetUsd</code> and
+            boundary once the rolling window is at the cap, debug runs included. Per-command, <code>maxBudgetUsd</code> and
             <code>maxTurns</code> bound a single Claude invocation. And an agent's <code>cooldown</code> bounds how often
             it may start at all, which is what actually stops a fast-failing scheduled agent from retrying forever.</p>
           <pre><code>costLimits: { globalUsdPerMin: 5.0, perAgentUsdPerDay: { pr-reviewer: 50.0 } }</code></pre>

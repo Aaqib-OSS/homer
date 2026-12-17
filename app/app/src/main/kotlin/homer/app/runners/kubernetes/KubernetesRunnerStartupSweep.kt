@@ -12,7 +12,7 @@ class KubernetesRunnerStartupSweep(
     private val runners: ConfiguredRunners,
     private val activeRuns: ActiveRunIds,
     private val status: SweepStatus,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     suspend fun sweep() {
         val active = activeRuns.activeProcessIds()
@@ -46,7 +46,7 @@ class KubernetesRunnerStartupSweep(
 
         status.set(
             SweepStatus.Snapshot(
-                ranAt = clock() / 1000, // epoch seconds, matching every other API timestamp
+                ranAt = nowMs() / 1000, // epoch seconds, matching every other API timestamp
                 scanned = scanned,
                 deleted = deleted.toList(),
                 errors = errors.toList(),

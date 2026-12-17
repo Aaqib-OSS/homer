@@ -4,6 +4,8 @@ import homer.app.infra.DanglingLinkException
 import homer.app.infra.PathSafety
 import homer.app.infra.coRunCatching
 import homer.app.runners.DownloadMode
+import homer.app.runners.TarExtractRequest
+import homer.app.runners.TarPackRequest
 import homer.app.runners.TarStreams
 import homer.app.runners.external.OpResult
 import homer.app.runners.external.RunnerOp
@@ -85,14 +87,16 @@ internal class SessionWorkspace(
         api.fetchTar(sessionId, op.opId) { input ->
             TarStreams.extract(
                 input,
-                target,
-                DownloadMode.OVERWRITE,
-                remoteIsDir = op.isDir,
-                fileName = target.fileName.toString(),
-                sourceLabel = "homer",
-                // No per-instance config for this; the shared default is the same
-                // ceiling Homer's own extraction spends.
-                maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                TarExtractRequest(
+                    local = target,
+                    mode = DownloadMode.OVERWRITE,
+                    remoteIsDir = op.isDir,
+                    fileName = target.fileName.toString(),
+                    sourceLabel = "homer",
+                    // No per-instance config for this; the shared default is the same
+                    // ceiling Homer's own extraction spends.
+                    maxDecompressedBytes = TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                ),
             )
         }
         return OpResult(op.opId)
@@ -105,7 +109,7 @@ internal class SessionWorkspace(
         } else {
             val tmp = Files.createTempFile(sessionRoot.parent, ".homer-runner-", ".tgz")
             try {
-                tmp.outputStream().use { TarStreams.pack(it, source, maxBytes = packBudget) }
+                tmp.outputStream().use { TarStreams.pack(it, TarPackRequest(source, maxBytes = packBudget)) }
                 api.postTar(sessionId, op.opId, if (source.isDirectory()) "dir" else "file", tmp)
             } finally {
                 tmp.deleteIfExists()

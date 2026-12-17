@@ -2,14 +2,39 @@
 
 ## [Unreleased]
 
-### Console
-
-- **Changed: a failed page load and a refused run action show a worded alert** — The load query of the process list and detail, the Questions inbox, agents, schedules, costs and runners pages, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error message.
-- **Added: a banner when live updates stop, with a Reconnect action** — A stalled SSE stream now says so on every dashboard page, offers Reconnect, and re-arms itself when the tab becomes visible or the browser comes back online (a stream stopped by an expired session never re-arms).
 ### Homer
 
+- **Security: the `!<langgraph>` runtime no longer ships orjson** — `homer-app` and its slim variant move to langsmith 0.16.12 and langgraph-sdk 0.4.17, which use meteorjson 3.13.0 in place of orjson 3.13.0 and its four unfixed advisories.
+- **Fixed: `homer-runner` no longer loses connection slots when sessions close** — About one session in 40 held a slot for good, until every request timed out and runs failed with no reason. See [ADR-0066](docs/adr/0066-external-pull-runners-and-unified-claim-queue.md).
+- **Fixed: empty parent folders left after a workspace purge** — Nested workspace paths now lose their now-empty parent folders up to the workspace root. See [ADR-0048](docs/adr/0048-split-record-retention-from-workspace-purge.md).
+
+### Console
+
+- **Security: the console image moves to Node.js 24.24.0** — The image's Node.js runtime and its Alpine 3.25 base pick up the fixes for their known advisories.
+- **Changed: large workflow graphs stay readable** — Exit nodes are drawn next to each source, untaken routes are dimmed on run graphs, and the graph can be zoomed. See [ADR-0073](docs/adr/0073-langgraph-topology-is-structured-data.md).
+- **Fixed: workflow graph edges cut off at the canvas edge** — The SVG viewBox now covers every node, edge, label and self-loop.
+
+## [1.48.0] - 2026-12-08
+
+### Homer
+
+- **Changed: JSON process routes answer one fixed `404` and one fixed `400` body** — A run the caller may not see now reads exactly like a run that does not exist, and a non-numeric process id reads `Invalid process ID`. See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Changed: debug runs take the cost cap** — A debug run over the agent's cap is refused with `429` instead of spending past it. See [ADR-0007](docs/adr/0007-cost-meter-as-in-memory-soft-throttle.md).
 - **Changed: `agentdebug` loads its config under the server's rules** — It now refuses unknown keys, extensions other than `.yaml`/`.json`, and files over 1 MiB, so it can no longer accept a config the server rejects.
-- **Security: reads of run-written stderr summaries and result files are bounded** — A run's stderr summary, result files and agent-directory files go through the descriptor-checked bounded read, so a linked or over-cap file is refused instead of loading unbounded bytes onto the server heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Changed: a verified operator, session or live run gets its own rate-limit bucket** — Each stops sharing the global bucket, and a credential is verified before any key is chosen, so a forged one falls back to it (CWE-770). See [ADR-0014](docs/adr/0014-per-caller-rate-limiting.md).
+- **Security: reads of run-written stderr summaries and result files are bounded** — A linked or over-cap file is refused by the descriptor-checked bounded read instead of loading unbounded bytes onto the heap (CWE-400, CWE-59). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Changed: the homer-runner image ships a minimal dependency graph** — Its jar drops from 108 MB to 14 MB and no longer bundles the Ktor server, SQLite, the Kubernetes client or SSH. See [ADR-0119](docs/adr/0119-runner-protocol-module.md).
+- **Fixed: a Kubernetes step's env-file upload survives a lost exec channel** — The write is idempotent, so it is re-sent over up to three attempts instead of failing the step. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+- **Added: `retryUnstartedExec` re-runs a Kubernetes command lost before it started** — Opt-in per runner; a loss proven to be before the command ran is re-exec'd, any other still kills pod-wide and fails. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+- **Added: `runner.termination.launched` says whether the command had started** — `false` for a re-runnable loss, `true` when the command was running, `null` when the opt-in is off or the answer is unknown. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+- **Added: a lost Kubernetes exec channel records why it ended** — `runner.termination.execLoss` and the step's `homer.exec.loss_kind` carry the ending, the close code and reason, and the pod's `v1.Status`. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+
+### Console
+
+- **Changed: a failed page load and a refused run action show a worded alert** — The pages that load a query, and a refused Kill, Retry or Resume, now name the cause (auth, unreachable, timeout, not found, HTTP status) instead of the raw error.
+- **Fixed: very large logs and artifacts now show a truncated tail** — The live log view keeps a bounded tail of recent output and the artifact view the first bytes, while the download still returns the full file (CWE-400). See [ADR-0047](docs/adr/0047-security-by-design-and-threat-model.md).
+- **Added: a banner when live updates stop, with a Reconnect action** — A stalled SSE stream now says so on every dashboard page, offers Reconnect, and re-arms itself when the tab becomes visible or the browser comes back online (a stream stopped by an expired session never re-arms).
+- **Deprecated: bearer tokens and HMAC secrets shorter than 32 characters** — Startup now warns about each one, and the next minor release will refuse it.
 
 ## [1.47.0] - 2026-12-04
 

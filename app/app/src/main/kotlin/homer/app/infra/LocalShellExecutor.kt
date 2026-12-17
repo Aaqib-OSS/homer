@@ -20,11 +20,14 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.outputStream
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
+/** Runs commands in [workDir]; the completion wait is timed on [timeSource], so a wall-clock step cannot move it. */
 class LocalShellExecutor(
     private val workDir: Path,
     private val maxOutputBytes: Long = Long.MAX_VALUE,
     private val pumpJoinMs: Long = PUMP_JOIN_MS,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : ShellExecutor {
     @Suppress("SuspendFunSwallowedCancellation") // tears down under NonCancellable and rethrows
     override suspend fun cmd(
@@ -200,8 +203,8 @@ class LocalShellExecutor(
         stdErr: Path,
         timeout: Duration,
     ): Wait {
-        val start = (System.currentTimeMillis() / 1000).toInt()
-        while ((System.currentTimeMillis() / 1000).toInt() - start < timeout.inWholeSeconds) {
+        val start = timeSource.markNow()
+        while (start.elapsedNow().inWholeSeconds < timeout.inWholeSeconds) {
             val finished = process.waitFor(OUTPUT_CAP_POLL_MS, TimeUnit.MILLISECONDS)
             if (!currentCoroutineContext().isActive) {
                 throw CancellationException("Command cancelled while waiting for completion")

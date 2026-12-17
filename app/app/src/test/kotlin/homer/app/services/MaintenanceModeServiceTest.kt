@@ -70,8 +70,11 @@ class MaintenanceModeServiceTest {
             config = config,
             initialEnabled = initialEnabled,
             logger = logger,
-            scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
-            isDraining = isDraining,
+            tuning =
+                MaintenanceModeTuning(
+                    scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+                    isDraining = isDraining,
+                ),
         ).also { svc = it }
 
     /** Asserts the shed warning, which arrives as `warn(format, argument)` on [logger]. */

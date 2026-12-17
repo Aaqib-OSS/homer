@@ -92,11 +92,14 @@ class DebugAgentRunnerSecretRedactionTest {
                 DebugAgentRunner(
                     appConfig = appConfig,
                     agent = agent,
-                    envOverrides = mapOf("REPO_TOKEN" to secret),
-                    inputMap = emptyMap(),
-                    dryRun = true,
-                    keepWorkspace = false,
-                    cmdIndex = null,
+                    options =
+                        DebugRunOptions(
+                            envOverrides = mapOf("REPO_TOKEN" to secret),
+                            inputMap = emptyMap(),
+                            dryRun = true,
+                            keepWorkspace = false,
+                            cmdIndex = null,
+                        ),
                     logger = LoggerFactory.getLogger("agentdebug-test"),
                 ).run()
             }
@@ -130,11 +133,14 @@ class DebugAgentRunnerSecretRedactionTest {
             DebugAgentRunner(
                 appConfig = appConfig,
                 agent = Agent(name = "redaction-agent", inputs = inputs, commands = commands),
-                envOverrides = mapOf("REPO_TOKEN" to secret),
-                inputMap = inputMap,
-                dryRun = false,
-                keepWorkspace = false,
-                cmdIndex = null,
+                options =
+                    DebugRunOptions(
+                        envOverrides = mapOf("REPO_TOKEN" to secret),
+                        inputMap = inputMap,
+                        dryRun = false,
+                        keepWorkspace = false,
+                        cmdIndex = null,
+                    ),
                 logger = LoggerFactory.getLogger("agentdebug-test"),
             )
         val buffer = ByteArrayOutputStream()
@@ -260,5 +266,18 @@ class DebugAgentRunnerSecretRedactionTest {
         assertContains(out, "[INFO] finishExitCode=3 reached. Finishing run.")
         assertContains(out, "[INFO] Done: 1 executed, 0 skipped")
         assertFalse("never-runs" in out, out)
+    }
+
+    @Test
+    fun `the debug run options' toString names the input and env keys without their values`() {
+        val rendered =
+            DebugRunOptions(
+                envOverrides = mapOf("REPO_TOKEN" to secret),
+                inputMap = mapOf("TICKET" to secret),
+            ).toString()
+
+        assertContains(rendered, "REPO_TOKEN")
+        assertContains(rendered, "TICKET")
+        assertFalse(secret in rendered, rendered)
     }
 }

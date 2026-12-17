@@ -140,7 +140,7 @@ cleartext. Those rows now fail closed on unknown keys and age out with their TTL
 
 A second, independent mistake shipped in the same revision: a dispatch or
 continuation row's `params` is stored keyed by **paramName** — the caller-supplied
-request key, persisted verbatim by `DispatchService.create`/`ContinuationService.create`
+request key, persisted verbatim by `DispatchRecordService.create`/`ContinuationService.create`
 — never by envName; `AgentInputResolver.resolveFromParams` converts to envName only at
 fire time. `redactStoredParams` compared the stored (paramName) keys directly against
 envName values, so an input whose `paramName` differs from its `envName` fell to
@@ -173,7 +173,7 @@ change: closed in schema v17. `dispatches.secret_param_names` and
 at registration, alongside the pre-existing envName-keyed `secret_input_keys` —
 mirroring exactly how v16 added the envName snapshot (same migration style, same
 additive nullable column, same JSON-array serialization, captured at both
-`DispatchService.create`/`ContinuationService.create` call sites, including
+`DispatchRecordService.create`/`ContinuationService.create` call sites, including
 `createJoin`). Since it is already in the params map's own key space,
 `redactStoredParams` checks it directly, with no current-definition translation to
 lose when an input is deleted or renamed — closing the gap the v16-pattern union fix

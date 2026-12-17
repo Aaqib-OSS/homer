@@ -43,7 +43,7 @@ Homer ── SSE question.* events ─────────────► ch
   The first answer wins and a second gets `409`, so the console keeps
   working. `GET /api/v1/stream/processes` sends `question.asked`,
   `question.answered` and `question.expired`
-  ([SSE](../../app/SERVER.md#get-apiv1streamprocesses)), but the events
+  ([SSE](../../app/README.md#get-apiv1streamprocesses)), but the events
   carry only ids, so the bridge reads text and options from the list.
 
 An illustrative bridge loop:

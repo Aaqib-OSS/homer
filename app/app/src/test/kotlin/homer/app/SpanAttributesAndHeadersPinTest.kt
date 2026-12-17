@@ -43,6 +43,23 @@ class SpanAttributesAndHeadersPinTest {
     }
 
     @Test
+    fun `the exec loss span keys and event name are byte-identical to the literals`() {
+        assertEquals("homer.exec.loss_kind", SpanAttributes.EXEC_LOSS_KIND)
+        assertEquals("homer.exec.loss", SpanAttributes.EXEC_LOSS_EVENT)
+        assertEquals("homer.exec.close_code", SpanAttributes.EXEC_LOSS_CLOSE_CODE)
+        assertEquals("homer.exec.close_reason", SpanAttributes.EXEC_LOSS_CLOSE_REASON)
+        assertEquals("homer.exec.status", SpanAttributes.EXEC_LOSS_STATUS)
+        assertEquals("homer.exec.status_reason", SpanAttributes.EXEC_LOSS_STATUS_REASON)
+        assertEquals("homer.exec.status_message", SpanAttributes.EXEC_LOSS_STATUS_MESSAGE)
+        assertEquals("homer.exec.status_causes", SpanAttributes.EXEC_LOSS_STATUS_CAUSES)
+        assertEquals("homer.exec.channel_open_ms", SpanAttributes.EXEC_LOSS_CHANNEL_OPEN_MS)
+        assertEquals("homer.exec.stdout_bytes", SpanAttributes.EXEC_LOSS_STDOUT_BYTES)
+        assertEquals("homer.exec.stderr_bytes", SpanAttributes.EXEC_LOSS_STDERR_BYTES)
+        assertEquals("homer.exec.stdin_closed", SpanAttributes.EXEC_LOSS_STDIN_CLOSED)
+        assertEquals("homer.exec.stdin_closed_before_end_ms", SpanAttributes.EXEC_LOSS_STDIN_CLOSED_BEFORE_END_MS)
+    }
+
+    @Test
     fun `header names are byte-identical to the literals`() {
         assertEquals("X-Process-Status", HomerHeaders.PROCESS_STATUS)
         assertEquals("X-File-Complete", HomerHeaders.FILE_COMPLETE)

@@ -77,6 +77,7 @@ bundled into the shadow JARs and the backend and runner Docker images.
 - **com.github.ajalt.mordant:mordant-jvm-jna** 3.0.2 — https://github.com/ajalt/mordant/
 - **com.github.ajalt.mordant:mordant-jvm** 3.0.2 — https://github.com/ajalt/mordant/
 - **com.github.ajalt.mordant:mordant** 3.0.2 — https://github.com/ajalt/mordant/
+- **com.github.stephenc.jcip:jcip-annotations** 1.0-1 — http://stephenc.github.com/jcip-annotations
 - **com.google.auto.value:auto-value-annotations** 1.11.0 — https://github.com/google/auto/tree/main/value
 - **com.google.code.findbugs:jsr305** 3.0.2 — http://findbugs.sourceforge.net/
 - **com.google.code.gson:gson** 2.14.0 — https://github.com/google/gson
@@ -89,6 +90,10 @@ bundled into the shadow JARs and the backend and runner Docker images.
 - **com.google.j2objc:j2objc-annotations** 3.1 — https://github.com/google/j2objc/
 - **com.jayway.jsonpath:json-path** 3.0.0 — https://github.com/jayway/JsonPath
 - **com.networknt:json-schema-validator** 3.0.8 — https://github.com/networknt/json-schema-validator
+- **com.nimbusds:content-type** 2.3 — https://bitbucket.org/connect2id/nimbus-content-type
+- **com.nimbusds:lang-tag** 1.7 — https://bitbucket.org/connect2id/nimbus-language-tags
+- **com.nimbusds:nimbus-jose-jwt** 10.11 — https://bitbucket.org/connect2id/nimbus-jose-jwt
+- **com.nimbusds:oauth2-oidc-sdk** 11.39.1 — https://bitbucket.org/connect2id/oauth-2.0-sdk-with-openid-connect-extensions
 - **com.squareup.okhttp3:logging-interceptor** 5.4.0 — https://square.github.io/okhttp/
 - **com.squareup.okhttp3:okhttp-jvm** 5.4.0 — https://square.github.io/okhttp/
 - **com.squareup.okhttp3:okhttp** 5.4.0 — https://square.github.io/okhttp/
@@ -217,8 +222,8 @@ bundled into the shadow JARs and the backend and runner Docker images.
 - **io.swagger:swagger-annotations** 1.6.16 — https://github.com/swagger-api/swagger-core/modules/swagger-annotations
 - **it.krzeminski:snakeyaml-engine-kmp-jvm** 4.0.1 — https://github.com/krzema12/snakeyaml-engine-kmp/
 - **it.krzeminski:snakeyaml-engine-kmp** 4.0.1 — https://github.com/krzema12/snakeyaml-engine-kmp/
-- **net.minidev:accessors-smart** 2.6.0 — https://urielch.github.io/
-- **net.minidev:json-smart** 2.6.0 — https://urielch.github.io/
+- **net.minidev:accessors-smart** 2.6.1 — https://urielch.github.io/
+- **net.minidev:json-smart** 2.6.1 — https://urielch.github.io/
 - **net.thauvin.erik.urlencoder:urlencoder-lib-jvm** 1.6.0 — https://github.com/ethauvin/urlencoder
 - **net.thauvin.erik.urlencoder:urlencoder-lib** 1.6.0 — https://github.com/ethauvin/urlencoder
 - **org.apache.commons:commons-collections4** 4.5.0 — https://commons.apache.org/proper/commons-collections/
@@ -256,9 +261,13 @@ bundled into the shadow JARs and the backend and runner Docker images.
 - **org.jetbrains.kotlinx:kotlinx-coroutines-core** 1.11.0 — https://github.com/Kotlin/kotlinx.coroutines
 - **org.jetbrains.kotlinx:kotlinx-coroutines-slf4j** 1.11.0 — https://github.com/Kotlin/kotlinx.coroutines
 - **org.jetbrains.kotlinx:kotlinx-datetime-jvm** 0.7.1-0.6.x-compat — https://github.com/Kotlin/kotlinx-datetime
+- **org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm** 0.9.1 — https://github.com/Kotlin/kotlinx-io
+- **org.jetbrains.kotlinx:kotlinx-io-bytestring** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-bytestring** 0.9.1 — https://github.com/Kotlin/kotlinx-io
+- **org.jetbrains.kotlinx:kotlinx-io-core-jvm** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-core-jvm** 0.9.1 — https://github.com/Kotlin/kotlinx-io
+- **org.jetbrains.kotlinx:kotlinx-io-core** 0.9.0 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-io-core** 0.9.1 — https://github.com/Kotlin/kotlinx-io
 - **org.jetbrains.kotlinx:kotlinx-serialization-bom** 1.11.0 — https://github.com/Kotlin/kotlinx.serialization
 - **org.jetbrains.kotlinx:kotlinx-serialization-core-jvm** 1.11.0 — https://github.com/Kotlin/kotlinx.serialization
@@ -385,7 +394,7 @@ bundled into the shadow JARs and the backend and runner Docker images.
 - **com.google.api:api-common** 2.64.0 — no project URL
 - **com.google.auth:google-auth-library-credentials** 1.48.0 — no project URL
 - **com.google.auth:google-auth-library-oauth2-http** 1.48.0 — no project URL
-- **org.ow2.asm:asm** 9.7.1 — http://asm.ow2.io/
+- **org.ow2.asm:asm** 9.11.1 — http://asm.ow2.io/
 
 #### CDDL + GPLv2 with classpath exception OR COMMON DEVELOPMENT AND DISTRIBUTION LICENSE (CDDL) Version 1.0
 
@@ -415,8 +424,6 @@ bundled into the shadow JARs and the backend and runner Docker images.
   - Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
 - **org.bouncycastle:bcutil-jdk18on** 1.86 — https://www.bouncycastle.org/download/bouncy-castle-java/
   - Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
-- **org.slf4j:slf4j-api** 2.0.19 — http://www.slf4j.org
-  - Copyright (c) 2004-2023 QOS.ch
 - **org.slf4j:slf4j-api** 2.0.20 — http://www.slf4j.org
   - Copyright (c) 2004-2023 QOS.ch
 - **org.slf4j:slf4j-simple** 2.0.20 — http://www.slf4j.org

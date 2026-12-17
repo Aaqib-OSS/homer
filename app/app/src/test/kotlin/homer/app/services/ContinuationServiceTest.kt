@@ -1,6 +1,7 @@
 package homer.app.services
 
 import homer.app.EnvConstants
+import homer.app.config.ContinuationTuning
 import homer.app.exceptions.AgentNotDispatchableException
 import homer.app.exceptions.ContinuationNotFoundException
 import homer.app.exceptions.ContinuationNotPendingException
@@ -53,10 +54,21 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ContinuationServiceTest {
+    @Test
+    fun `registration toString names the param keys but never their values`() {
+        val text =
+            ContinuationRegistration(7, "h", mapOf("API_TOKEN" to "tok-secret-value"), "resume", 60)
+                .toString()
+
+        assertFalse("tok-secret-value" in text)
+        assertTrue("API_TOKEN" in text)
+    }
+
     private val repo = mockk<ContinuationRepository>(relaxed = true)
     private val questions = mockk<QuestionsService>()
     private val agents = mockk<AgentsService>()
@@ -73,20 +85,47 @@ class ContinuationServiceTest {
             every { it.canSee(any(), any(), any()) } returns true
         }
 
-    private fun service(config: DispatchConfig = DispatchConfig()) =
-        ContinuationService(
-            repo,
-            questions,
-            agents,
-            authorizer,
-            runStarter,
-            inputResolver,
-            processManager,
-            dispatchService,
-            resultTokenService,
-            LoggerFactory.getLogger("t"),
-            config,
-        ) { 1000L }
+    /** The fire path over [resolver], with the result reader the fire service extracts through. */
+    private fun continuation(
+        resolver: AgentInputResolver,
+        config: DispatchConfig = DispatchConfig(),
+    ) = ContinuationService(
+        repository = repo,
+        gate =
+            ContinuationRegistrationGate(
+                targetGate =
+                    DispatchTargetGate(
+                        authorizer = authorizer,
+                        agentsService = agents,
+                        agentInputResolver = resolver,
+                        processManager = processManager,
+                        logger = LoggerFactory.getLogger("t"),
+                    ),
+                questionsService = questions,
+                agentsService = agents,
+                authorizer = authorizer,
+                tuning = ContinuationTuning(config, { 1000L }),
+            ),
+        fires =
+            ContinuationFireService(
+                repository = repo,
+                derivedRunStarter =
+                    DerivedRunStarter(agents, authorizer, runStarter, resolver, processManager, LoggerFactory.getLogger("t")),
+                resultReader = ContinuationResultReader(processManager, resultTokenService, LoggerFactory.getLogger("t")),
+                processManager = processManager,
+                logger = LoggerFactory.getLogger("t"),
+                nowSec = { 1000L },
+            ),
+        processManager = processManager,
+        logger = LoggerFactory.getLogger("t"),
+        tuning = ContinuationTuning(config, { 1000L }),
+    )
+
+    private fun service(config: DispatchConfig = DispatchConfig()) = continuation(inputResolver, config)
+
+    /** The start path over the real continuation service, as `ServicesWiring` builds it. */
+    private fun starts(config: DispatchConfig = DispatchConfig()) =
+        ContinuationStartService(continuation(inputResolver, config), dispatchService, processManager, LoggerFactory.getLogger("t"))
 
     private fun pending(
         id: Int = 5,
@@ -120,7 +159,7 @@ class ContinuationServiceTest {
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                service().validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null))
             }
         }
 
@@ -137,11 +176,11 @@ class ContinuationServiceTest {
 
             val hidden =
                 assertFailsWith<DispatchAgentNotFoundException> {
-                    service().validate(7, "disabled", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                    service().validate(ContinuationRegistration(7, "disabled", emptyMap(), "HMR_LG_RESUME", null))
                 }
             val unknown =
                 assertFailsWith<DispatchAgentNotFoundException> {
-                    service().validate(7, "missing", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                    service().validate(ContinuationRegistration(7, "missing", emptyMap(), "HMR_LG_RESUME", null))
                 }
             assertEquals(unknown.message?.replace("missing", "disabled"), hidden.message)
         }
@@ -154,13 +193,13 @@ class ContinuationServiceTest {
 
             val zero =
                 assertFailsWith<ValidationException> {
-                    service().validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = 0)
+                    service().validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", 0))
                 }
             assertEquals("ttlSec", zero.field)
             assertTrue(zero.message?.contains("must be > 0") == true)
 
             // ttlSec = 1 is the accepted side of the same boundary: no throw.
-            service().validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = 1)
+            service().validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", 1))
         }
 
     // The caller's ttl wins over the configured default.
@@ -169,14 +208,14 @@ class ContinuationServiceTest {
         runTest {
             dispatchableTarget()
 
-            service().validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+            service().validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null))
             service(DispatchConfig(defaultTtlSec = 300))
-                .validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                .validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null))
 
             val zero =
                 assertFailsWith<ValidationException> {
                     service(DispatchConfig(defaultTtlSec = 300))
-                        .validate(7, "h", resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = 0)
+                        .validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", 0))
                 }
             assertEquals("ttlSec", zero.field)
         }
@@ -205,7 +244,7 @@ class ContinuationServiceTest {
             every { authorizer.canDispatchHop("alice", "asker", "sub") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().validateJoin(7, "h", subAgents = listOf("sub"), resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                service().validateJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), listOf("sub"))
             }
         }
 
@@ -214,15 +253,7 @@ class ContinuationServiceTest {
         runTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = true)
             assertFailsWith<QuestionsClosedForProcessException> {
-                service().create(
-                    7,
-                    watchedProcessId = 42,
-                    target = "h",
-                    params = emptyMap(),
-                    resumeParam = "HMR_LG_RESUME",
-                    resultTransformer = null,
-                    ttlSec = null,
-                )
+                service().create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             }
         }
 
@@ -231,7 +262,7 @@ class ContinuationServiceTest {
         runTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
             assertFailsWith<ValidationException> {
-                service().create(7, 42, "h", emptyMap(), resumeParam = " ", resultTransformer = null, ttlSec = null)
+                service().create(ContinuationRegistration(7, "h", emptyMap(), " ", null), 42, null)
             }
         }
 
@@ -240,7 +271,7 @@ class ContinuationServiceTest {
         runTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
             assertFailsWith<ValidationException> {
-                service().create(7, 42, "h", emptyMap(), resumeParam = "PATH", resultTransformer = null, ttlSec = null)
+                service().create(ContinuationRegistration(7, "h", emptyMap(), "PATH", null), 42, null)
             }
         }
 
@@ -249,15 +280,7 @@ class ContinuationServiceTest {
         runTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
             assertFailsWith<ValidationException> {
-                service().create(
-                    7,
-                    42,
-                    "h",
-                    mapOf("HMR_LG_RESUME" to "x"),
-                    resumeParam = "HMR_LG_RESUME",
-                    resultTransformer = null,
-                    ttlSec = null,
-                )
+                service().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_RESUME" to "x"), "HMR_LG_RESUME", null), 42, null)
             }
         }
 
@@ -267,7 +290,7 @@ class ContinuationServiceTest {
             every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
             every { agents.agents } returns emptyMap()
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().create(7, 42, "missing", emptyMap(), "HMR_LG_RESUME", null, null)
+                service().create(ContinuationRegistration(7, "missing", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             }
         }
 
@@ -278,8 +301,12 @@ class ContinuationServiceTest {
             val noBlock = mockk<Agent>().also { every { it.dispatch } returns null }
             val disabled = mockk<Agent>().also { every { it.dispatch } returns AgentDispatchConfig(enabled = false) }
             every { agents.agents } returns mapOf("noblock" to noBlock, "disabled" to disabled)
-            assertFailsWith<AgentNotDispatchableException> { service().create(7, 42, "noblock", emptyMap(), "HMR_LG_RESUME", null, null) }
-            assertFailsWith<AgentNotDispatchableException> { service().create(7, 42, "disabled", emptyMap(), "HMR_LG_RESUME", null, null) }
+            assertFailsWith<AgentNotDispatchableException> {
+                service().create(ContinuationRegistration(7, "noblock", emptyMap(), "HMR_LG_RESUME", null), 42, null)
+            }
+            assertFailsWith<AgentNotDispatchableException> {
+                service().create(ContinuationRegistration(7, "disabled", emptyMap(), "HMR_LG_RESUME", null), 42, null)
+            }
         }
 
     @Test
@@ -291,7 +318,9 @@ class ContinuationServiceTest {
             every { agents.agents } returns mapOf("h" to agent)
             coEvery { repo.create(any(), any()) } returns null
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
+                service(
+                    DispatchConfig(maxPending = 1),
+                ).create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             }
         }
 
@@ -306,26 +335,28 @@ class ContinuationServiceTest {
                 mockk(relaxed = true) { every { owner } returns "alice" }
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
+                service().create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
 
-    // The re-check after `validate` authorizes against state that may have changed in between
-    // (ADR-0039): a hop `validate` allowed must still be refused when the re-check denies it.
+    // ADR-0039: the registration re-evaluates the hop on state as of create time — create runs its own
+    // gate and never trusts an earlier validate's allow.
     @Test
     fun `create refuses the registration when the hop re-check after validate denies it`() =
         runTest {
-            dispatchableTarget()
+            every { questions.registrationFor(7) } returns QuestionsService.Registration("asker", closed = false)
+            val agent = mockk<Agent>(relaxed = true)
+            every { agent.dispatch } returns AgentDispatchConfig(enabled = true)
+            every { agents.agents } returns mapOf("h" to agent)
             coEvery { processManager.getProcessInfo(7) } returns
                 mockk(relaxed = true) { every { owner } returns "alice" }
-            // true for `validate`'s two gate calls (its own check and `dispatchableTarget`'s),
-            // false for `pendingContinuation`'s re-check against the freshly read state.
-            every { authorizer.canDispatchHop("alice", "asker", "h") } returnsMany
-                listOf(true, true, false)
-
+            every { authorizer.canDispatchHop("alice", "asker", "h") } returns true
+            val svc = service()
+            svc.validate(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null))
+            every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
+                svc.create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
@@ -345,46 +376,15 @@ class ContinuationServiceTest {
             // Real AgentInputResolver here (not the class's mocked `inputResolver`) so this
             // exercises actual registration-time satisfiability, not just the wiring.
             val service =
-                ContinuationService(
-                    repo,
-                    questions,
-                    agents,
-                    authorizer,
-                    runStarter,
-                    AgentInputResolver(),
-                    processManager,
-                    dispatchService,
-                    resultTokenService,
-                    LoggerFactory.getLogger("t"),
-                ) { 1000L }
+                continuation(AgentInputResolver())
             assertFailsWith<ValidationException> {
-                service.create(
-                    7,
-                    42,
-                    "h",
-                    params = mapOf("other" to "x"),
-                    resumeParam = "HMR_LG_RESUME",
-                    resultTransformer = null,
-                    ttlSec = null,
-                )
+                service.create(ContinuationRegistration(7, "h", mapOf("other" to "x"), "HMR_LG_RESUME", null), 42, null)
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
 
     /** A service with the real resolver, so registration-time satisfiability is really exercised. */
-    private fun realResolverService() =
-        ContinuationService(
-            repo,
-            questions,
-            agents,
-            authorizer,
-            runStarter,
-            AgentInputResolver(),
-            processManager,
-            dispatchService,
-            resultTokenService,
-            LoggerFactory.getLogger("t"),
-        ) { 1000L }
+    private fun realResolverService() = continuation(AgentInputResolver())
 
     /** A target whose subject input is mandatory, optionally opting into inheriting its own runs' inputs. */
     private fun requiredTicketAgent(inherit: Boolean) =
@@ -418,7 +418,12 @@ class ContinuationServiceTest {
             val stored = slot<Continuation>()
             coEvery { repo.create(capture(stored), any()) } returns 11
 
-            val id = realResolverService().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, null)
+            val id =
+                realResolverService().create(
+                    ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null),
+                    42,
+                    null,
+                )
 
             assertEquals(11, id)
             // Nothing inherited is persisted: the row keeps the caller's params and the fire
@@ -434,7 +439,11 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessInfo(7) } returns originRow()
 
             assertFailsWith<ValidationException> {
-                realResolverService().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, null)
+                realResolverService().create(
+                    ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null),
+                    42,
+                    null,
+                )
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
@@ -449,7 +458,11 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessInfo(7) } returns originRow(agentName = "asker")
 
             assertFailsWith<ValidationException> {
-                realResolverService().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, null)
+                realResolverService().create(
+                    ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null),
+                    42,
+                    null,
+                )
             }
             coVerify(exactly = 0) { repo.create(any(), any()) }
         }
@@ -462,7 +475,7 @@ class ContinuationServiceTest {
             every { agent.dispatch } returns AgentDispatchConfig(enabled = true)
             every { agents.agents } returns mapOf("h" to agent)
             coEvery { repo.create(any(), any()) } returns 11
-            val id = service().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, ttlSec = 60)
+            val id = service().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", 60), 42, null)
             assertEquals(11, id)
             coVerify {
                 repo.create(
@@ -487,7 +500,7 @@ class ContinuationServiceTest {
             val continuationSlot = slot<Continuation>()
             coEvery { repo.create(capture(continuationSlot), any()) } returns 11
 
-            service().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, ttlSec = 60)
+            service().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", 60), 42, null)
 
             assertEquals("ci", continuationSlot.captured.owner)
         }
@@ -512,7 +525,7 @@ class ContinuationServiceTest {
             val stored = slot<Continuation>()
             coEvery { repo.create(capture(stored), any()) } returns 11
 
-            service().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, ttlSec = 60)
+            service().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", 60), 42, null)
 
             val row = stored.captured
             assertEquals(ContinuationStatus.PENDING, row.status)
@@ -539,11 +552,11 @@ class ContinuationServiceTest {
             coEvery { repo.create(capture(stored), any()) } returns 11
 
             service(DispatchConfig(defaultTtlSec = 300))
-                .create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, ttlSec = null)
+                .create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             assertEquals(1300L, stored.captured.expiresAt)
 
             service()
-                .create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, ttlSec = null)
+                .create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
             assertEquals(1000L + 604_800, stored.captured.expiresAt)
         }
 
@@ -561,7 +574,7 @@ class ContinuationServiceTest {
             coEvery { runStarter.start(match { it.source == "continuation" }, any(), any(), any()) } returns
                 99
 
-            val id = service().create(7, 42, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null, null)
+            val id = service().create(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", null), 42, null)
 
             assertEquals(11, id)
             coVerify { repo.claim(11) }
@@ -578,7 +591,7 @@ class ContinuationServiceTest {
             coEvery { repo.create(any(), any()) } returns 11
             coEvery { processManager.getProcessStatus(42) } returns ProcessStatus.WORKING
 
-            service().create(7, 42, "h", emptyMap(), "HMR_LG_RESUME", null, null)
+            service().create(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), 42, null)
 
             coVerify(exactly = 0) { repo.claim(any()) }
             coVerify(exactly = 0) { runStarter.start(any(), any(), any(), any()) }
@@ -1405,14 +1418,7 @@ class ContinuationServiceTest {
             dispatchableTarget()
             val ex =
                 assertFailsWith<ValidationException> {
-                    service().validateJoin(
-                        7,
-                        "h",
-                        subAgents = emptyList(),
-                        resumeParam = "HMR_LG_RESUME",
-                        params = emptyMap(),
-                        ttlSec = null,
-                    )
+                    service().validateJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), emptyList())
                 }
             assertEquals("subs", ex.field)
             assertTrue(ex.message?.contains("at least one sub") == true)
@@ -1426,7 +1432,7 @@ class ContinuationServiceTest {
             val ex =
                 assertFailsWith<ValidationException> {
                     service(DispatchConfig(maxJoinSubs = 4))
-                        .validateJoin(7, "h", subAgents = tooMany, resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                        .validateJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), tooMany)
                 }
             assertEquals("subs", ex.field)
             assertTrue(ex.message?.contains("maxJoinSubs") == true || ex.message?.contains("4") == true)
@@ -1446,14 +1452,7 @@ class ContinuationServiceTest {
                 }
             every { agents.agents } returns subAgents + mapOf("h" to target)
 
-            service(DispatchConfig(maxJoinSubs = 4)).validateJoin(
-                7,
-                "h",
-                subAgents = subs,
-                resumeParam = "HMR_LG_RESUME",
-                params = emptyMap(),
-                ttlSec = null,
-            )
+            service(DispatchConfig(maxJoinSubs = 4)).validateJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), subs)
         }
 
     @Test
@@ -1465,7 +1464,7 @@ class ContinuationServiceTest {
             val sub = mockk<Agent>().also { every { it.dispatch } returns null }
             every { agents.agents } returns mapOf("h" to target, "sub" to sub)
             assertFailsWith<AgentNotDispatchableException> {
-                service().validateJoin(7, "h", subAgents = listOf("sub"), resumeParam = "HMR_LG_RESUME", params = emptyMap(), ttlSec = null)
+                service().validateJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), listOf("sub"))
             }
         }
 
@@ -1482,14 +1481,7 @@ class ContinuationServiceTest {
             every { authorizer.canDispatchHop("alice", "asker", "sub") } returns false
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().validateJoin(
-                    7,
-                    "h",
-                    subAgents = listOf("sub"),
-                    resumeParam = "HMR_LG_RESUME",
-                    params = emptyMap(),
-                    ttlSec = null,
-                )
+                service().validateJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), listOf("sub"))
             }
         }
 
@@ -1503,14 +1495,7 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessStatus(any()) } returns ProcessStatus.WORKING
 
             val id =
-                service().createJoin(
-                    7,
-                    watches,
-                    target = "h",
-                    params = mapOf("HMR_LG_THREAD" to "t"),
-                    resumeParam = "HMR_LG_RESUME",
-                    ttlSec = 60,
-                )
+                service().createJoin(ContinuationRegistration(7, "h", mapOf("HMR_LG_THREAD" to "t"), "HMR_LG_RESUME", 60), watches)
 
             assertEquals(12, id)
             coVerify {
@@ -1544,7 +1529,7 @@ class ContinuationServiceTest {
             val continuationSlot = slot<Continuation>()
             coEvery { repo.createJoin(capture(continuationSlot), any(), any()) } returns 12
 
-            service().createJoin(7, watches, target = "h", params = emptyMap(), resumeParam = "HMR_LG_RESUME", ttlSec = null)
+            service().createJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), watches)
 
             assertEquals("ci", continuationSlot.captured.owner)
         }
@@ -1557,7 +1542,7 @@ class ContinuationServiceTest {
             assertFailsWith<TooManyPendingContinuationsException> {
                 service(
                     DispatchConfig(maxPending = 1),
-                ).createJoin(7, listOf(JoinWatch(10, "int-a")), "h", emptyMap(), "HMR_LG_RESUME", null)
+                ).createJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), listOf(JoinWatch(10, "int-a")))
             }
         }
 
@@ -1569,7 +1554,7 @@ class ContinuationServiceTest {
                 mockk(relaxed = true) { every { owner } returns "alice" }
             every { authorizer.canDispatchHop("alice", "asker", "h") } returns false
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().createJoin(7, listOf(JoinWatch(10, "int-a")), "h", emptyMap(), "HMR_LG_RESUME", null)
+                service().createJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), listOf(JoinWatch(10, "int-a")))
             }
             coVerify(exactly = 0) { repo.createJoin(any(), any(), any()) }
         }
@@ -1586,7 +1571,7 @@ class ContinuationServiceTest {
             coEvery { runStarter.start(match { it.source == "continuation" }, any(), any(), any()) } returns
                 99
 
-            service().createJoin(7, watches, "h", emptyMap(), "HMR_LG_RESUME", null)
+            service().createJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), watches)
 
             coVerify { repo.claim(12) }
             coVerify { repo.markDispatched(12, 99, 1000L) }
@@ -1601,7 +1586,7 @@ class ContinuationServiceTest {
             coEvery { processManager.getProcessStatus(10) } returns ProcessStatus.FINISHED
             coEvery { processManager.getProcessStatus(11) } returns ProcessStatus.WORKING
 
-            service().createJoin(7, watches, "h", emptyMap(), "HMR_LG_RESUME", null)
+            service().createJoin(ContinuationRegistration(7, "h", emptyMap(), "HMR_LG_RESUME", null), watches)
 
             coVerify(exactly = 0) { repo.claim(any()) }
         }
@@ -2143,7 +2128,7 @@ class ContinuationServiceTest {
 
             val ex =
                 assertFailsWith<ValidationException> {
-                    service().startWithContinuation(7, runRequest(continueParams = mapOf("HMR_LG_RESUME" to "clash")))
+                    starts().startWithContinuation(7, runRequest(continueParams = mapOf("HMR_LG_RESUME" to "clash")))
                 }
 
             assertEquals("resumeParam", ex.field)
@@ -2157,7 +2142,7 @@ class ContinuationServiceTest {
             dispatchableTarget()
 
             assertFailsWith<DispatchAgentNotFoundException> {
-                service().startWithContinuation(7, runRequest(continueAgent = "ghost"))
+                starts().startWithContinuation(7, runRequest(continueAgent = "ghost"))
             }
 
             coVerify(exactly = 0) { dispatchService.dispatchNow(any(), any(), any()) }
@@ -2169,7 +2154,7 @@ class ContinuationServiceTest {
         runTest {
             dispatchableTarget()
 
-            val ex = assertFailsWith<ValidationException> { service().startWithContinuation(7, runRequest(ttlSec = 0)) }
+            val ex = assertFailsWith<ValidationException> { starts().startWithContinuation(7, runRequest(ttlSec = 0)) }
 
             assertEquals("ttlSec", ex.field)
             coVerify(exactly = 0) { dispatchService.dispatchNow(any(), any(), any()) }
@@ -2182,7 +2167,7 @@ class ContinuationServiceTest {
             dispatchableTarget()
             coEvery { dispatchService.dispatchNow(7, "sub", mapOf("subParam" to "1")) } returns 42
 
-            val response = service().startWithContinuation(7, runRequest(continueAgent = null))
+            val response = starts().startWithContinuation(7, runRequest(continueAgent = null))
 
             assertEquals(CreateRunResponse(processId = 42), response)
             coVerify(exactly = 0) { repo.create(any(), any()) }
@@ -2198,7 +2183,7 @@ class ContinuationServiceTest {
             coEvery { repo.create(capture(stored), any()) } returns 11
 
             val response =
-                service().startWithContinuation(
+                starts().startWithContinuation(
                     7,
                     runRequest(
                         continueThread = "thread-9",
@@ -2230,7 +2215,7 @@ class ContinuationServiceTest {
             coEvery { repo.create(any(), any()) } returns null
 
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
+                starts(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
             }
 
             coVerify { processManager.killProcess(42, "Never registered: the callback request that started it failed") }
@@ -2246,7 +2231,7 @@ class ContinuationServiceTest {
             coEvery { processManager.killProcess(42, any()) } throws RuntimeException("kill failed")
 
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
+                starts(DispatchConfig(maxPending = 1)).startWithContinuation(7, runRequest())
             }
 
             coVerify { processManager.killProcess(42, any()) }
@@ -2260,7 +2245,7 @@ class ContinuationServiceTest {
             coEvery { dispatchService.dispatchNow(7, "sub", any()) } returns 42
             coEvery { repo.create(any(), any()) } coAnswers { throw CancellationException("client went away") }
 
-            assertFailsWith<CancellationException> { service().startWithContinuation(7, runRequest()) }
+            assertFailsWith<CancellationException> { starts().startWithContinuation(7, runRequest()) }
 
             coVerify { processManager.killProcess(42, "Never registered: the callback request that started it failed") }
         }
@@ -2272,11 +2257,11 @@ class ContinuationServiceTest {
 
             val empty =
                 assertFailsWith<ValidationException> {
-                    service().startJoin(7, joinRequest())
+                    starts().startJoin(7, joinRequest())
                 }
             val oversized =
                 assertFailsWith<ValidationException> {
-                    service(DispatchConfig(maxJoinSubs = 1)).startJoin(
+                    starts(DispatchConfig(maxJoinSubs = 1)).startJoin(
                         7,
                         joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-a", interruptId = "b")),
                     )
@@ -2297,7 +2282,7 @@ class ContinuationServiceTest {
                 ValidationException("missing input", "params")
 
             assertFailsWith<ValidationException> {
-                service().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a")))
+                starts().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a")))
             }
 
             coVerify(exactly = 0) { dispatchService.dispatchNow(any(), any(), any()) }
@@ -2312,7 +2297,7 @@ class ContinuationServiceTest {
             coEvery { dispatchService.dispatchNow(7, "sub-b", any()) } throws RuntimeException("no capacity")
 
             assertFailsWith<RuntimeException> {
-                service().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-b", interruptId = "b")))
+                starts().startJoin(7, joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-b", interruptId = "b")))
             }
 
             coVerify { processManager.killProcess(10, "Never registered: the callback request that started it failed") }
@@ -2328,7 +2313,7 @@ class ContinuationServiceTest {
             coEvery { repo.createJoin(any(), any(), any()) } returns null
 
             assertFailsWith<TooManyPendingContinuationsException> {
-                service(DispatchConfig(maxPending = 1)).startJoin(
+                starts(DispatchConfig(maxPending = 1)).startJoin(
                     7,
                     joinRequest(JoinSubSpec("sub-a", interruptId = "a"), JoinSubSpec("sub-b", interruptId = "b")),
                 )
@@ -2350,7 +2335,7 @@ class ContinuationServiceTest {
             coEvery { repo.createJoin(capture(row), capture(watches), any()) } returns 12
 
             val response =
-                service().startJoin(
+                starts().startJoin(
                     7,
                     joinRequest(
                         JoinSubSpec("sub-a", params = mapOf("p" to "1"), resultJsonPath = "$.a", interruptId = "int-a"),

@@ -8,9 +8,12 @@ import homer.app.fixtures.authorizerFor
 import homer.app.models.Action
 import homer.app.models.AuthConfig
 import homer.app.models.Grant
+import homer.app.models.ProcessInfo
+import homer.app.models.ProcessStatus
 import homer.app.models.TokenConfig
 import homer.app.services.AgentsService
 import homer.app.services.Authorizer
+import homer.app.services.ProcessManager
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -73,6 +76,99 @@ class RouteHelpersTest {
         val thrown = assertFailsWith<IllegalStateException> { call.pathParameter("agentName") }
         assertEquals("route declares no {agentName} path parameter", thrown.message)
     }
+
+    // --- the process-id parse and the load-and-authorize helper (ADR-0039, ADR-0047 rule 3) ---
+
+    private fun callWithProcessId(raw: String): ApplicationCall = mockk { every { parameters } returns parametersOf("processId", raw) }
+
+    @Test
+    fun `processIdParameter reads a numeric parameter and answers a non-numeric or overflowing one 400`() {
+        assertEquals(42, callWithProcessId("42").processIdParameter("processId"))
+
+        for (raw in listOf("abc", "99999999999999999999", "12abc", "")) {
+            val thrown = assertFailsWith<QueryParamValidationException> { callWithProcessId(raw).processIdParameter("processId") }
+            // The one fixed body, echoing nothing of the raw value.
+            assertEquals(INVALID_PROCESS_ID, thrown.message)
+        }
+    }
+
+    private val deployRun = ProcessInfo(id = 42, status = ProcessStatus.FINISHED, agentName = "deploy", owner = "alice")
+
+    private fun processManagerWith(info: ProcessInfo?): ProcessManager =
+        mockk(relaxed = true) { coEvery { getProcessInfo(any()) } returns info }
+
+    private val seeToken = TokenConfig(token = "see-token", grants = listOf(Grant(listOf("deploy"), listOf(Action.READ))))
+    private val controlToken =
+        TokenConfig(token = "control-token", grants = listOf(Grant(listOf("deploy"), listOf(Action.READ, Action.CONTROL))))
+
+    // A CONTROL grant without READ: `canControl` is `canSee && CONTROL`, so this principal is denied both.
+    private val controlOnlyToken =
+        TokenConfig(token = "control-only-token", grants = listOf(Grant(listOf("deploy"), listOf(Action.CONTROL))))
+
+    private val retryToken =
+        TokenConfig(token = "retry-token", grants = listOf(Grant(listOf("deploy"), listOf(Action.READ, Action.RUN))))
+
+    // Authenticated but granted on another agent only: a stranger to "deploy".
+    private val foreignToken = TokenConfig(token = "foreign-token", grants = listOf(Grant(listOf("other"), listOf(Action.READ))))
+
+    @Test
+    fun `authorizedProcess answers the row only for the level's own grant and null for a missing or denied run`() =
+        runBlocking {
+            val tokens =
+                mapOf(
+                    "reader" to seeToken,
+                    "controller" to controlToken,
+                    "c-only" to controlOnlyToken,
+                    "retrier" to retryToken,
+                )
+            val authorizer = authorizerFor(tokens)
+            val present = processManagerWith(deployRun)
+            val absent = processManagerWith(null)
+
+            assertEquals(deployRun, authorizedProcess(present, authorizer, "reader", 42, ProcessAccess.SEE))
+            assertEquals(deployRun, authorizedProcess(present, authorizer, "controller", 42, ProcessAccess.CONTROL))
+            assertEquals(deployRun, authorizedProcess(present, authorizer, "retrier", 42, ProcessAccess.RETRY))
+
+            // A grant at another level is not this level's grant.
+            assertNull(authorizedProcess(present, authorizer, "c-only", 42, ProcessAccess.SEE), "CONTROL without READ is not SEE")
+            assertNull(authorizedProcess(present, authorizer, "reader", 42, ProcessAccess.CONTROL), "READ without CONTROL is not CONTROL")
+            assertNull(authorizedProcess(present, authorizer, "reader", 42, ProcessAccess.RETRY), "READ without RUN is not RETRY")
+
+            for (access in ProcessAccess.entries) {
+                assertNull(authorizedProcess(absent, authorizer, "reader", 999, access), "a missing run reads as denied")
+                assertNull(authorizedProcess(present, authorizer, "nobody", 42, access), "an unknown principal fails closed")
+            }
+        }
+
+    @Test
+    fun `respondProcessNotFound answers a missing and a denied run the same 404 bytes`() =
+        testApplication {
+            val tokens = mapOf("mallory" to foreignToken)
+            val authorizer = authorizerFor(tokens)
+            val present = processManagerWith(deployRun)
+            val absent = processManagerWith(null)
+            application {
+                install(ContentNegotiation) { json(apiJson) }
+                routing {
+                    get("/probe/{id}") {
+                        val id = call.pathParameter("id").toInt()
+                        val manager = if (id == 999) absent else present
+                        authorizedProcess(manager, authorizer, "mallory", id, ProcessAccess.SEE)
+                            ?: return@get call.respondProcessNotFound()
+                        call.respond(HttpStatusCode.OK)
+                    }
+                }
+            }
+
+            val denied = client.get("/probe/42")
+            val missing = client.get("/probe/999")
+
+            assertEquals(HttpStatusCode.NotFound, denied.status)
+            assertEquals(denied.status, missing.status)
+            assertEquals(denied.headers[HttpHeaders.ContentType], missing.headers[HttpHeaders.ContentType])
+            assertEquals(denied.bodyAsText(), missing.bodyAsText())
+            assertContains(denied.bodyAsText(), PROCESS_NOT_FOUND)
+        }
 
     // --- the two gates: their Boolean verdict and the response it sends, pinned together ---
 

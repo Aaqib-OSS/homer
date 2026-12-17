@@ -5,7 +5,6 @@ import homer.app.fixtures.PersistenceTestSupport
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.ProcessJobRegistry
-import homer.app.infra.TextCompiler
 import homer.app.models.Agent
 import homer.app.models.AgentHook
 import homer.app.models.AppConfig
@@ -86,7 +85,7 @@ class ProcessWiringTest {
                             databasePath = "unused-in-this-test",
                         )
                     }
-                    single<TextCompiler> { DefaultTextCompiler() }
+                    single { DefaultTextCompiler() }
                     single { db }
                     single { registry }
                     single<CoroutineScope>(named("applicationScope")) { hookFireScope }
@@ -102,6 +101,9 @@ class ProcessWiringTest {
                         }
                     }
                     single { mockk<AgentInputResolver>(relaxed = true) }
+                    // `HookFireService` starts through the shared `DerivedRunStarter`, a Services-layer
+                    // single the boot's own graph supplies; built here over the mocks above.
+                    single { buildDerivedRunStarter() }
                 },
                 processModule,
                 hookModule,

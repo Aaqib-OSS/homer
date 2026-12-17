@@ -1,9 +1,11 @@
 package homer.app.models
 
 import com.charleskorn.kaml.Yaml
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -107,6 +109,27 @@ gracefulStopSeconds: 300""",
         // Absent = no soft deadline, which is what keeps a run that never opted in unchanged.
         assertNull(k8s().gracefulStopSeconds)
         assertEquals(86_400L, k8s().maxRunSeconds)
+    }
+
+    @Test
+    fun `retryUnstartedExec defaults to false and round-trips yaml and json`() {
+        assertFalse(k8s().retryUnstartedExec)
+
+        val fromYaml =
+            yaml.decodeFromString(
+                RunnerConfig.serializer(),
+                """!<kubernetes>
+image: img
+retryUnstartedExec: true""",
+            )
+        assertTrue(assertIs<RunnerConfig.Kubernetes>(fromYaml).retryUnstartedExec)
+
+        val fromJson =
+            Json.decodeFromString(
+                RunnerConfig.serializer(),
+                """{"type":"kubernetes","image":"img","retryUnstartedExec":true}""",
+            )
+        assertTrue(assertIs<RunnerConfig.Kubernetes>(fromJson).retryUnstartedExec)
     }
 
     @Test

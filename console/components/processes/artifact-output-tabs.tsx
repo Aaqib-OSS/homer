@@ -6,18 +6,30 @@ import { Badge } from '@/components/ui/badge';
 import { Download, RefreshCw } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useArtifactContent } from '@/lib/api/queries';
-import { useProcessLogStream, useLlmEventStream, type LlmEventStreamState } from '@/lib/api/streams';
+import { useProcessLogStream, useLlmEventStream, cappedTail, MAX_TREE_VIEW_CHARS, TRUNCATED_NOTE, type LlmEventStreamState } from '@/lib/api/streams';
 import { extractFilename, toArtifactApiPath } from '@/lib/utils/download';
 import { JsonView, allExpanded } from 'react-json-view-lite';
 import { LlmConversationView } from './llm-conversation-view';
 import { isLlmKind } from '@/types/homer';
 import type { LlmAccounting, LlmEvent } from '@/types/homer';
 
-interface ArtifactOutputTabsProps {
+/** The artifact download behind the toolbar's link: the callback and its in-flight state. */
+export interface ArtifactDownloader {
+  onDownload: (artifactPath: string | null) => void;
+  pending: boolean;
+}
+
+/** The command execution whose artifacts the tabs read. */
+export interface CommandArtifacts {
   processId: number;
+  executionIndex: number;
   stdoutPath: string | null;
   stderrPath: string | null;
-  executionIndex: number;
+}
+
+interface ArtifactOutputTabsProps {
+  artifacts: CommandArtifacts;
+  download: ArtifactDownloader;
   defaultTab?: 'stdout' | 'stderr';
   commandStart?: number | null;
   enabled?: boolean;
@@ -26,8 +38,6 @@ interface ArtifactOutputTabsProps {
   kind?: string | null;
   // The step's resolved LLM cost, shown in the Conversation view's summary.
   accounting?: LlmAccounting | null;
-  onDownload: (artifactPath: string | null) => void;
-  downloadPending: boolean;
 }
 
 const jsonStyles = {
@@ -92,7 +102,11 @@ function parseRawJsonLines(content: string): unknown[] {
 }
 
 function TreeMode({ content }: { content: string }) {
-  const data = useMemo(() => parseRawJsonLines(content), [content]);
+  // CWE-400: the tree parses only a capped tail (memoized on `content`, so a streaming
+  // rerender re-cuts it once), and a no-value parse falls back to raw text, never throws.
+  const tail = useMemo(() => cappedTail(content, MAX_TREE_VIEW_CHARS), [content]);
+  const data = useMemo(() => parseRawJsonLines(tail), [tail]);
+  if (data.length === 0) return <RawMode content={tail} />;
   return <JsonView data={data} shouldExpandNode={allExpanded} style={jsonStyles} />;
 }
 
@@ -171,8 +185,29 @@ function ModeToggle({ mode, onSelect }: { mode: ViewMode; onSelect: (mode: ViewM
 }
 
 /** The raw-content body: the JSON tree for `tree`, the verbatim text otherwise. */
-function TextMode({ mode, content }: { mode: ViewMode; content: string }) {
-  return mode === 'tree' ? <TreeMode content={content} /> : <RawMode content={content} />;
+function TextMode({
+  mode,
+  content,
+  truncated,
+}: {
+  mode: ViewMode;
+  content: string;
+  truncated: boolean;
+}) {
+  return (
+    <>
+      {truncated && <div className="text-muted-foreground text-xs mb-2">{TRUNCATED_NOTE}</div>}
+      {mode === 'tree' ? <TreeMode content={content} /> : <RawMode content={content} />}
+    </>
+  );
+}
+
+/** An LLM step's conversation inputs: its event stream, liveness, timing and cost. */
+interface ConversationInput {
+  llm: LlmEventStreamState;
+  streaming: boolean;
+  commandStart: number | null;
+  accounting: LlmAccounting | null;
 }
 
 /** The conversation of an LLM step in `conversation` mode, its text otherwise. */
@@ -180,29 +215,25 @@ function ContentBody({
   isLlm,
   mode,
   content,
-  llm,
-  streaming,
-  commandStart,
-  accounting,
+  truncated,
+  conversation,
 }: {
   isLlm: boolean;
   mode: ViewMode;
   content: string;
-  llm: LlmEventStreamState;
-  streaming: boolean;
-  commandStart: number | null;
-  accounting: LlmAccounting | null;
+  truncated: boolean;
+  conversation: ConversationInput;
 }) {
   return isLlm && mode === 'conversation' ? (
     <ConversationMode
-      events={llm.events}
-      live={streaming && !llm.ended}
-      commandStart={commandStart}
-      truncated={llm.truncated}
-      accounting={accounting}
+      events={conversation.llm.events}
+      live={conversation.streaming && !conversation.llm.ended}
+      commandStart={conversation.commandStart}
+      truncated={conversation.llm.truncated}
+      accounting={conversation.accounting}
     />
   ) : (
-    <TextMode mode={isLlm ? mode : 'raw'} content={content} />
+    <TextMode mode={isLlm ? mode : 'raw'} content={content} truncated={truncated} />
   );
 }
 
@@ -271,12 +302,14 @@ function useActiveArtifact({
 function shownContent(
   data: ArtifactQuery['data'],
   isStreaming: boolean,
-  logStream: { offset: number; content: string },
-): string {
+  logStream: { offset: number; content: string; truncated?: boolean },
+): { content: string; truncated: boolean } {
   const baseContent = data?.content ?? '';
   // REST returns a snapshot and SSE replays from byte 0, so concatenating them duplicates
   // content: use the SSE buffer once it has a chunk, the REST snapshot until then.
-  return isStreaming && logStream.offset > 0 ? logStream.content : baseContent;
+  return isStreaming && logStream.offset > 0
+    ? { content: logStream.content, truncated: logStream.truncated === true }
+    : { content: baseContent, truncated: data?.truncated === true };
 }
 
 type OutputTab = 'stdout' | 'stderr';
@@ -327,14 +360,14 @@ function useArtifactOutput({
     if (enabled) setViewMode(null);
   }, [enabled]);
 
-  const content = shownContent(currentQuery.data, isStreaming, logStream);
+  const { content, truncated } = shownContent(currentQuery.data, isStreaming, logStream);
 
   const selectTab = (tab: OutputTab) => {
     setActiveTab(tab);
     setViewMode(null);
   };
 
-  return { activeTab, selectTab, viewMode, setViewMode, isLlm, currentQuery, currentPath, isStreaming, content, llm };
+  return { activeTab, selectTab, viewMode, setViewMode, isLlm, currentQuery, currentPath, isStreaming, content, truncated, llm };
 }
 
 /** The tab list, the artifact's download link and the refresh button. */
@@ -393,7 +426,7 @@ function OutputContent({
   commandStart: number | null;
   accounting: LlmAccounting | null;
 }) {
-  const { activeTab, currentPath, currentQuery, content, isStreaming, isLlm, viewMode } = output;
+  const { activeTab, currentPath, currentQuery, content, truncated, isStreaming, isLlm, viewMode } = output;
   const placeholder = contentPlaceholder({ activeTab, currentPath, query: currentQuery, content, isStreaming });
   if (placeholder) return placeholder;
 
@@ -418,10 +451,8 @@ function OutputContent({
           isLlm={isLlm}
           mode={effectiveMode}
           content={content}
-          llm={output.llm}
-          streaming={isStreaming}
-          commandStart={commandStart}
-          accounting={accounting}
+          truncated={truncated}
+          conversation={{ llm: output.llm, streaming: isStreaming, commandStart, accounting }}
         />
       </div>
     </div>
@@ -429,23 +460,19 @@ function OutputContent({
 }
 
 export const ArtifactOutputTabs = memo(function ArtifactOutputTabs({
-  processId,
-  stdoutPath,
-  stderrPath,
-  executionIndex,
+  artifacts,
+  download,
   defaultTab = 'stdout',
   commandStart = null,
   enabled = true,
   kind = null,
   accounting = null,
-  onDownload,
-  downloadPending,
 }: ArtifactOutputTabsProps) {
   const output = useArtifactOutput({
-    processId,
-    stdoutPath,
-    stderrPath,
-    executionIndex,
+    processId: artifacts.processId,
+    stdoutPath: artifacts.stdoutPath,
+    stderrPath: artifacts.stderrPath,
+    executionIndex: artifacts.executionIndex,
     defaultTab,
     enabled,
     kind,
@@ -457,8 +484,8 @@ export const ArtifactOutputTabs = memo(function ArtifactOutputTabs({
       <OutputToolbar
         currentPath={output.currentPath}
         currentQuery={output.currentQuery}
-        onDownload={onDownload}
-        downloadPending={downloadPending}
+        onDownload={download.onDownload}
+        downloadPending={download.pending}
       />
 
       <TabsContent value="stdout" className="mt-4 flex flex-col">

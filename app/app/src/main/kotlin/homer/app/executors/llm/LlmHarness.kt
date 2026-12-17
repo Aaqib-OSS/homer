@@ -78,7 +78,10 @@ sealed interface Inspection {
     ) : Inspection
 }
 
-/** A stdout filter that can report what it removed, for the attempt's stderr summary. */
+/**
+ * The harness-neutral hook `LlmHarness.stdOutFilter` returns, reporting what it removed for the
+ * attempt's stderr summary. Inlining would leak a Claude type into the contract. See ADR-0070.
+ */
 interface LlmStdOutFilter : OutputLineFilter {
     fun dropped(): List<DroppedSubtype>
 }

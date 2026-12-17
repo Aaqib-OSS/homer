@@ -12,7 +12,7 @@ export const TEST_FILES = ['**/*.test.{ts,tsx}', 'vitest.setup.ts'];
 
 // Parameters per function and props per component, ratcheted by scripts/size.mjs (`size-console`).
 export const MAX_PARAMS = 3;
-export const MAX_PROPS = 14;
+export const MAX_PROPS = 7;
 
 const CONSOLE_ENV = [
   "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^CONSOLE_/]",

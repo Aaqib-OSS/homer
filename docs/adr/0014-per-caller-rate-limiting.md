@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-06-05
 deciders: Lukáš Vlk
-amended: 2026-09-24, 2026-09-30, 2026-11-20, 2026-11-26
+amended: 2026-09-24, 2026-09-30, 2026-11-20, 2026-11-26, 2026-12-06
 ---
 # ADR-0014: Per-caller rate limiting on the secured API
 
@@ -288,3 +288,66 @@ credential first. Keeping that traffic out of the operators' bucket is a separat
 is served and a valid-token domain still registers; with the `global` bucket drained an unverified
 runner request is still refused `401` by its route; and no token or path yields a key outside the
 bounded set.
+
+## Amendment (2026-12-06): verified operator and callback credentials leave the global bucket
+
+The 2026-11-26 amendment left one hole open, named in its last paragraph: a request with a *verified*
+operator credential still rode the shared `global` bucket, which any credential-less client can
+drain with `401` and `404` sweeps. A verified operator could therefore be locked out by traffic that
+never authenticated (CWE-770; §12, availability is in scope for authenticated readers).
+`globalRateLimitKey` now verifies the credential a request presents before choosing a key, and gives
+a verified one a bucket of its own:
+
+- a configured `AuthConfig.Bearer` token → `PrincipalLimitKey(name)`, the config-map key, never the
+  token;
+- a session cookie signed by the configured `AuthConfig.Password` scheme →
+  `PrincipalLimitKey("session:<user>")`, the same identity `passwordSessionProvider` sets;
+- a callback token that resolves to a live run → `RunLimitKey(processId)`, never the token —
+  resolved before the bearer principal, in `callbackWhoamiRoutes`' precedence (the callback
+  header, else the bearer form of it).
+
+Everything else keeps the `global` key, exactly as before. The key space is now the four constants
+plus one key per configured runner domain, configured principal and live run, so the per-key
+limiter cache stays bounded
+(§12 rule 4): domains and principals are config-bounded, and a run's key exists only while its
+registration
+does — the resolver is `QuestionsService.resolveToken`, the digest-indexed lookup
+`GET /api/v1/callback/whoami` already authenticates with, and `removeForProcess` is its liveness
+source. Ktor drops a cached limiter once it refills, so a key nothing touches within one refill
+period costs nothing.
+
+**Verify before keying.** No key is ever derived from a credential that has not verified, so a
+caller cannot name a bucket it does not own: a near-miss or truncated token, a token of another
+principal's, a forged or expired cookie, a cookie naming a user no longer configured, and the token
+of an evicted run all fall to the `global` key (ADR-0047 rule 4). Verification reuses what the
+routes use — `matchRunnerDomain`'s constant-time `matchesTokenConstantTime` for bearer tokens, and
+for a session the `MultiKeyMacTransformer` plus the `HomerSession` payload checks (unexpired,
+username still configured) that `passwordSessionProvider` applies. It runs before the auth pipeline
+because the `global` limiter is an application-level interceptor; `SessionLimitVerifier` reads the
+cookie exactly as the `Sessions` plugin does, through the `RequestCookies` accessor that applies the
+cookie configuration's encoding, so the MAC is checked over the same bytes the plugin wrote.
+
+**Trust boundary.** Unauthenticated network clients against authenticated ones, and one principal
+against another. An operator's or a live run's traffic no longer shares a bucket with any
+credential-less request, and no principal can spend another's budget. A key carries the principal's
+configured name, the run's id or the domain's alias — never a credential — because Ktor logs the
+request key at trace level.
+
+**HMAC stays on the shared bucket**, and that is a residual risk: verifying an HMAC signature needs
+the request body, which the pre-auth limiter has not read. An HMAC caller therefore still draws from
+the bucket a credential-less flood can drain and can still be locked out by one. Reading the body at
+key time is a separate decision, with its own cost.
+
+**Limits are unchanged.** Every new key gets a bucket the size of `global`'s (`server.rateLimit`), so
+no key multiplies the limit it enforces and no caller gains headroom; the change only stops one
+caller's traffic from spending another's. `server.rateLimit` therefore now describes a per-verified-
+identity ceiling *and* the shared ceiling, which is what `SERVER.md` documents.
+
+`GlobalRateLimitRunnerLoginExemptionTest` guards the denial paths: with one principal's bucket
+drained, another principal, a live run's callback route and a runner domain are all still served; a
+run polling until `429` leaves a second run and an operator served, and the bearer form of its token
+keys the same run; a cookie that does not verify is refused and rides the shared bucket while a
+signed-in session keeps its own. `GlobalRateLimitUnverifiedRunnerTest` guards the key function: a
+token that is a prefix or near-miss of a configured one never keys that principal, an evicted run's
+token falls back to `global`, no presented credential yields a key outside the bounded set, and no
+key renders a credential. `SessionLimitUserTest` guards the session check's refusals.

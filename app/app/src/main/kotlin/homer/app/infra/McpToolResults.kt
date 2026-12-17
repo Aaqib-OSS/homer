@@ -5,9 +5,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Runs one MCP tool call of `McpToolFactory` or `QuestionsMcpToolFactory`. Domain failures become
- * isError tool results (so the LLM can read and self-correct), never JSON-RPC protocol errors.
- * CancellationException propagates — it is the coroutine machinery, not a domain failure.
+ * Runs one MCP tool call of `McpAgentTools`, `McpRunTools`, `QuestionsMcpToolFactory` or
+ * `QuestionsMcpGroupTool`. Domain failures become isError tool results (so the LLM can read and
+ * self-correct), never JSON-RPC protocol errors; CancellationException is coroutine machinery.
  */
 internal inline fun runTool(block: () -> CallToolResult): CallToolResult =
     coRunCatching { block() }.getOrElse { e ->

@@ -51,21 +51,29 @@ private const val HEARTBEAT_MS = 15_000L
  */
 private const val PROCESS_STATUS_SSE_EVENT = "process.status"
 
+/**
+ * The access check and the app-wide concurrent-stream limiter every stream route shares (ADR-0014).
+ * Build one per app: a second gate with its own limiter would fork the per-caller and server-wide caps.
+ */
+data class StreamGate(
+    val authorizer: Authorizer,
+    val sseLimiter: SseConnectionLimiter,
+)
+
 fun Route.streamingRoute(
     broadcaster: ProcessEventBroadcaster,
     logTailService: LogTailService,
-    authorizer: Authorizer,
+    gate: StreamGate,
     processManager: ProcessManager,
     llmEventStreamService: LlmEventStreamService,
-    sseLimiter: SseConnectionLimiter = SseConnectionLimiter(),
 ) {
-    // One limiter for the app lifetime (streamingRoute is registered once), holding both the
-    // per-caller and the server-wide concurrent-stream caps.
+    // One gate for the app lifetime (apiV1Routes builds it once), holding both the per-caller
+    // and the server-wide concurrent-stream caps for all four streams below.
     route("/stream") {
-        processEventsStreamRoute(sseLimiter, broadcaster, authorizer, processManager)
-        agentEventsStreamRoute(sseLimiter, broadcaster, authorizer)
-        processLogsStreamRoute(sseLimiter, logTailService, authorizer, processManager)
-        llmEventsStreamRoute(sseLimiter, llmEventStreamService, authorizer, processManager)
+        processEventsStreamRoute(gate.sseLimiter, broadcaster, gate.authorizer, processManager)
+        agentEventsStreamRoute(gate.sseLimiter, broadcaster, gate.authorizer)
+        processLogsStreamRoute(gate.sseLimiter, logTailService, gate.authorizer, processManager)
+        llmEventsStreamRoute(gate.sseLimiter, llmEventStreamService, gate.authorizer, processManager)
     }
 }
 
@@ -155,7 +163,8 @@ private fun Route.processLogsStreamRoute(
 
         if (processId == null || stream == null) throw BodylessBadRequestException()
 
-        if (!call.canSeeStreamedProcess(processId, processManager, authorizer)) return@get
+        authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+            ?: return@get call.respondStreamNotFound()
 
         val path = logTailService.resolve(processId, cmdIndex, stream)
         if (path == null) {
@@ -187,7 +196,8 @@ private fun Route.llmEventsStreamRoute(
         val cmdIndex = optionalCmdIndex(call.request.queryParameters["cmd"])
         if (processId == null) throw BodylessBadRequestException()
 
-        if (!call.canSeeStreamedProcess(processId, processManager, authorizer)) return@get
+        authorizedProcess(processManager, authorizer, call.principalName(), processId, ProcessAccess.SEE)
+            ?: return@get call.respondStreamNotFound()
 
         if (cmdIndex != null && llmEventStreamService.resolve(processId, cmdIndex) == null) {
             call.respond(HttpStatusCode.NotFound)
@@ -356,21 +366,9 @@ internal fun llmEventFrame(
         }
     }
 
-/**
- * Whether the caller can see process [processId]; when not, responds a bodyless `404`, the same for
- * a missing and a hidden process (ADR-0039).
- */
-private suspend fun ApplicationCall.canSeeStreamedProcess(
-    processId: Int,
-    processManager: ProcessManager,
-    authorizer: Authorizer,
-): Boolean {
-    val info = processManager.getProcessInfo(processId)
-    if (info == null || !authorizer.canSee(principal<UserIdPrincipal>()?.name, info.owner, info.agentName)) {
-        respond(HttpStatusCode.NotFound)
-        return false
-    }
-    return true
+/** Answers the bodyless `404` a stream route gives a missing or hidden process (ADR-0039). */
+private suspend fun ApplicationCall.respondStreamNotFound() {
+    respond(HttpStatusCode.NotFound)
 }
 
 /**

@@ -19,6 +19,7 @@ import homer.app.models.CreateJoinRequest
 import homer.app.models.CreateRunRequest
 import homer.app.models.DeclareTagRequest
 import homer.app.models.DeclareTagResponse
+import homer.app.models.DispatchRegistration
 import homer.app.models.ErrorResponse
 import homer.app.models.ResultEnvParam
 import homer.app.models.TagValidation
@@ -101,7 +102,7 @@ private fun Route.callbackQuestionRoutes(deps: CallbackDeps) {
                 val result =
                     questionsService.awaitAnswer(id, waitSec)
                         ?: throw QuestionNotFoundException(id)
-                call.respond(result.toResponse(dispatchService.maskedAnswer(result)))
+                call.respond(result.toResponse(dispatchRecordService.maskedAnswer(result)))
             }
         }
     }
@@ -169,14 +170,17 @@ private fun Route.callbackDispatchRoutes(deps: CallbackDeps) {
                         "Invalid JSON body: expected { text, agent, options?, answerParam?, params?, ttlSec? }",
                     )
                 val result =
-                    dispatchService.create(
-                        originProcessId = processId,
+                    dispatchRecordService.create(
+                        registration =
+                            DispatchRegistration(
+                                originProcessId = processId,
+                                agent = request.agent,
+                                answerParam = request.answerParam,
+                                params = request.params,
+                                ttlSec = request.ttlSec,
+                            ),
                         text = request.text,
                         options = request.options,
-                        agent = request.agent,
-                        answerParam = request.answerParam,
-                        params = request.params,
-                        ttlSec = request.ttlSec,
                     )
                 call.respond(CreateDispatchResponse(result.dispatchId, result.questionId))
             }
@@ -199,12 +203,15 @@ private fun Route.callbackDispatchGroupRoutes(deps: CallbackDeps) {
                     )
                 val result =
                     dispatchGroupService.create(
-                        originProcessId = processId,
+                        registration =
+                            DispatchRegistration(
+                                originProcessId = processId,
+                                agent = request.agent,
+                                answerParam = request.answerParam,
+                                params = request.params,
+                                ttlSec = request.ttlSec,
+                            ),
                         questions = request.questions.map { DispatchGroupService.QuestionSpec(it.text, it.options) },
-                        agent = request.agent,
-                        answerParam = request.answerParam,
-                        params = request.params,
-                        ttlSec = request.ttlSec,
                     )
                 call.respond(CreateDispatchGroupResponse(result.dispatchId, result.questionIds))
             }
@@ -225,7 +232,7 @@ private fun Route.callbackRunRoutes(deps: CallbackDeps) {
                         "Invalid JSON body: expected { agent, params?, continueAgent?, continueThread?, " +
                             "continueParams?, resumeParam?, resultJsonPath?, ttlSec? }",
                     )
-                call.respond(continuationService.startWithContinuation(processId, request))
+                call.respond(continuationStartService.startWithContinuation(processId, request))
             }
         }
     }
@@ -244,7 +251,7 @@ private fun Route.callbackJoinRoutes(deps: CallbackDeps) {
                         "Invalid JSON body: expected { subs:[{ agent, params?, resultJsonPath?, interruptId }], " +
                             "continueAgent, continueThread?, continueParams?, resumeParam?, ttlSec? }",
                     )
-                call.respond(continuationService.startJoin(processId, request))
+                call.respond(continuationStartService.startJoin(processId, request))
             }
         }
     }

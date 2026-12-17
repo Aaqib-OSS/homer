@@ -37,7 +37,7 @@ class ExternalRunnerDomainTest {
     private val queue = RunnerClaimQueue(maxPending = 10)
 
     private fun domain(config: RunnerConfig.External = RunnerConfig.External(token = "t")) =
-        ExternalRunnerDomain("workers", config, queue, clock = { now })
+        ExternalRunnerDomain("workers", config, queue, nowMs = { now })
 
     private fun params(
         processId: Int,
@@ -207,7 +207,7 @@ class ExternalRunnerDomainTest {
         runTest {
             val memory = RunnerAffinityMemory().also { it.record(1, "gpu", "workers:host-1") }
             val affinityQueue = RunnerClaimQueue(maxPending = 10, affinityMemory = memory)
-            val d = ExternalRunnerDomain("workers", RunnerConfig.External(token = "t"), affinityQueue, clock = { now })
+            val d = ExternalRunnerDomain("workers", RunnerConfig.External(token = "t"), affinityQueue, nowMs = { now })
             val preferred = d.register(RegisterInstanceRequest(name = "host-1", tags = listOf("gpu"), concurrency = 1))
             val other = d.register(RegisterInstanceRequest(name = "host-2", tags = listOf("gpu"), concurrency = 1))
 
@@ -356,7 +356,7 @@ class ExternalRunnerDomainTest {
     @Test
     fun `the same name in another domain is its own instance`() {
         val a = domain()
-        val b = ExternalRunnerDomain("other", RunnerConfig.External(token = "t"), queue, clock = { now })
+        val b = ExternalRunnerDomain("other", RunnerConfig.External(token = "t"), queue, nowMs = { now })
         assertEquals("workers:host-1", a.register(RegisterInstanceRequest(name = "host-1")).affinityInstance)
         assertEquals("other:host-1", b.register(RegisterInstanceRequest(name = "host-1")).affinityInstance)
     }

@@ -22,7 +22,13 @@ tasks.withType<Test>().configureEach {
     inputs
         .files(
             fileTree(repoRoot) {
-                include("app/app/src/**/*.kt", "app/agentdebug/src/**/*.kt", "app/homer-runner/src/**/*.kt", "app/CLAUDE.md")
+                include(
+                    "app/app/src/**/*.kt",
+                    "app/agentdebug/src/**/*.kt",
+                    "app/homer-runner/src/**/*.kt",
+                    "app/runner-protocol/src/**/*.kt",
+                    "app/CLAUDE.md",
+                )
             },
         ).withPropertyName("scannedSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)

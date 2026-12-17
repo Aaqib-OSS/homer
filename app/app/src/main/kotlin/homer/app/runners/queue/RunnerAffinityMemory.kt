@@ -7,7 +7,7 @@ package homer.app.runners.queue
 class RunnerAffinityMemory(
     private val maxEntries: Int = MAX_ENTRIES,
     private val ttlMs: Long = TTL_MS,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private data class Key(
         val rootProcessId: Int,
@@ -39,7 +39,7 @@ class RunnerAffinityMemory(
     ) {
         val key = Key(rootProcessId, group)
         entries.remove(key)
-        entries[key] = Entry(instance, clock())
+        entries[key] = Entry(instance, nowMs())
         while (entries.size > maxEntries) {
             val oldest = entries.entries.iterator()
             oldest.next()
@@ -55,7 +55,7 @@ class RunnerAffinityMemory(
     ): String? {
         val key = Key(rootProcessId, group)
         val entry = entries[key] ?: return null
-        if (clock() - entry.recordedAtMs >= ttlMs) {
+        if (nowMs() - entry.recordedAtMs >= ttlMs) {
             entries.remove(key)
             return null
         }

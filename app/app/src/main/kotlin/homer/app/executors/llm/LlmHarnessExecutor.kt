@@ -6,13 +6,13 @@ import homer.app.executors.CommandArtifactPaths
 import homer.app.executors.CommandExecutor
 import homer.app.executors.ExecutionContext
 import homer.app.executors.StepRecords
+import homer.app.executors.execLossSink
 import homer.app.executors.secretRedactor
 import homer.app.executors.timeoutFor
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
 import homer.app.infra.FileOperations
 import homer.app.infra.LangfuseClient
-import homer.app.infra.LlmCostResolver
 import homer.app.infra.SecretRedactor
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -23,14 +23,12 @@ import homer.app.models.LlmRetry
 import homer.app.models.kind
 import io.opentelemetry.api.trace.Span
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import kotlin.random.Random
 
@@ -42,21 +40,13 @@ import kotlin.random.Random
 class LlmHarnessExecutor<C>(
     private val harness: LlmHarness<C>,
     private val langfuseClient: LangfuseClient,
-    telemetry: LlmStepTelemetry,
+    private val recording: LlmAttemptRecording<C>,
     private val stepRecords: StepRecords,
-    costRecorder: CostRecorder,
-    /** Where a session lookup settles after the attempt returned; outlives the run (ADR-0089). */
-    settlementScope: CoroutineScope,
     fileOperations: FileOperations,
-    llmCostResolver: LlmCostResolver = LlmCostResolver.DISABLED,
     private val random: Random = Random.Default,
 ) : CommandExecutor<C> where C : Command, C : Command.LlmCommand {
-    private val logger = LoggerFactory.getLogger("homer.app.executors.llm.${harness.id}")
+    private val logger = recording.logger
     private val escalation = TierEscalation(harness, logger, fileOperations)
-    private val output = LlmAttemptOutput(harness, logger)
-    private val accounting =
-        LlmAttemptAccounting(LlmAttemptPricing(harness, llmCostResolver, logger), stepRecords, costRecorder, settlementScope, logger)
-    private val telemetryHandOff = LlmTelemetryHandOff<C>(telemetry, accounting, output, settlementScope, logger)
 
     override suspend fun execute(
         command: C,
@@ -94,7 +84,7 @@ class LlmHarnessExecutor<C>(
                     attemptBase += current.retryPolicy().attempts
                     continue
                 }
-            telemetryHandOff.report(outcome, settlement, step.trace(current))
+            recording.report(outcome, settlement, step.trace(current))
             val escalating = escalation.escalates(step, tier, outcome.outcomeName, outcome.result.exitCode)
             if (!escalating) return outcome.result
             attemptBase += current.retryPolicy().attempts
@@ -190,7 +180,7 @@ class LlmHarnessExecutor<C>(
                 runShell(attempt, tier.argv, tier.processEnv, attemptErr, dropFilter)
             } finally {
                 withContext(NonCancellable) {
-                    dropFilter?.let { output.appendDropSummary(it, attemptErr, span) }
+                    dropFilter?.let { recording.appendDropSummary(it, attemptErr, span) }
                 }
             }
         // Every attempt is accounted before it is judged: a killed or crashed CLI still made billable
@@ -198,8 +188,8 @@ class LlmHarnessExecutor<C>(
         val (accounting, settlement) = accountFinished(attempt, endedAtMs = System.currentTimeMillis())
         val accounted = result.copy(llmAccounting = accounting)
 
-        if (result.exitCode != 0) return Attempted(output.nonZeroOutcome(command, accounted, attemptOut, span), settlement)
-        return Attempted(output.exitZeroOutcome(command, accounted, attemptOut, attemptIndex, span), settlement)
+        if (result.exitCode != 0) return Attempted(recording.nonZeroOutcome(command, accounted, attemptOut, span), settlement)
+        return Attempted(recording.exitZeroOutcome(command, accounted, attemptOut, attemptIndex, span), settlement)
     }
 
     /**
@@ -247,7 +237,7 @@ class LlmHarnessExecutor<C>(
                     env = attempt.context.workspace.config.env + processEnv,
                     interruptGrace = attempt.context.interruptGrace,
                 ),
-                ExecOutput(stdOut = attempt.out, stdErr = attemptErr, stdOutFilter = dropFilter),
+                ExecOutput(stdOut = attempt.out, stdErr = attemptErr, stdOutFilter = dropFilter, execLoss = attempt.span.execLossSink()),
             )
         } catch (e: Throwable) {
             // Rethrow `e` itself: AgentExecutor tells a kill from an output-cap trip by its type. Read isActive
@@ -265,7 +255,7 @@ class LlmHarnessExecutor<C>(
         endedAtMs: Long,
     ): LlmAttemptAccounting.Accounted =
         try {
-            accounting.finished(attempt.out, attempt.context, attempt.span, LlmAttemptAccounting.Window(attempt.startedAtMs, endedAtMs))
+            recording.finished(attempt.out, attempt.context, attempt.span, LlmAttemptAccounting.Window(attempt.startedAtMs, endedAtMs))
         } catch (e: CancellationException) {
             // A cancellation during the resolver's poll must not lose the spend: re-account it locally,
             // uncancellable and without the lookup, then rethrow (ADR-0061).
@@ -289,13 +279,13 @@ class LlmHarnessExecutor<C>(
         runCatching {
             withContext(NonCancellable) {
                 val window = LlmAttemptAccounting.Window(attempt.startedAtMs, endedAtMs)
-                val accounted = accounting.account(attempt.out, attempt.context, attempt.span, window, allowRemoteLookup)
+                val accounted = recording.account(attempt.out, attempt.context, attempt.span, window, allowRemoteLookup)
                 if (stopped) {
                     attempt.context.facts.interruptedAccounting = accounted
                     attempt.context.facts.cliSessionId = accounted.sessionId
                 }
                 val trace = attempt.step.trace(attempt.command)
-                telemetryHandOff.emitAbortTelemetry(attempt.out, accounted, trace)
+                recording.emitAbortTelemetry(attempt.out, accounted, trace)
             }
         }.onFailure {
             logger.warn("cost accounting failed after {} ({}); the original exception is rethrown", abortedBy, it.message)

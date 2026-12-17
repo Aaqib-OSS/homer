@@ -1,5 +1,6 @@
 package homer.app.services
 
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.AgentNotDispatchableException
 import homer.app.exceptions.DispatchAgentNotFoundException
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
@@ -13,6 +14,7 @@ import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
 import homer.app.models.Command
 import homer.app.models.DispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.Param
 import homer.app.models.ProcessInfo
 import homer.app.models.QuestionsConfig
@@ -59,17 +61,13 @@ class DispatchGroupServiceTest {
         config: DispatchConfig = DispatchConfig(),
         questionsConfig: QuestionsConfig = QuestionsConfig(),
     ) = DispatchGroupService(
-        repo,
-        questions,
-        agents,
-        authorizer,
-        inputResolver,
-        processManager,
-        broadcaster,
-        logger,
-        config,
-        questionsConfig,
-    ) { 1000L }
+        repository = repo,
+        questionsService = questions,
+        targetGate = DispatchTargetGate(authorizer, agents, inputResolver, processManager, logger),
+        broadcaster = broadcaster,
+        logger = logger,
+        tuning = DispatchTuning(dispatch = config, questions = questionsConfig, nowSec = { 1000L }),
+    )
 
     /** A live origin registration plus a dispatch-enabled target named `h`. */
     private fun liveOrigin(originAgent: String = "asker") {
@@ -87,7 +85,7 @@ class DispatchGroupServiceTest {
         answerParam: String = "answer",
         params: Map<String, String> = emptyMap(),
         ttlSec: Int? = null,
-    ) = svc.create(7, specs, "h", answerParam, params, ttlSec)
+    ) = svc.create(DispatchRegistration(7, "h", answerParam, params, ttlSec), specs)
 
     // ── create: the size bounds, checked before any other work ────────────────────────
 

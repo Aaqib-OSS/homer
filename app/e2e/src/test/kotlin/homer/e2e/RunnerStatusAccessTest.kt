@@ -29,8 +29,8 @@ import kotlin.test.assertTrue
  * grant on one agent stays denied; and an admin still sees every alias.
  */
 class RunnerStatusAccessTest : E2eTestBase() {
-    private val starRead = "Bearer status-reader-token"
-    private val agentScoped = "Bearer echo-scoped-token"
+    private val starRead = "Bearer status-reader-token-0123456789abcdef0123456789"
+    private val agentScoped = "Bearer echo-scoped-token-0123456789abcdef0123456789"
 
     /** The instances the admin view lists, so a test can wait for one to be registered. */
     private suspend fun adminInstances(): List<RunnerInstanceView> =

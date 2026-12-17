@@ -1,14 +1,13 @@
 package homer.app.services
 
+import homer.app.config.DispatchTuning
 import homer.app.exceptions.DispatchGroupAnswersTooLargeException
 import homer.app.exceptions.DispatchGroupTooLargeException
 import homer.app.exceptions.TooManyOpenQuestionsException
 import homer.app.exceptions.TooManyPendingDispatchesException
 import homer.app.exceptions.ValidationException
-import homer.app.infra.AgentInputResolver
 import homer.app.infra.validatePayloadParam
-import homer.app.models.DispatchConfig
-import homer.app.models.QuestionsConfig
+import homer.app.models.DispatchRegistration
 import homer.app.services.QuestionsService.Question
 import homer.app.services.persistence.DispatchRepository
 import kotlinx.serialization.builtins.ListSerializer
@@ -16,32 +15,22 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.slf4j.Logger
 import java.util.UUID
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 
 /**
  * Grouped ask-and-dispatch: N questions answered independently, the target started once after the
- * last with every answer in question order. [create] runs the gates of [DispatchService.create], and
- * [DispatchService.fire] consults [aggregateAnswers] before it claims the group. See ADR-0109.
+ * last with every answer in question order. [create] runs the gates of [DispatchRecordService.create],
+ * and [DispatchService.fire] consults [aggregateAnswers] before it claims the group. See ADR-0109.
  */
-@OptIn(ExperimentalTime::class)
 internal class DispatchGroupService(
     private val repository: DispatchRepository,
     private val questionsService: QuestionsService,
-    agentsService: AgentsService,
-    authorizer: Authorizer,
-    agentInputResolver: AgentInputResolver,
-    processManager: ProcessManager,
+    private val targetGate: DispatchTargetGate,
     private val broadcaster: ProcessEventBroadcaster,
     private val logger: Logger,
-    private val config: DispatchConfig = DispatchConfig(),
-    private val questionsConfig: QuestionsConfig = QuestionsConfig(),
-    private val nowSec: () -> Long = { Clock.System.now().epochSeconds },
+    private val tuning: DispatchTuning = DispatchTuning(),
 ) {
-    private val targetGate = DispatchTargetGate(authorizer, agentsService, agentInputResolver, processManager, logger)
-
     /** The bound [create] enforces; the MCP tool and `homer-ask.sh` name it in their help. */
-    val maxGroupSize: Int get() = config.maxGroupSize
+    val maxGroupSize: Int get() = tuning.dispatch.maxGroupSize
 
     /** One question of the group being registered: its text and its optional answer options. */
     data class QuestionSpec(
@@ -55,55 +44,53 @@ internal class DispatchGroupService(
     )
 
     /**
-     * Registers [questions] as one GROUP dispatch to [agent]. The size bounds are checked before any
-     * other gate and any row, so a refused group leaves nothing behind. The group counts against the
-     * global PENDING cap and the origin process's open-question cap. See ADR-0109.
+     * Registers [questions] as one GROUP dispatch to [DispatchRegistration.agent]. The size bounds are
+     * checked before any other gate and any row, so a refused group leaves nothing behind. The group
+     * counts against the global PENDING cap and the origin process's open-question cap. See ADR-0109.
      */
     suspend fun create(
-        originProcessId: Int,
+        registration: DispatchRegistration,
         questions: List<QuestionSpec>,
-        agent: String,
-        answerParam: String,
-        params: Map<String, String>,
-        ttlSec: Int?,
     ): CreateResult {
         if (questions.isEmpty()) {
             throw ValidationException("A dispatch group needs at least one question", "questions")
         }
-        if (questions.size > config.maxGroupSize) {
-            throw DispatchGroupTooLargeException(config.maxGroupSize)
+        if (questions.size > tuning.dispatch.maxGroupSize) {
+            throw DispatchGroupTooLargeException(tuning.dispatch.maxGroupSize)
         }
-        val registration = questionsService.liveRegistration(originProcessId)
-        validatePayloadParam(answerParam, "answerParam", params)
+        val live = questionsService.liveRegistration(registration.originProcessId)
+        validatePayloadParam(registration.answerParam, "answerParam", registration.params)
         questions.forEach { questionsService.validateQuestionInput(it.text, it.options) }
-        val effectiveTtl = ttlSec ?: config.defaultTtlSec
-        val target = DispatchTarget(agent, answerParam, params)
-        val owner = targetGate.check(originProcessId, registration.agentName, target, effectiveTtl, "Dispatch group")
-        val now = nowSec()
-        val members = questions.map { targetGate.questionRow(originProcessId, registration.agentName, it.text, it.options, now) }
+        val effectiveTtl = registration.ttlSec ?: tuning.dispatch.defaultTtlSec
+        val gated =
+            targetGate.check(
+                registration = registration,
+                originAgentName = live.agentName,
+                effectiveTtl = effectiveTtl,
+                label = "Dispatch group",
+            )
+        val now = tuning.nowSec()
+        val members =
+            questions.map { targetGate.questionRow(registration.originProcessId, live.agentName, it.text, it.options, now) }
         val dispatch =
             targetGate.dispatchRow(
+                gated = gated,
                 // A sentinel, not a question id: `dispatches.question_id` is uniquely indexed and a
                 // GROUP row names no single question. See ADR-0109.
                 questionId = GROUP_QUESTION_ID_PREFIX + UUID.randomUUID(),
-                target = target,
-                originProcessId = originProcessId,
-                originAgentName = registration.agentName,
-                effectiveTtl = effectiveTtl,
                 now = now,
-                owner = owner,
                 kind = DispatchKind.GROUP,
             )
         val dispatchId = insertGroup(members, dispatch)
         // Ids and counts only: the questions' text is workspace-controlled. ADR-0047 rule 7.
         logger.info(
             "Process {} registered dispatch group {} of {} question(s) -> agent '{}'",
-            originProcessId,
+            registration.originProcessId,
             dispatchId,
             members.size,
-            agent,
+            registration.agent,
         )
-        members.forEach { broadcaster.emit(ProcessEvent.QuestionAsked(originProcessId, it.id, registration.agentName)) }
+        members.forEach { broadcaster.emit(ProcessEvent.QuestionAsked(registration.originProcessId, it.id, live.agentName)) }
         return CreateResult(dispatchId, members.map { it.id })
     }
 
@@ -113,18 +100,18 @@ internal class DispatchGroupService(
     ): Int =
         when (
             val outcome =
-                repository.createGroup(members, dispatch, config.maxPending, questionsConfig.maxOpenPerProcess)
+                repository.createGroup(members, dispatch, tuning.dispatch.maxPending, tuning.questions.maxOpenPerProcess)
         ) {
             is DispatchRepository.GroupCreateOutcome.Created -> {
                 outcome.dispatchId
             }
 
             DispatchRepository.GroupCreateOutcome.PendingCapReached -> {
-                throw TooManyPendingDispatchesException(config.maxPending)
+                throw TooManyPendingDispatchesException(tuning.dispatch.maxPending)
             }
 
             DispatchRepository.GroupCreateOutcome.OpenQuestionCapReached -> {
-                throw TooManyOpenQuestionsException(dispatch.originProcessId, questionsConfig.maxOpenPerProcess)
+                throw TooManyOpenQuestionsException(dispatch.originProcessId, tuning.questions.maxOpenPerProcess)
             }
         }
 

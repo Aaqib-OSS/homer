@@ -81,6 +81,16 @@ private data class CachedState(
     val atMillis: Long,
 )
 
+/** The tuning values of one [LangGraphRunStatusService]: subprocess timeout, cache TTL and size, concurrency bound and clock. */
+data class LangGraphStateReadConfig(
+    val timeout: Duration = 15.seconds,
+    val stateCacheTtl: Duration = 4.seconds,
+    val maxCachedStates: Int = 64,
+    val maxConcurrentStateRuns: Int = 4,
+    val maxQueueWait: Duration = 5.seconds,
+    val nowMillis: () -> Long = System::currentTimeMillis,
+)
+
 // Per-run LangGraph introspection from the run-identity artifact the Python runtime writes, plus an
 // on-demand, briefly cached `homer_langgraph state` read. See ADR-0044.
 class LangGraphRunStatusService(
@@ -89,25 +99,20 @@ class LangGraphRunStatusService(
     private val appConfig: AppConfig,
     private val continuationRepository: ContinuationRepository,
     private val processManager: ProcessManager,
-    private val timeout: Duration = 15.seconds,
-    private val stateCacheTtl: Duration = 4.seconds,
-    maxCachedStates: Int = 64,
-    maxConcurrentStateRuns: Int = 4,
-    private val maxQueueWait: Duration = 5.seconds,
-    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val config: LangGraphStateReadConfig = LangGraphStateReadConfig(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     // Bounds *simultaneous* work: each `state` run blocks a Dispatchers.IO thread (the pool SQLite
-    // uses), so callers past the limit wait only [maxQueueWait] and then shed rather than pile up.
-    private val stateRunSlots = Semaphore(maxConcurrentStateRuns)
+    // uses), so callers past the limit wait only `config.maxQueueWait` and then shed rather than pile up.
+    private val stateRunSlots = Semaphore(config.maxConcurrentStateRuns)
 
     // Cache TTL sits just under the console's 5 s poll; a size-bounded LRU, not a plain map,
     // because the key includes an agent-writable thread id (untrusted cardinality).
     private val stateCache: MutableMap<StateKey, CachedState> =
         Collections.synchronizedMap(
             object : LinkedHashMap<StateKey, CachedState>(16, 0.75f, true) {
-                override fun removeEldestEntry(eldest: Map.Entry<StateKey, CachedState>): Boolean = size > maxCachedStates
+                override fun removeEldestEntry(eldest: Map.Entry<StateKey, CachedState>): Boolean = size > config.maxCachedStates
             },
         )
 
@@ -178,14 +183,14 @@ class LangGraphRunStatusService(
         return runtimeTraversed.filter { (it.source to it.target) in edges }.distinct()
     }
 
-    // One `state` reading for [key], reused for [stateCacheTtl]. Failures are cached too: a
+    // One `state` reading for [key], reused for `config.stateCacheTtl`. Failures are cached too: a
     // timing-out or missing interpreter must not be re-attempted once per poll per viewer.
     private suspend fun cachedState(key: StateKey): StateOutcome {
         fresh(key)?.let { return it }
         // `acquired` is set inside the timeout block right after acquire() returns, with no
         // suspension between: withTimeoutOrNull can report null even when the permit was taken.
         var acquired = false
-        withTimeoutOrNull(maxQueueWait) {
+        withTimeoutOrNull(config.maxQueueWait) {
             stateRunSlots.acquire()
             acquired = true
         }
@@ -201,19 +206,19 @@ class LangGraphRunStatusService(
         }
     }
 
-    /** The cached reading for [key] if it is still within [stateCacheTtl], else null. */
+    /** The cached reading for [key] if it is still within `config.stateCacheTtl`, else null. */
     private fun fresh(key: StateKey): StateOutcome? {
-        val ttl = stateCacheTtl.inWholeMilliseconds
+        val ttl = config.stateCacheTtl.inWholeMilliseconds
         // Read and write are separate map operations on purpose: a subprocess must
         // never run under the map's monitor.
-        return stateCache[key]?.takeIf { nowMillis() - it.atMillis < ttl }?.outcome
+        return stateCache[key]?.takeIf { config.nowMillis() - it.atMillis < ttl }?.outcome
     }
 
     /** Spawns one `state` subprocess for [key] and caches whatever it yields. */
     private suspend fun runAndCache(key: StateKey): StateOutcome {
-        val startedAt = nowMillis()
+        val startedAt = config.nowMillis()
         val outcome =
-            when (val result = stateRunner.run(key.python, key.module, key.threadId, key.env, timeout)) {
+            when (val result = stateRunner.run(key.python, key.module, key.threadId, key.env, config.timeout)) {
                 is GraphStateResult.Ok -> {
                     runCatching { json.decodeFromString<GraphStateOutput>(result.json) }
                         .fold(

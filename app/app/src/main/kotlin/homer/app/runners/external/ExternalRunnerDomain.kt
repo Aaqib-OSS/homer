@@ -25,7 +25,7 @@ class ExternalRunnerDomain(
     val config: RunnerConfig.External,
     private val queue: RunnerClaimQueue,
     override val sysEnvBackedEnvNames: Set<String> = emptySet(),
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : Runner {
     override val isRemote: Boolean = true
     override val runnerEnv: Map<String, String> = config.env
@@ -61,14 +61,17 @@ class ExternalRunnerDomain(
         val id = RunnerProtocol.newId()
         val instance =
             ExternalRunnerInstance(
-                id = id,
-                name = name ?: id.take(8),
                 alias = alias,
-                tags = tags,
-                declaredConcurrency = request.concurrency,
-                version = version,
-                registeredAt = clock(),
-                declaredName = name,
+                registration =
+                    ExternalRunnerRegistration(
+                        id = id,
+                        name = name ?: id.take(8),
+                        declaredName = name,
+                        tags = tags,
+                        declaredConcurrency = request.concurrency,
+                        version = version,
+                        registeredAt = nowMs(),
+                    ),
             )
         synchronized(registerLock) {
             if (instances.size >= config.maxInstances) throw TooManyRunnerInstancesException(alias, config.maxInstances)
@@ -117,7 +120,7 @@ class ExternalRunnerDomain(
 
     fun instances(): List<ExternalRunnerInstance> = instances.values.toList()
 
-    fun now(): Long = clock()
+    fun now(): Long = nowMs()
 
     /** Creates the session a successful claim hands to the waiting run. */
     fun openSession(
@@ -197,7 +200,7 @@ class ExternalRunnerDomain(
     }
 
     fun touch(instance: ExternalRunnerInstance) {
-        instance.lastSeenAt = clock()
+        instance.lastSeenAt = nowMs()
     }
 
     fun couldServe(tags: Set<String>): Boolean = config.allowedTags?.let { it.toSet().containsAll(tags) } ?: true
@@ -206,7 +209,7 @@ class ExternalRunnerDomain(
 
     /** Drops every instance silent for longer than `heartbeatTimeoutSec`, failing each of its sessions. */
     suspend fun sweepExpired(): List<ExternalRunnerInstance> {
-        val deadline = clock() - config.heartbeatTimeoutSec * 1000
+        val deadline = nowMs() - config.heartbeatTimeoutSec * 1000
         val expired = instances.values.filter { it.lastSeenAt < deadline }
         expired.forEach { instance ->
             instances.remove(instance.id)

@@ -1,8 +1,11 @@
 package homer.app.runners.kubernetes
 
 import homer.app.fixtures.waitUnfinished
+import homer.app.infra.ExecLossSink
 import homer.app.infra.ExecOutput
 import homer.app.infra.ExecRequest
+import homer.app.models.ExecLoss
+import homer.app.runners.ssh.captureWarnings
 import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.mockk.every
 import io.mockk.mockk
@@ -44,11 +47,17 @@ class KubernetesShellExecutorEnvFileTest {
     private val envDir by lazy { tmp.resolve("ws/.homer/env") }
     private val started = mutableListOf<List<String>>()
 
+    /** The losses the step's sink recorded, in the order it recorded them. */
+    private val losses = mutableListOf<ExecLoss>()
+
     /** Runs before the command's own exec starts. */
     private var beforeCommand: (List<String>) -> Unit = {}
 
     /** Stands in for the command's own exec; null runs it locally. */
     private var command: ((List<String>) -> Process)? = null
+
+    /** Stands in for an env-file upload; null runs it locally. */
+    private var envUpload: ((List<String>) -> Process)? = null
 
     /** Whether the pod has `setsid -w`; its launch then runs locally without that prefix. */
     private var podHasSetsid = false
@@ -59,7 +68,8 @@ class KubernetesShellExecutorEnvFileTest {
             when {
                 argv == KILL_ARGV || isSignalling(argv) -> exited(0)
                 argv.first() == "setsid" && argv.size == 3 -> exited(if (podHasSetsid) 0 else 1)
-                isEnvUpload(argv) || isEnvRemoval(argv) -> runLocally(argv)
+                isEnvUpload(argv) -> envUpload?.invoke(argv) ?: runLocally(argv)
+                isEnvRemoval(argv) -> runLocally(argv)
                 else -> commandExec(argv)
             }
         }
@@ -70,7 +80,13 @@ class KubernetesShellExecutorEnvFileTest {
     }
 
     private fun executor(api: CoreV1Api = mockk(relaxed = true)) =
-        KubernetesShellExecutor(localPod, api, "homer", "pod-1", maxRunSeconds = 86_400, envDir = envDir.toString())
+        KubernetesShellExecutor(
+            localPod,
+            api,
+            "homer",
+            "pod-1",
+            KubernetesExecSettings(maxRunSeconds = 86_400, envDir = envDir.toString()),
+        )
 
     @Test
     fun `no exec request carries an env value, raw or query-encoded, and the value still reaches the command`() =
@@ -334,6 +350,236 @@ class KubernetesShellExecutorEnvFileTest {
 
             assertEquals(emptyList(), envDir.listDirectoryEntries())
         }
+
+    @Test
+    fun `the first upload channel drops, the upload is retried once and the step succeeds`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                if (uploads.size == 1) dropped(argv) else runLocally(argv)
+            }
+
+            val warnings =
+                captureWarnings(KubernetesShellExecutor::class.java) {
+                    val result =
+                        executor().cmd(
+                            ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                            ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                        )
+                    assertEquals(0, result.exitCode)
+                }
+
+            assertEquals(2, uploads.size, "the upload is re-sent once: $uploads")
+            assertEquals(1, warnings.size, "one retry is logged: ${warnings.map { it.formattedMessage }}")
+            assertFalse(
+                warnings.single().formattedMessage.contains(SECRET),
+                "the log line quotes no value: ${warnings.single().formattedMessage}",
+            )
+            assertTrue(started.any { it.last() == "true" }, "the command ran after the retry: $started")
+        }
+
+    @Test
+    fun `a channel that dies mid-write is re-sent too`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                if (uploads.size == 1) midWriteDrop() else runLocally(argv)
+            }
+
+            val result =
+                executor().cmd(
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                )
+
+            assertEquals(0, result.exitCode)
+            assertEquals(2, uploads.size, "the failed write is re-sent on a fresh channel: $uploads")
+            assertTrue(started.any { it.last() == "true" }, "the command ran after the retry: $started")
+        }
+
+    @Test
+    fun `three dropped upload channels fail the step after three attempts, naming no value`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                dropped(argv)
+            }
+
+            val e =
+                assertThrows<IllegalStateException> {
+                    executor().cmd(
+                        ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                    )
+                }
+
+            assertEquals(3, uploads.size, "the upload spends its attempts and no more: $uploads")
+            assertContains(e.message.orEmpty(), envDir.toString())
+            assertContains(e.message.orEmpty(), "no exit status")
+            assertContains(e.message.orEmpty(), "the command was not launched after 3 attempts")
+            assertFalse(e.message.orEmpty().contains(SECRET), "the error quoted the env value")
+            assertTrue(started.none { it.last() == "true" }, "the command never ran: $started")
+            assertTrue(started.any(::isEnvRemoval), "a removal is attempted: $started")
+            assertEquals(emptyList(), envDir.listDirectoryEntries(), "the last attempt's partial file is removed")
+        }
+
+    @Test
+    fun `an upload the first attempt lost is recorded once, and the re-sent one adds nothing`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                if (uploads.size == 1) dropped(argv) else runLocally(argv)
+            }
+
+            val result =
+                executor().cmd(
+                    ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                    ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err"), execLoss = sink()),
+                )
+
+            assertEquals(0, result.exitCode)
+            assertEquals(2, uploads.size, "the upload is re-sent once: $uploads")
+            assertEquals(listOf("no_status_close"), losses.map { it.kind }, "the recovered attempt's loss is recorded: $losses")
+        }
+
+    @Test
+    fun `three dropped upload channels record three losses and fail the step exactly as before`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                dropped(argv)
+            }
+
+            val e =
+                assertThrows<IllegalStateException> {
+                    executor().cmd(
+                        ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err"), execLoss = sink()),
+                    )
+                }
+
+            assertEquals(3, uploads.size, "the upload spends its attempts and no more: $uploads")
+            assertEquals(
+                listOf("no_status_close", "no_status_close", "no_status_close"),
+                losses.map { it.kind },
+                "one sink call per lost attempt: $losses",
+            )
+            assertContains(e.message.orEmpty(), envDir.toString())
+            assertContains(e.message.orEmpty(), "no exit status")
+            assertContains(e.message.orEmpty(), "the command was not launched after 3 attempts")
+            assertFalse(e.message.orEmpty().contains(SECRET), "the error quoted the env value")
+            assertTrue(started.none { it.last() == "true" }, "the command never ran: $started")
+        }
+
+    @Test
+    fun `a hung upload channel is not retried and stops at one timeout`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                neverFinishing()
+            }
+
+            val e =
+                assertThrows<IllegalStateException> {
+                    executor().cmd(
+                        ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                    )
+                }
+
+            assertEquals(1, uploads.size, "a channel that never reports is not re-sent: $uploads")
+            assertContains(e.message.orEmpty(), "exec did not report exit status within")
+            assertTrue(started.none { it.last() == "true" }, "the command never ran: $started")
+        }
+
+    @Test
+    fun `an upload the pod refused with an exit code is not retried`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                exited(1)
+            }
+
+            val e =
+                assertThrows<IllegalStateException> {
+                    executor().cmd(
+                        ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                        ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+                    )
+                }
+
+            assertEquals(1, uploads.size, "a real exit is the pod's answer, not a lost channel: $uploads")
+            assertContains(e.message.orEmpty(), "exit 1")
+            assertTrue(started.none { it.last() == "true" }, "the command never ran: $started")
+        }
+
+    @Test
+    fun `the retried env file is 0600 in a 0700 directory`() =
+        runTest {
+            val uploads = mutableListOf<List<String>>()
+            envUpload = { argv ->
+                uploads += argv
+                if (uploads.size == 1) dropped(argv) else runLocally(argv)
+            }
+            val seen = mutableListOf<String>()
+            beforeCommand = {
+                val files = envDir.listDirectoryEntries()
+                seen += "files=${files.size}"
+                seen += PosixFilePermissions.toString(files.single().getPosixFilePermissions())
+                seen += PosixFilePermissions.toString(envDir.getPosixFilePermissions())
+            }
+
+            executor().cmd(
+                ExecRequest(command = listOf("true"), timeout = 10.seconds, env = mapOf("A" to SECRET)),
+                ExecOutput(stdOut = tmp.resolve("out"), stdErr = tmp.resolve("err")),
+            )
+
+            assertEquals(2, uploads.size)
+            assertEquals(listOf("files=1", "rw-------", "rwx------"), seen)
+        }
+
+    /**
+     * An upload exec whose channel ended without an exit status, as client-java reports a lost websocket. The pod's own
+     * `tar` really runs, so the file the attempt wrote is there to be cleaned up, and only its exit reads as lost.
+     */
+    private fun dropped(argv: List<String>): Process {
+        val real = runLocally(argv)
+        val raw =
+            mockk<Process>(relaxed = true) {
+                every { inputStream } returns real.inputStream
+                every { errorStream } returns real.errorStream
+                every { outputStream } returns real.outputStream
+                every { waitFor(any<Long>(), any<TimeUnit>()) } answers { real.waitFor(firstArg(), secondArg()) }
+                every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+            }
+        return ObservedExecProcess(raw, ExecEndingProbe())
+    }
+
+    /** An upload whose channel died while the tar was still streaming: the write fails, the exit reads as lost. */
+    private fun midWriteDrop(): Process =
+        ObservedExecProcess(
+            mockk(relaxed = true) {
+                every { inputStream } returns ByteArrayInputStream(ByteArray(0))
+                every { errorStream } returns ByteArrayInputStream(ByteArray(0))
+                every { outputStream } returns
+                    object : java.io.OutputStream() {
+                        override fun write(b: Int) = throw java.io.IOException("exec channel closed")
+                    }
+                every { waitFor(any<Long>(), any<TimeUnit>()) } returns true
+                every { exitValue() } returns EXEC_NO_EXIT_STATUS_SENTINEL
+                every { destroyForcibly() } returns this
+            },
+            ExecEndingProbe(),
+        )
+
+    private fun sink() = ExecLossSink { losses += it }
 
     private fun assertNoEnvValueIn(execs: List<List<String>>) {
         val encoded = URLEncoder.encode(SECRET, StandardCharsets.UTF_8)

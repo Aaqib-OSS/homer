@@ -3,6 +3,9 @@ package homer.app.fixtures
 import homer.app.apiJson
 import homer.app.buildBearerProvider
 import homer.app.configureStatusPages
+import homer.app.executors.ProcessExecutor
+import homer.app.executors.ProcessFactory
+import homer.app.infra.TelemetryService
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.Server
@@ -13,11 +16,16 @@ import homer.app.routes.RunRouteDeps
 import homer.app.routes.apiV1Routes
 import homer.app.routes.callbackDeps
 import homer.app.routes.callbackRoutes
+import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
+import homer.app.services.CooldownGate
 import homer.app.services.CostMeter
-import homer.app.services.DispatchService
+import homer.app.services.DispatchRecordService
+import homer.app.services.MaintenanceModeService
 import homer.app.services.ProcessManager
 import homer.app.services.QuestionsService
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
@@ -51,7 +59,7 @@ internal fun ApplicationTestBuilder.mountApiV1Routes(stubDeps: ApiDeps.() -> Uni
             every { authorizer } returns Authorizer(emptyMap(), emptyMap(), enabled = false)
             // The questions list masks through this service; a bare relaxed mock would blank every answer.
             // Tests of masking stub a real one.
-            every { dispatchService } returns passthroughDispatchService()
+            every { dispatchRecordService } returns passthroughDispatchRecordService()
             stubDeps()
         }
     application {
@@ -75,7 +83,7 @@ internal fun ApplicationTestBuilder.mountCallbackRoutes(stubDeps: ApiDeps.() -> 
     val deps =
         mockk<ApiDeps>(relaxed = true) {
             // The answer poll masks through this service; a bare relaxed mock would blank every answer.
-            every { dispatchService } returns passthroughDispatchService()
+            every { dispatchRecordService } returns passthroughDispatchRecordService()
             stubDeps()
         }
     application {
@@ -89,11 +97,11 @@ internal fun ApplicationTestBuilder.mountCallbackRoutes(stubDeps: ApiDeps.() -> 
 }
 
 /**
- * A [DispatchService] whose answer masking is the identity: the question's own answer, what a plain
+ * A [DispatchRecordService] whose answer masking is the identity: the question's own answer, what a plain
  * question is served with. Route tests that do not exercise dispatch masking stub the service this way
  * instead of building a real one.
  */
-internal fun passthroughDispatchService(): DispatchService =
+internal fun passthroughDispatchRecordService(): DispatchRecordService =
     mockk(relaxed = true) {
         coEvery { maskedAnswer(any<QuestionsService.Question>()) } answers { firstArg<QuestionsService.Question>().answer }
         every { maskedAnswer(any<QuestionsService.Question>(), any()) } answers { firstArg<QuestionsService.Question>().answer }
@@ -161,7 +169,6 @@ internal fun Application.installGrantsApp(
 internal fun replayRouteDeps(
     directStart: DirectStartDeps,
     processManager: ProcessManager = mockk(relaxed = true),
-    costMeter: CostMeter = mockk(relaxed = true),
     authorizer: Authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false),
 ): RunRouteDeps =
     RunRouteDeps(
@@ -169,7 +176,28 @@ internal fun replayRouteDeps(
         processManager = processManager,
         agentsService = mockk(relaxed = true),
         langGraphRunStatusService = mockk(relaxed = true),
-        agentRunStarter = mockk(relaxed = true),
-        costMeter = costMeter,
+        agentRunStarter = directStart.agentRunStarter,
         directStart = directStart,
+    )
+
+/**
+ * The [AgentRunStarter] a route test drives: the real preflight and start sequence over [processFactory] and
+ * [processExecutor], with the gates the test does not exercise left as relaxed mocks.
+ */
+internal fun routeAgentRunStarter(
+    processFactory: ProcessFactory,
+    processExecutor: ProcessExecutor,
+    telemetryService: TelemetryService,
+    costMeter: CostMeter = mockk(relaxed = true),
+    cooldownGate: CooldownGate = mockk(relaxed = true),
+    maintenanceGate: MaintenanceModeService = mockk(relaxed = true),
+    maxInvocationDepth: Int = 5,
+): AgentRunStarter =
+    AgentRunStarter(
+        serverId = "test-server",
+        processExecutor = processExecutor,
+        processFactory = processFactory,
+        telemetryService = telemetryService,
+        preflight = RunPreflight(maxInvocationDepth = maxInvocationDepth, costMeter = costMeter, cooldownGate = cooldownGate),
+        admission = StartAdmission(maintenanceGate = maintenanceGate, processReads = mockk(relaxed = true)),
     )

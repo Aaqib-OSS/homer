@@ -70,7 +70,7 @@ the field table and misses that the flag covers dispatches loses nothing: the
 
 One internal helper (`inheritedOriginInputs`) computes what a fire inherits, and
 both fire paths (`ContinuationFireService`, `DispatchService`) and both
-registration paths (`ContinuationService.validate`, `DispatchService.create`)
+registration paths (`ContinuationService.validate`, `DispatchRecordService.create`)
 use it. It reads the origin run's row through the suspend supplier the caller
 passes — a read the fire paths defer until the flag and same-agent gates pass,
 so a flag-off fire reads no row, while the registration paths pass an

@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.exceptions.ConfigurationException
+import homer.app.infra.SysEnvResolver
 import homer.app.models.Action
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import ch.qos.logback.classic.Logger as LogbackLogger
 
@@ -56,6 +58,32 @@ class StartupValidationWiringTest {
         langfuse = langfuse,
         openTelemetryExport = openTelemetryExport,
         runners = runners,
+    )
+
+    /** A combined bearer + HMAC config whose keys are timestamp-bound, so only the strength check can warn. */
+    private fun operatorSecretsConfig(
+        bearerToken: String,
+        hmacSecret: String,
+    ) = config(
+        apiAuth =
+            AuthConfig.Combined(
+                schemes =
+                    listOf(
+                        AuthConfig.Bearer(tokens = mapOf("ops" to TokenConfig(token = bearerToken, role = "admin"))),
+                        AuthConfig.Hmac(
+                            keys =
+                                mapOf(
+                                    "hook" to
+                                        HmacKeyConfig(
+                                            secret = hmacSecret,
+                                            role = "admin",
+                                            payloadTemplate = "{{timestamp}}.{{method}}.{{path}}.{{body}}",
+                                            timestampHeader = "X-Homer-Timestamp",
+                                        ),
+                                ),
+                        ),
+                    ),
+            ),
     )
 
     /** Boots [cfg] through the real startup path and returns the refusal the boot threw. */
@@ -220,6 +248,133 @@ class StartupValidationWiringTest {
         } finally {
             appLogger.detachAppender(appender)
         }
+    }
+
+    @Test
+    fun `a short bearer token and HMAC secret warn at startup but still boot`() {
+        val bearerValue = "short-bearer"
+        val hmacValue = "short-hmac"
+        val appLogger = LoggerFactory.getLogger("homer.app.Application") as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        appLogger.addAppender(appender)
+        try {
+            testApplication {
+                application { configureServer(operatorSecretsConfig(bearerValue, hmacValue)) }
+                startApplication()
+            }
+
+            val warnings =
+                appender.list
+                    .filter { it.level == Level.WARN }
+                    .map { it.formattedMessage }
+            assertTrue(warnings.any { it.contains("ops") && it.contains("32") }, "got $warnings")
+            assertTrue(warnings.any { it.contains("hook") && it.contains("32") }, "got $warnings")
+            assertTrue(
+                warnings.none { it.contains(bearerValue) || it.contains(hmacValue) },
+                "a secret value must never be logged; got $warnings",
+            )
+        } finally {
+            appLogger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `32-character bearer token and HMAC secret boot without a strength warning`() {
+        val appLogger = LoggerFactory.getLogger("homer.app.Application") as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        appLogger.addAppender(appender)
+        try {
+            testApplication {
+                application { configureServer(operatorSecretsConfig("a".repeat(32), "b".repeat(32))) }
+                startApplication()
+            }
+
+            val warnings =
+                appender.list
+                    .filter { it.level == Level.WARN }
+                    .map { it.formattedMessage }
+            assertTrue(warnings.none { it.contains("ops") || it.contains("hook") }, "got $warnings")
+        } finally {
+            appLogger.detachAppender(appender)
+        }
+    }
+
+    @TempDir
+    lateinit var configDir: File
+
+    /**
+     * Boots a config file whose bearer token and HMAC secret are `@SYSENV`-backed through the real startup
+     * path (`loadStartupConfig`'s resolution, then `configureServer`), returning the captured WARN messages.
+     * The placeholder is itself under the threshold, so a check on the raw config would warn on every env-backed secret.
+     */
+    private fun sysEnvSecretWarnings(
+        bearerEnvValue: String,
+        hmacEnvValue: String,
+    ): List<String> {
+        val configFile = File(configDir, "config.json")
+        configFile.writeText(
+            """
+            {
+              "agentsSearchPath": "${agentsDir.absolutePath}",
+              "workspaceRootPath": "${workspaceDir.absolutePath}",
+              "databasePath": "${File(workspaceDir, "homer.db").absolutePath}",
+              "server": {
+                "apiAuth": {
+                  "type": "combined",
+                  "schemes": [
+                    {"type": "bearer", "tokens": {"ops": {"token": "@SYSENV:HOMER_TEST_OPS_TOKEN", "role": "admin"}}},
+                    {"type": "hmac", "keys": {"hook": {"secret": "@SYSENV:HOMER_TEST_HMAC_SECRET", "role": "admin",
+                      "payloadTemplate": "{{timestamp}}.{{method}}.{{path}}.{{body}}", "timestampHeader": "X-Homer-Timestamp"}}}
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val configPath = configFile.absolutePath
+        val resolver =
+            SysEnvResolver { name ->
+                when (name) {
+                    "HOMER_TEST_OPS_TOKEN" -> bearerEnvValue
+                    "HOMER_TEST_HMAC_SECRET" -> hmacEnvValue
+                    else -> null
+                }
+            }
+        val resolved = assertNotNull(loadStartupConfig(arrayOf(configPath), resolver, hardenJvm = {}))
+        val appLogger = LoggerFactory.getLogger("homer.app.Application") as LogbackLogger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        appLogger.addAppender(appender)
+        try {
+            testApplication {
+                application { configureServer(resolved) }
+                startApplication()
+            }
+            return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        } finally {
+            appLogger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `a short SYSENV-resolved operator secret warns through the real startup path`() {
+        val bearerValue = "short-bearer"
+        val hmacValue = "short-hmac"
+
+        val warnings = sysEnvSecretWarnings(bearerValue, hmacValue)
+
+        assertTrue(warnings.any { it.contains("ops") && it.contains("32") }, "got $warnings")
+        assertTrue(warnings.any { it.contains("hook") && it.contains("32") }, "got $warnings")
+        assertTrue(
+            warnings.none { it.contains(bearerValue) || it.contains(hmacValue) },
+            "a secret value must never be logged; got $warnings",
+        )
+    }
+
+    @Test
+    fun `a 32-character SYSENV-resolved operator secret does not warn`() {
+        val warnings = sysEnvSecretWarnings("c".repeat(32), "d".repeat(32))
+
+        assertTrue(warnings.none { it.contains("ops") || it.contains("hook") }, "got $warnings")
     }
 
     @Test

@@ -19,43 +19,49 @@ internal object ArtifactRetention {
         val truncated: Boolean,
     )
 
+    /** What a prune retains: the `workspace.retain.artifacts` globs, their byte budget and the walk cap. */
+    data class RetentionPolicy(
+        val globs: List<String>,
+        val maxBytes: Long,
+        val maxWalkEntries: Int = MAX_PRUNE_WALK_ENTRIES,
+    )
+
     fun prune(
         workspaceRoot: Path,
         artifactsDir: Path,
-        globs: List<String>,
-        maxBytes: Long,
-        maxWalkEntries: Int = MAX_PRUNE_WALK_ENTRIES,
+        policy: RetentionPolicy,
         beforeDeleteWalk: () -> Unit = {},
+        onAncestorFailure: (rootRelativePath: String, failure: Throwable) -> Unit = { _, _ -> },
     ): PruneResult {
         // Normalize first: a redundant segment would defeat the fileName comparison in deleteSiblings.
         val dir = artifactsDir.normalize()
         val projectRoot = dir.parent ?: return PruneResult(0, false)
         PathSafety.assertContained(workspaceRoot, projectRoot)
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-            PathSafety.deleteContainedRecursively(workspaceRoot, projectRoot)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, false)
         }
         // The walk over agent-written structure is bounded and counts directories too (ADR-0047 rule 4).
         val entries =
             Files.walk(dir).use { stream ->
-                stream.limit(maxWalkEntries + 1L).toList()
+                stream.limit(policy.maxWalkEntries + 1L).toList()
             }
-        if (entries.size > maxWalkEntries) {
+        if (entries.size > policy.maxWalkEntries) {
             // Fail closed: retain nothing and flag the truncation (ADR-0053).
-            PathSafety.deleteContainedRecursively(workspaceRoot, projectRoot)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, true)
         }
         // NOFOLLOW and regular files only: a symlink must not pull a host file into the set (ADR-0053).
         val candidates = entries.filter { it.isRegularFile(LinkOption.NOFOLLOW_LINKS) }
-        val (kept, truncated) = fitWithin(matchedFiles(dir, candidates, globs), maxBytes)
+        val (kept, truncated) = fitWithin(matchedFiles(dir, candidates, policy.globs), policy.maxBytes)
         if (kept.isEmpty()) {
-            PathSafety.deleteContainedRecursively(workspaceRoot, projectRoot)
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, truncated)
         }
         deleteSiblings(workspaceRoot, projectRoot, dir)
         beforeDeleteWalk()
-        if (!deleteUnkept(dir, kept, maxWalkEntries)) {
-            PathSafety.deleteContainedRecursively(workspaceRoot, projectRoot)
+        if (!deleteUnkept(dir, kept, policy.maxWalkEntries)) {
+            PathSafety.deleteProjectRootContained(workspaceRoot, projectRoot, onAncestorFailure)
             return PruneResult(0, true)
         }
         return PruneResult(kept.size, truncated)

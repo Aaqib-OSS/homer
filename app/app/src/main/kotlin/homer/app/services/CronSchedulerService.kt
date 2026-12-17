@@ -22,15 +22,23 @@ import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 
+/** The scheduler's injectable knobs: the scope its tick loop runs on, and the clock it reads. */
+internal data class CronSchedulerTuning(
+    val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    val now: () -> ZonedDateTime = { ZonedDateTime.now(ZoneOffset.UTC) },
+)
+
 internal class CronSchedulerService(
     private val agentsService: AgentsService,
     private val agentRunStarter: AgentRunStarter,
     private val agentInputResolver: AgentInputResolver,
     private val maintenanceMode: MaintenanceModeService,
     private val logger: Logger,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
-    private val now: () -> ZonedDateTime = { ZonedDateTime.now(ZoneOffset.UTC) },
+    tuning: CronSchedulerTuning = CronSchedulerTuning(),
 ) {
+    private val scope = tuning.scope
+    private val now = tuning.now
+
     private data class RunInfo(
         val processId: Int,
         val runAt: Long,

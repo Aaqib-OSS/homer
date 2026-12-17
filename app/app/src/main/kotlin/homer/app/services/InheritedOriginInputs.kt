@@ -16,25 +16,35 @@ internal data class InheritedOriginInputs(
 }
 
 /**
+ * The run a fire inherits from: its id, agent, owner, and the row read lazily, so a gate that refuses
+ * first never reads it. See ADR-0101.
+ */
+internal data class OriginRun(
+    val id: Int,
+    val agentName: String,
+    val owner: String?,
+    val info: suspend () -> ProcessInfo?,
+)
+
+/**
  * The origin run's inputs a fire to [target] inherits, or NONE. Fails closed to NONE unless [target] opts
- * in (`continuation.inheritInputs`), is [originAgentName], and [origin]'s owner is [originOwner]. See ADR-0101.
+ * in (`continuation.inheritInputs`), is [OriginRun.agentName], and [OriginRun.info]'s owner is
+ * [OriginRun.owner]. See ADR-0101.
  */
 internal suspend fun inheritedOriginInputs(
-    origin: suspend () -> ProcessInfo?,
-    originAgentName: String,
-    originOwner: String?,
+    origin: OriginRun,
     target: Agent,
     label: String,
     logger: Logger,
 ): InheritedOriginInputs {
     if (target.continuation?.inheritInputs != true) return InheritedOriginInputs.NONE
-    if (originAgentName != target.name) return InheritedOriginInputs.NONE
-    val originInfo = origin()
+    if (origin.agentName != target.name) return InheritedOriginInputs.NONE
+    val originInfo = origin.info()
     if (originInfo == null) {
         logger.warn("$label to agent '{}': origin run row is gone, inheriting no inputs", target.name)
         return InheritedOriginInputs.NONE
     }
-    if (originInfo.owner != originOwner) {
+    if (originInfo.owner != origin.owner) {
         logger.warn(
             "$label to agent '{}': origin run {} belongs to another owner, inheriting no inputs",
             target.name,

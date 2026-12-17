@@ -16,6 +16,9 @@ class WhenEvaluator(
     private val shell: ShellExecutor,
     private val artifactsDir: Path,
     private val fileOperations: FileOperations,
+    // The predicate runs on the same exec channel as the command, so a loss there reaches the
+    // caller's sink too; the default keeps every caller that cannot lose a channel unchanged (ADR-0103).
+    private val execLoss: ExecLossSink = ExecLossSink.NONE,
 ) {
     sealed class Result {
         data object Run : Result()
@@ -49,7 +52,7 @@ class WhenEvaluator(
                 try {
                     shell.cmd(
                         ExecRequest(command = listOf("bash", "-c", expr), timeout = EVAL_TIMEOUT, env = env),
-                        ExecOutput(stdOut = outPath, stdErr = errPath),
+                        ExecOutput(stdOut = outPath, stdErr = errPath, execLoss = execLoss),
                     )
                 } catch (e: CancellationException) {
                     // Executors signal their own timeout with this class; a still-active caller

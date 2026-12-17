@@ -19,7 +19,7 @@ COPY app/e2e/build.gradle.kts ./e2e/build.gradle.kts
 COPY --from=gradle-home / /root/.gradle/
 
 # Empty dirs stand in for the other projects and :e2e has no sources yet: this caches deps.
-RUN mkdir -p app agentdebug homer-runner architecture && \
+RUN mkdir -p app agentdebug homer-runner runner-protocol architecture && \
     ./gradlew :e2e:dependencies :e2e:testClasses --no-daemon
 
 COPY app/e2e ./e2e

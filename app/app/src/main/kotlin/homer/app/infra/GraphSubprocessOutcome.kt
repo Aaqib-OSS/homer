@@ -48,21 +48,29 @@ internal sealed interface GraphSubprocessOutcome {
     ) : GraphSubprocessOutcome
 }
 
+/** The `<python> -m homer_langgraph [args]` invocation one bounded subprocess runs, with the agent env. */
+internal data class GraphCommand(
+    val python: String,
+    val args: List<String>,
+    val env: Map<String, String>,
+) {
+    // The agent env can hold secrets; only its names belong in a log or failure (ADR-0047 rule 7).
+    override fun toString(): String = "GraphCommand(python=$python, args=$args, env=${env.keys})"
+}
+
 /**
- * Runs `<python> -m homer_langgraph [args]` with [graphSubprocessEnv], holding at most the two stream caps
- * in memory. Stdout past its cap kills the process group; stderr past its cap is discarded. CWE-770, ADR-0073.
+ * Runs [command] with [graphSubprocessEnv], holding at most the two stream caps in memory. Stdout past its
+ * cap kills the process group; stderr past its cap is discarded. CWE-770, ADR-0073.
  */
 @Suppress("SuspendFunSwallowedCancellation") // reaps the child (NonCancellable) and rethrows
 internal suspend fun runBoundedGraphSubprocess(
-    python: String,
-    args: List<String>,
-    env: Map<String, String>,
+    command: GraphCommand,
     timeout: Duration,
     serverEnv: Map<String, String> = System.getenv(),
     startProcess: (ProcessBuilder) -> java.lang.Process = { it.start() },
 ): GraphSubprocessOutcome =
     withContext(Dispatchers.IO) {
-        val builder = graphProcessBuilder(python, args, graphSubprocessEnv(serverEnv, env))
+        val builder = graphProcessBuilder(command.python, command.args, graphSubprocessEnv(serverEnv, command.env))
         val process =
             try {
                 startProcess(builder)

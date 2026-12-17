@@ -1,15 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import fc from 'fast-check';
-import {
-  useLlmEventStream,
-  clipLlmEvent,
-  boundedStringSize,
-  walkedStringSize,
-  MAX_LLM_EVENTS,
-  MAX_LLM_EVENT_CHARS,
-  MAX_LLM_BUFFER_CHARS,
-} from './streams';
+import { useLlmEventStream, MAX_LLM_EVENTS, MAX_LLM_EVENT_CHARS, MAX_LLM_BUFFER_CHARS } from './streams';
+import { clipLlmEvent, boundedStringSize, walkedStringSize } from './llm-clip';
 import type { LlmEvent } from '@/types/homer';
 
 interface CapturedHandlers {

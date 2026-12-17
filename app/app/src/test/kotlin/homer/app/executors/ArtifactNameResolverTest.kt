@@ -3,7 +3,6 @@ package homer.app.executors
 import homer.app.EnvConstants
 import homer.app.exceptions.CommandExecutionException
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.SecretRedactor
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -25,7 +24,6 @@ class ArtifactNameResolverTest {
         cmdIndex: Int = 3,
         env: Map<String, String> = emptyMap(),
         secretEnvNames: Set<String> = emptySet(),
-        secretRedactor: SecretRedactor = SecretRedactor.NONE,
     ): ArtifactNameResolver =
         ArtifactNameResolver(
             template = template,
@@ -33,8 +31,7 @@ class ArtifactNameResolverTest {
             artifactsDir = artifactsDir,
             cmdIndex = cmdIndex,
             envProvider = { env },
-            secretEnvNames = secretEnvNames,
-            secretRedactor = secretRedactor,
+            secrets = ArtifactStemSecrets.of(env, secretEnvNames),
         )
 
     @Test
@@ -166,19 +163,28 @@ class ArtifactNameResolverTest {
     fun `rendered stem embedding a derived secret value fails closed`(
         @TempDir artifactsDir: Path,
     ) {
-        // STEM_VAR is not secret-classified, but a resultEnvParam capture copied a secret into it: the run's
-        // SecretRedactor must still reject a stem that passes the charset check.
-        val redactor = SecretRedactor.from(mapOf("REAL_SECRET" to "s3cr3t-value"), setOf("REAL_SECRET"))
+        // STEM_VAR is not secret-classified, but a resultEnvParam capture copied REAL_SECRET's value into it: the
+        // stem screen must still reject a stem that passes the charset check.
         val r =
             resolver(
                 "{{STEM_VAR}}",
                 artifactsDir,
-                env = mapOf("STEM_VAR" to "s3cr3t-value"),
-                secretRedactor = redactor,
+                env = mapOf("STEM_VAR" to "s3cr3t-value", "REAL_SECRET" to "s3cr3t-value"),
+                secretEnvNames = setOf("REAL_SECRET"),
             )
         val ex = assertThrows<CommandExecutionException> { r.stdOut(0) }
         assertFalse(ex.message!!.contains("s3cr3t-value"), "message must not leak the secret value: ${ex.message}")
         // Layer 2 (value screen) gets its own message, distinct from layer 1's.
         assertEquals(true, ex.message!!.contains("rendered a name matching a secret value"))
+    }
+
+    // ========== ArtifactStemSecrets ==========
+
+    @Test
+    fun `secrets built from no names behave like none`() {
+        val secrets = ArtifactStemSecrets.of(emptyMap(), emptySet())
+
+        assertEquals(mapOf("A" to "1"), secrets.withoutSecretNames(mapOf("A" to "1")))
+        assertFalse(secrets.embedsSecret("release-build"))
     }
 }

@@ -71,7 +71,7 @@ class KubernetesRunnerTest {
             stubCreatePod(api)
             stubPodStatus(api, readyPod())
 
-            val runner = KubernetesRunner("k8s-dev", config, api, execClient, clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config, api, execClient, nowMs = { 0L })
             val session = runner.openSession(params)
 
             assertTrue(session is KubernetesRunnerSession)
@@ -88,7 +88,7 @@ class KubernetesRunnerTest {
                     execs++
                     mockk(relaxed = true)
                 }
-            val runner = KubernetesRunner("k8s-dev", config, api, execClient, clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config, api, execClient, nowMs = { 0L })
             val bad = params.copy(env = mapOf("OK" to "1", "spring.profiles.active" to "s3cr3t-Ab9-env-value"))
 
             val error = assertThrows<IllegalArgumentException> { runner.openSession(bad) }
@@ -109,7 +109,7 @@ class KubernetesRunnerTest {
                     execs++
                     mockk(relaxed = true)
                 }
-            val runner = KubernetesRunner("k8s-dev", config, api, execClient, clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config, api, execClient, nowMs = { 0L })
 
             val error =
                 assertThrows<IllegalArgumentException> {
@@ -130,7 +130,7 @@ class KubernetesRunnerTest {
             stubPodStatus(api, readyPod())
 
             val runnerCfg = config.copy(homerApiUrl = "http://homer.svc:8080", env = mapOf("MY_RUNNER_VAR" to "from-runner"))
-            val runner = KubernetesRunner("k8s-dev", runnerCfg, api, execClient, clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", runnerCfg, api, execClient, nowMs = { 0L })
 
             val session = runner.openSession(params)
 
@@ -148,7 +148,7 @@ class KubernetesRunnerTest {
     fun `kubernetes runner reports isRemote and exposes its configured env`() {
         val api = mockk<CoreV1Api>(relaxed = true)
         val runnerCfg = config.copy(env = mapOf("MY_RUNNER_VAR" to "from-runner"))
-        val runner = KubernetesRunner("k8s-dev", runnerCfg, api, dummyExecClient())
+        val runner = kubernetesRunner("k8s-dev", runnerCfg, api, dummyExecClient())
 
         assertTrue(runner.isRemote, "kubernetes runner must be remote")
         assertEquals("from-runner", runner.runnerEnv["MY_RUNNER_VAR"])
@@ -166,7 +166,7 @@ class KubernetesRunnerTest {
             stubPodStatus(api, readyPod())
             stubEvents(api, emptyList())
 
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 0L })
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
             assertTrue(thrown.message!!.contains("conflict") || thrown.message!!.contains("PodCreateFailed"))
@@ -181,7 +181,7 @@ class KubernetesRunnerTest {
             stubEvents(api, listOf("Warning/Failed: init-setup exited 1"))
             stubDeletePod(api)
 
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 0L })
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
             assertTrue(thrown.events.isNotEmpty(), "expected events but got: ${thrown.events}")
@@ -204,7 +204,7 @@ class KubernetesRunnerTest {
                     val next = update(captured.lastOrNull())
                     captured.add(next)
                 }
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 1_000L }, stateSink = sink)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 1_000L }, stateSink = sink)
 
             runner.openSession(params)
 
@@ -224,7 +224,7 @@ class KubernetesRunnerTest {
             stubCreatePod(api)
             stubPodStatus(api, readyPod())
             val stopping = config.copy(maxRunSeconds = 60, gracefulStopSeconds = 5)
-            val runner = KubernetesRunner("k8s-dev", stopping, api, dummyExecClient(), clock = { 1_000L })
+            val runner = kubernetesRunner("k8s-dev", stopping, api, dummyExecClient(), nowMs = { 1_000L })
 
             // The pod reports no `startTime`, so the deadline falls back to the stamp Homer read
             // when it created the pod (ADR-0108).
@@ -238,7 +238,7 @@ class KubernetesRunnerTest {
             stubCreatePod(api)
             stubPodStatus(api, readyPod())
             val runner =
-                KubernetesRunner("k8s-dev", config.copy(maxRunSeconds = 60), api, dummyExecClient(), clock = { 1_000L })
+                kubernetesRunner("k8s-dev", config.copy(maxRunSeconds = 60), api, dummyExecClient(), nowMs = { 1_000L })
 
             assertNull(runner.openSession(params).runDeadline)
         }
@@ -258,7 +258,7 @@ class KubernetesRunnerTest {
                     val next = update(captured.lastOrNull())
                     captured.add(next)
                 }
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 2_000L }, stateSink = sink)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 2_000L }, stateSink = sink)
 
             assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -280,7 +280,7 @@ class KubernetesRunnerTest {
             // A sink that never hands back the stored state, as when the process row is gone.
             val captured = mutableListOf<RunnerState>()
             val sink = RunnerStateSink { _, update -> captured.add(update(null)) }
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 3_000L }, stateSink = sink)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 3_000L }, stateSink = sink)
 
             runner.openSession(params)
 
@@ -303,7 +303,7 @@ class KubernetesRunnerTest {
 
             val captured = mutableListOf<RunnerState>()
             val sink = RunnerStateSink { _, update -> captured.add(update(null)) }
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 4_000L }, stateSink = sink)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 4_000L }, stateSink = sink)
 
             assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -325,12 +325,12 @@ class KubernetesRunnerTest {
 
             var now = 0L
             val runner =
-                KubernetesRunner(
+                kubernetesRunner(
                     alias = "k8s-dev",
                     config = config,
                     api = api,
                     execClient = dummyExecClient(),
-                    clock = { now.also { now += 600 } },
+                    nowMs = { now.also { now += 600 } },
                 )
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
@@ -347,12 +347,12 @@ class KubernetesRunnerTest {
             val (tracer, span) = mockTracer()
 
             val runner =
-                KubernetesRunner(
+                kubernetesRunner(
                     alias = "k8s-dev",
                     config = config,
                     api = api,
                     execClient = dummyExecClient(),
-                    clock = { 0L },
+                    nowMs = { 0L },
                     tracer = tracer,
                 )
 
@@ -374,14 +374,14 @@ class KubernetesRunnerTest {
 
             val reads = mutableListOf<Long>()
             var now = 1_000L
-            val clock = {
+            val nowMs = {
                 now.also {
                     reads.add(it)
                     now += 1_000
                 }
             }
             val (tracer, span) = mockTracer()
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = clock, tracer = tracer)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = nowMs, tracer = tracer)
 
             runner.openSession(params)
 
@@ -405,12 +405,12 @@ class KubernetesRunnerTest {
             val (tracer, span) = mockTracer()
 
             val runner =
-                KubernetesRunner(
+                kubernetesRunner(
                     alias = "k8s-dev",
                     config = config,
                     api = api,
                     execClient = dummyExecClient(),
-                    clock = { 0L },
+                    nowMs = { 0L },
                     tracer = tracer,
                 )
 
@@ -439,7 +439,7 @@ class KubernetesRunnerTest {
                     val next = update(captured.lastOrNull())
                     captured.add(next)
                 }
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 0L }, stateSink = sink)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 0L }, stateSink = sink)
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -464,7 +464,7 @@ class KubernetesRunnerTest {
             every { api.patchNamespacedPod(any(), any(), any()) } returns patchReq
 
             val runner =
-                KubernetesRunner("k8s-dev", config.copy(keepPodOnFailure = true), api, dummyExecClient(), clock = { 0L })
+                kubernetesRunner("k8s-dev", config.copy(keepPodOnFailure = true), api, dummyExecClient(), nowMs = { 0L })
 
             assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -484,12 +484,12 @@ class KubernetesRunnerTest {
 
             var now = 0L
             val runner =
-                KubernetesRunner(
+                kubernetesRunner(
                     alias = "k8s-dev",
                     config = config.copy(keepPodOnFailure = true),
                     api = api,
                     execClient = dummyExecClient(),
-                    clock = { now.also { now += 600 } },
+                    nowMs = { now.also { now += 600 } },
                 )
 
             assertThrows<PodStartupException> { runner.openSession(params) }
@@ -522,7 +522,7 @@ class KubernetesRunnerTest {
         val captured = mutableListOf<RunnerState>()
         val sink = RunnerStateSink { _, update -> captured.add(update(captured.lastOrNull())) }
         val runner =
-            KubernetesRunner("k8s-dev", config.copy(maxRunSeconds = 60), api, { _, _, _, _ -> exec }, clock = { 5_000L }, stateSink = sink)
+            kubernetesRunner("k8s-dev", config.copy(maxRunSeconds = 60), api, { _, _, _, _ -> exec }, nowMs = { 5_000L }, stateSink = sink)
         val session = runner.openSession(params)
         stopped = true
 
@@ -558,7 +558,7 @@ class KubernetesRunnerTest {
             }
         val captured = mutableListOf<RunnerState>()
         val sink = RunnerStateSink { _, update -> captured.add(update(captured.lastOrNull())) }
-        val runner = KubernetesRunner("k8s-dev", config, api, { _, _, _, _ -> exec }, clock = { 5_000L }, stateSink = sink)
+        val runner = kubernetesRunner("k8s-dev", config, api, { _, _, _, _ -> exec }, nowMs = { 5_000L }, stateSink = sink)
         val session = runner.openSession(params)
 
         val e =
@@ -576,6 +576,49 @@ class KubernetesRunnerTest {
     }
 
     @Test
+    fun `retryUnstartedExec reaches the shell, so a channel lost before the claim was taken re-runs the command`(
+        @org.junit.jupiter.api.io.TempDir tmp: java.nio.file.Path,
+    ) = runTest {
+        val api = mockk<CoreV1Api>(relaxed = true)
+        stubCreatePod(api)
+        stubEvents(api, emptyList())
+        stubPodStatus(api, readyPod())
+        val commands = mutableListOf<List<String>>()
+        var kills = 0
+        val exec =
+            KubernetesExecClient { _, _, argv, _ ->
+                when {
+                    argv.getOrNull(2) == PodProcessControl.CLAIM_CHECK -> {
+                        exitingProcess(PodProcessControl.CLAIM_UNTAKEN)
+                    }
+
+                    argv == listOf("sh", "-c", "kill -KILL -1") -> {
+                        kills++
+                        exitingProcess(0)
+                    }
+
+                    else -> {
+                        commands += argv
+                        exitingProcess(if (commands.size == 1) EXEC_NO_EXIT_STATUS_SENTINEL else 0)
+                    }
+                }
+            }
+        val runner = kubernetesRunner("k8s-dev", config.copy(retryUnstartedExec = true), api, exec, nowMs = { 5_000L })
+        val session = runner.openSession(params)
+
+        val result =
+            session.shell.cmd(
+                ExecRequest(command = listOf("sleep"), timeout = kotlin.time.Duration.parse("10s")),
+                ExecOutput(stdOut = tmp.resolve("o"), stdErr = tmp.resolve("e")),
+            )
+
+        assertEquals(0, result.exitCode)
+        assertEquals(2, commands.size, "the command was re-run once: $commands")
+        assertNotEquals(commands[0][3], commands[1][3], "the re-exec takes a fresh claim: $commands")
+        assertEquals(0, kills, "nothing ran, so the pod-wide kill must not run")
+    }
+
+    @Test
     fun `a pod stopped mid-run dates the terminated state from the session open time`(
         @org.junit.jupiter.api.io.TempDir tmp: java.nio.file.Path,
     ) = runTest {
@@ -590,7 +633,7 @@ class KubernetesRunnerTest {
         every { api.readNamespacedPodStatus(any(), any()) } returns req
         val reads = mutableListOf<Long>()
         var now = 10_000L
-        val clock = {
+        val nowMs = {
             now.also {
                 reads.add(it)
                 now += 5_000
@@ -601,12 +644,12 @@ class KubernetesRunnerTest {
         // session's open time, not from the provisioning conversion the READY state was written with.
         val sink = RunnerStateSink { _, update -> captured.add(update(null)) }
         val runner =
-            KubernetesRunner(
+            kubernetesRunner(
                 "k8s-dev",
                 config.copy(maxRunSeconds = 60),
                 api,
                 { _, _, _, _ -> exitingProcess(137) },
-                clock = clock,
+                nowMs = nowMs,
                 stateSink = sink,
             )
         val session = runner.openSession(params)
@@ -644,7 +687,7 @@ class KubernetesRunnerTest {
         val exec = KubernetesExecClient { _, pod, _, _ -> execPods.add(pod).let { exitingProcess(0) } }
         val captured = mutableListOf<RunnerState>()
         val sink = RunnerStateSink { _, update -> captured.add(update(captured.lastOrNull())) }
-        val runner = KubernetesRunner("k8s-dev", jobConfig, api, exec, clock = { 1_000L }, stateSink = sink, batchApi = batch)
+        val runner = kubernetesRunner("k8s-dev", jobConfig, api, exec, nowMs = { 1_000L }, stateSink = sink, batchApi = batch)
 
         val session = runner.openSession(params)
 
@@ -683,7 +726,7 @@ class KubernetesRunnerTest {
             stubPodStatus(api, readyPod())
             val selector = stubJobPods(api, "homer-7-job-a1b2c")
             val batch = interceptedBatchV1Api(mutableListOf()) { 201 to createdJob(uid = "uid-2") }
-            val runner = KubernetesRunner("k8s-dev", jobConfig, api, dummyExecClient(), clock = { 0L }, batchApi = batch)
+            val runner = kubernetesRunner("k8s-dev", jobConfig, api, dummyExecClient(), nowMs = { 0L }, batchApi = batch)
 
             runner.openSession(params)
 
@@ -698,7 +741,7 @@ class KubernetesRunnerTest {
             stubPodStatus(api, readyPod())
             val seen = mutableListOf<okhttp3.Request>()
             val runner =
-                KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 0L }, batchApi = interceptedBatchV1Api(seen))
+                kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 0L }, batchApi = interceptedBatchV1Api(seen))
 
             runner.openSession(params).close()
 
@@ -713,7 +756,7 @@ class KubernetesRunnerTest {
             val batch = interceptedBatchV1Api(mutableListOf()) { 403 to """{"message":"jobs.batch is forbidden"}""" }
             val captured = mutableListOf<RunnerState>()
             val sink = RunnerStateSink { _, update -> captured.add(update(captured.lastOrNull())) }
-            val runner = KubernetesRunner("k8s-dev", jobConfig, api, dummyExecClient(), clock = { 0L }, stateSink = sink, batchApi = batch)
+            val runner = kubernetesRunner("k8s-dev", jobConfig, api, dummyExecClient(), nowMs = { 0L }, stateSink = sink, batchApi = batch)
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -728,12 +771,12 @@ class KubernetesRunnerTest {
         runTest {
             val api = mockk<CoreV1Api>(relaxed = true)
             val runner =
-                KubernetesRunner(
+                kubernetesRunner(
                     "k8s-dev",
                     jobConfig,
                     api,
                     dummyExecClient(),
-                    clock = { 0L },
+                    nowMs = { 0L },
                     batchApi = interceptedBatchV1Api(mutableListOf()),
                 )
 
@@ -754,7 +797,7 @@ class KubernetesRunnerTest {
                 }
             every { api.listNamespacedPod(any()) } returns listReq
             val batch = interceptedBatchV1Api(mutableListOf()) { 201 to createdJob(uid = "uid-3") }
-            val runner = KubernetesRunner("k8s-dev", jobConfig, api, dummyExecClient(), clock = { 0L }, batchApi = batch)
+            val runner = kubernetesRunner("k8s-dev", jobConfig, api, dummyExecClient(), nowMs = { 0L }, batchApi = batch)
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -770,12 +813,12 @@ class KubernetesRunnerTest {
             val captured = mutableListOf<RunnerState>()
             val sink = RunnerStateSink { _, update -> captured.add(update(null)) }
             val runner =
-                KubernetesRunner(
+                kubernetesRunner(
                     "k8s-dev",
                     jobConfig.copy(podStartTimeoutSeconds = 1),
                     api,
                     dummyExecClient(),
-                    clock = { 0L },
+                    nowMs = { 0L },
                     stateSink = sink,
                     batchApi = batch,
                 )
@@ -806,12 +849,12 @@ class KubernetesRunnerTest {
         // A sink that never hands back the stored state: the termination rebuilds it.
         val sink = RunnerStateSink { _, update -> captured.add(update(null)) }
         val runner =
-            KubernetesRunner(
+            kubernetesRunner(
                 "k8s-dev",
                 jobConfig.copy(maxRunSeconds = 60),
                 api,
                 { _, _, _, _ -> exitingProcess(137) },
-                clock = { 5_000L },
+                nowMs = { 5_000L },
                 stateSink = sink,
                 batchApi = batch,
             )
@@ -834,7 +877,7 @@ class KubernetesRunnerTest {
 
     @Test
     fun `Job mode requires a BatchV1Api`() {
-        val e = assertThrows<IllegalArgumentException> { KubernetesRunner("k8s-dev", jobConfig, mockk(), dummyExecClient()) }
+        val e = assertThrows<IllegalArgumentException> { kubernetesRunner("k8s-dev", jobConfig, mockk(), dummyExecClient()) }
         assertEquals("kubernetes runner 'k8s-dev': workload Job needs a BatchV1Api", e.message)
     }
 
@@ -844,7 +887,7 @@ class KubernetesRunnerTest {
             val api = interceptedCoreV1Api(mutableListOf(), timeoutOn = { true })
             val captured = mutableListOf<RunnerState>()
             val sink = RunnerStateSink { _, update -> captured.add(update(captured.lastOrNull())) }
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 0L }, stateSink = sink)
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 0L }, stateSink = sink)
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -857,7 +900,7 @@ class KubernetesRunnerTest {
     fun `a timed-out pod status read fails the startup inside the start budget`() =
         runTest {
             val api = interceptedCoreV1Api(mutableListOf(), timeoutOn = { it.url.encodedPath.endsWith("/status") })
-            val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient(), clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient(), nowMs = { 0L })
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -872,7 +915,7 @@ class KubernetesRunnerTest {
             val seen = mutableListOf<okhttp3.Request>()
             // Only the create gets an answer: every read and delete after it times out.
             val api = interceptedCoreV1Api(seen, timeoutOn = { it.method != "POST" })
-            val runner = KubernetesRunner("k8s-dev", config.copy(keepPodOnFailure = true), api, dummyExecClient(), clock = { 0L })
+            val runner = kubernetesRunner("k8s-dev", config.copy(keepPodOnFailure = true), api, dummyExecClient(), nowMs = { 0L })
 
             val thrown = assertThrows<PodStartupException> { runner.openSession(params) }
 
@@ -884,7 +927,7 @@ class KubernetesRunnerTest {
     @Test
     fun `the orphan sweep reports a timed-out pod list as an error, never as a clean scan`() {
         val api = interceptedCoreV1Api(mutableListOf(), timeoutOn = { true })
-        val runner = KubernetesRunner("k8s-dev", config, api, dummyExecClient())
+        val runner = kubernetesRunner("k8s-dev", config, api, dummyExecClient())
 
         val result = runner.sweepOrphans(activeProcessIds = emptySet())
 

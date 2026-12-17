@@ -6,7 +6,7 @@ import homer.app.exceptions.HomerException
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.BoundedJsonPath
 import homer.app.infra.BoundedRegex
-import homer.app.infra.TextCompiler
+import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.jsonPathText
 import homer.app.models.Command
 import homer.app.models.CommandResult
@@ -26,7 +26,7 @@ import kotlin.reflect.KClass
 internal class RunAgentExecutor(
     private val subRuns: SubRunStarter,
     private val agentInputResolver: AgentInputResolver,
-    private val textCompiler: TextCompiler,
+    private val textCompiler: DefaultTextCompiler,
     private val boundedJsonPath: BoundedJsonPath = BoundedJsonPath.shared,
 ) : CommandExecutor<Command.RunAgent> {
     override suspend fun execute(

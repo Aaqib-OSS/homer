@@ -95,7 +95,7 @@ class RunnerCmdExecutor(
         // ADR-0034's no transfer before checks.
         uploadExtras(command, context, session)
 
-        val failedCheck = runChecks(command, context, session, targetEnv)
+        val failedCheck = runChecks(command, context, session, targetEnv, span)
         if (failedCheck != null) return failedCheck
 
         syncToRemote(command, context, session, target.redactor)
@@ -109,7 +109,7 @@ class RunnerCmdExecutor(
                     env = targetEnv,
                     interruptGrace = context.interruptGrace,
                 ),
-                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
+                ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr, execLoss = span.execLossSink()),
             )
 
         span.setOutputValue(context, fileOperations, target.redactor)
@@ -193,12 +193,13 @@ class RunnerCmdExecutor(
         context: ExecutionContext,
         session: RunnerSession,
         targetEnv: Map<String, String>,
+        span: Span,
     ): CommandResult? {
         for (check in command.check) {
             val res =
                 session.shell.cmd(
                     ExecRequest(command = listOf(command.shell, "-c", check), timeout = CHECK_TIMEOUT, env = targetEnv),
-                    ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr),
+                    ExecOutput(stdOut = context.stdOut, stdErr = context.stdErr, execLoss = span.execLossSink()),
                 )
             if (res.exitCode != 0) {
                 logger.error(

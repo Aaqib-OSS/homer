@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-09-27
 deciders: Lukáš Vlk
-amended: 2026-10-09, 2026-10-31, 2026-11-12, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-24, 2026-12-03
+amended: 2026-10-09, 2026-10-31, 2026-11-12, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-24, 2026-12-03, 2026-12-04
 ---
 # ADR-0070: LLM harness adapter boundary and canonical event model
 
@@ -332,6 +332,31 @@ CLI quirk.
   whole (CWE-400).
 - **Telemetry.** `LlmTelemetryService` ignores the kind: the prompt already reaches Langfuse as
   `langfuse.observation.input` on the generation span, and a second attribute would duplicate it.
+
+## Amendment (2026-12-04): The console bounds the raw log tail and the artifact view
+
+The console holds two more views of attacker-controlled output that the event buffer's bounds did not
+cover: the raw `log.chunk` tail and the artifact body behind the output tabs (ADR-0047 rules 2 and 4).
+
+- **Raw log tail (CWE-400).** `useProcessLogStream` keeps at most `MAX_LOG_BUFFER_CHARS` characters, one
+  chunk at most `MAX_LOG_CHUNK_CHARS`, dropping the oldest past the cap at a line boundary — or, when the
+  only boundary is the content's end, at a whole character — and sets a `truncated` flag the view renders
+  as a "truncated — download for the full output" note. The `offset` still counts every byte, so the
+  `Last-Event-ID` resume contract is unchanged. Chunks accumulate and publish to React state once per
+  animation frame, re-tailing the buffer per frame rather than per event; a push that would overflow the
+  buffer folds and publishes synchronously instead, so the cap holds even where no frame runs (hidden
+  tab), at the cost of several publishes per frame while a stream floods.
+- **Artifact view (CWE-400).** `fetchArtifactContent` reads at most `MAX_ARTIFACT_VIEW_BYTES` of the body
+  incrementally, cancels the reader at the cap, and aborts past `ARTIFACT_VIEW_TIMEOUT_MS` with an error
+  that states the limit only. The JSON tree parses at most `MAX_TREE_VIEW_CHARS` of what the raw view
+  shows, falling back to plain text when the capped slice parses to nothing.
+- **The download stays unbounded** — the cap is a rendering bound, not a data one: `downloadArtifact`
+  streams the whole file to a blob and never passes through the view cap or the tree.
+- **Fixed, not configured.** The caps are exported constants beside the event buffer's, mirroring its
+  mechanism and comment style (CWE-400). Config-tunable caps were considered and rejected: every open tab
+  would have to fetch and re-validate the values before the first frame renders, a flooding run could
+  outgrow any default while that fetch was in flight, and no operator request to trade tab memory for
+  configuration had been observed.
 
 ## More Information
 

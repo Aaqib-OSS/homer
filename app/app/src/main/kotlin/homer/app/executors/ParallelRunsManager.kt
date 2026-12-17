@@ -20,6 +20,10 @@ fun interface LockWaitGate {
     fun enter(): LockWaitTicket
 }
 
+/**
+ * The Execution layer's parallel-run slot gate: per-agent `maxParallelRuns`, with `WAIT` bounded by
+ * `maxQueuedRuns`. A test seam, because `ProcessTest` wraps it by delegation. See ADR-0083, ADR-0104.
+ */
 interface ParallelRunsManager {
     suspend fun acquireSlot(
         agentName: String,

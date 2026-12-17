@@ -59,4 +59,39 @@ object SpanAttributes {
 
     /** Name of the Job a kubernetes session runs in Job mode, instead of [POD_NAME]. See ADR-0100. */
     const val JOB_NAME = "job.name"
+
+    /** Why a Kubernetes exec channel ended without an exit status: one of the `ExecLossKind` wire values (ADR-0103). */
+    const val EXEC_LOSS_KIND = "homer.exec.loss_kind"
+
+    /** Event written once per recorded exec loss, carrying every `homer.exec.*` field as an attribute (ADR-0103). */
+    const val EXEC_LOSS_EVENT = "homer.exec.loss"
+
+    /** The websocket close code; absent when no close frame arrived and the channel failed instead. */
+    const val EXEC_LOSS_CLOSE_CODE = "homer.exec.close_code"
+
+    /** The close frame's reason, else the websocket failure's class name. */
+    const val EXEC_LOSS_CLOSE_REASON = "homer.exec.close_reason"
+
+    /** The `v1.Status` frame the pod sent, when one arrived and parsed. */
+    const val EXEC_LOSS_STATUS = "homer.exec.status"
+
+    const val EXEC_LOSS_STATUS_REASON = "homer.exec.status_reason"
+
+    const val EXEC_LOSS_STATUS_MESSAGE = "homer.exec.status_message"
+
+    /** That frame's `details.causes`, one `reason: message` per entry, `;`-joined. */
+    const val EXEC_LOSS_STATUS_CAUSES = "homer.exec.status_causes"
+
+    /** Milliseconds from the channel opening to its end. */
+    const val EXEC_LOSS_CHANNEL_OPEN_MS = "homer.exec.channel_open_ms"
+
+    /** Bytes Homer read from the channel's stdout and stderr. */
+    const val EXEC_LOSS_STDOUT_BYTES = "homer.exec.stdout_bytes"
+
+    const val EXEC_LOSS_STDERR_BYTES = "homer.exec.stderr_bytes"
+
+    /** Whether Homer closed the channel's stdin, and milliseconds from that close to the channel's end. */
+    const val EXEC_LOSS_STDIN_CLOSED = "homer.exec.stdin_closed"
+
+    const val EXEC_LOSS_STDIN_CLOSED_BEFORE_END_MS = "homer.exec.stdin_closed_before_end_ms"
 }

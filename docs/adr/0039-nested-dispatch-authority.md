@@ -116,7 +116,7 @@ Every fire path (`RunAgent`, dispatch `fire`, continuation `fire`/`fireJoin`)
 re-checks `canDispatchHop` at the moment it actually starts the target run,
 using the row's own stored `owner`/`originAgentName`/`targetAgentName` —
 this is what makes fire-time revocation-aware (see above). Registration
-(`DispatchService.create`, `ContinuationService.create`/`createJoin`,
+(`DispatchRecordService.create`, `ContinuationService.create`/`createJoin`,
 `dispatchNow`) additionally pre-checks the same rule **before** inserting
 the row, purely so an obviously-unauthorized hop surfaces immediately as a
 ~~`403`~~ `404` (superseded by the 2026-09-23 amendment) instead of silently sitting `PENDING` until an operator answers a

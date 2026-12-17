@@ -1,5 +1,6 @@
 package homer.app.routes
 
+import homer.app.HomerHeaders
 import homer.app.apiJson
 import homer.app.configureStatusPages
 import homer.app.exceptions.CostCapExceededException
@@ -8,6 +9,7 @@ import homer.app.executors.ProcessFactory
 import homer.app.fixtures.AgentFixtures
 import homer.app.fixtures.ApiRouteTestBase
 import homer.app.fixtures.replayRouteDeps
+import homer.app.fixtures.routeAgentRunStarter
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.InputSchemaValidator
 import homer.app.models.Agent
@@ -22,6 +24,9 @@ import homer.app.models.ProcessStatus
 import homer.app.services.AgentRunStarter
 import homer.app.services.Authorizer
 import homer.app.services.CostMeter
+import homer.app.services.ProcessManager
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -34,6 +39,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -53,9 +59,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution], [handleRetry] and [handleResume]
- * — mounted on a bare route over a real [AgentRunStarter]: input resolution and schema validation,
- * the invocation-chain and lock-key headers, the cost-cap preflight and the request body limit.
+ * The run-start handlers of `RunHandlers.kt` — [handleAgentExecution] over a real [AgentRunStarter], the
+ * direct-start handlers ([handleAgentDebug], [handleRetry], [handleResume]) over [DirectStartDeps], and the
+ * parent-process header — on a bare route: input resolution, headers, cost-cap preflight and body limit.
  */
 class RunHandlersTest : ApiRouteTestBase() {
     // ========== handleAgentExecution Tests (with the retry / resume cost-cap preflight) ==========
@@ -99,11 +105,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -148,12 +160,18 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 2,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                     // Depth 2 — a five-deep spoofed chain would otherwise blow past it.
-                                    maxInvocationDepth = 2,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
                                 ),
                         )
                     }
@@ -207,11 +225,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -276,11 +300,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -319,11 +349,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockk(relaxed = true),
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -362,11 +398,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockk(relaxed = true),
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -420,11 +462,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockk(relaxed = true),
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -466,11 +514,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockCostMeter,
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockCostMeter,
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -518,11 +572,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockCostMeter,
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockCostMeter,
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -562,14 +622,15 @@ class RunHandlersTest : ApiRouteTestBase() {
                     post("/api/v1/processes/{id}/retry") {
                         replayRouteDeps(
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = AgentInputResolver(),
-                                telemetryService = mockTelemetryService,
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = mockTelemetryService,
+                                        costMeter = mockCostMeter,
+                                    ),
                             ),
-                            costMeter = mockCostMeter,
                         ).handleRetry(call, sourceProcess, agent)
                     }
                 }
@@ -606,20 +667,64 @@ class RunHandlersTest : ApiRouteTestBase() {
                     post("/api/v1/processes/{id}/resume") {
                         replayRouteDeps(
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = AgentInputResolver(),
-                                telemetryService = mockTelemetryService,
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = mockTelemetryService,
+                                        costMeter = mockCostMeter,
+                                    ),
                             ),
-                            costMeter = mockCostMeter,
                         ).handleResume(call, sourceProcess, agent, "thread-1")
                     }
                 }
             }
 
             val response = client.post("/api/v1/processes/42/resume")
+
+            assertEquals(HttpStatusCode.TooManyRequests, response.status)
+            // Refused at the boundary — no process was launched.
+            verify(exactly = 0) { mockProcessFactory.create(any()) }
+            coVerify(exactly = 1) { mockCostMeter.checkCaps("billed_codex_agent") }
+        }
+
+    @Test
+    fun `debug rejects with 429 when cost cap exceeded for an agent with a Codex command`() =
+        testApplication {
+            // A debug run takes the same cost-cap preflight as a live start, so a grant cannot
+            // spend past the cap. See ADR-0007.
+            val agent = AgentFixtures.codexAgent("billed_codex_agent")
+            val mockProcessFactory = mockk<ProcessFactory>(relaxed = true)
+            val mockProcessExecutor = mockk<ProcessExecutor>(relaxed = true)
+            val mockCostMeter = mockk<CostMeter>()
+            coEvery { mockCostMeter.checkCaps("billed_codex_agent") } throws
+                CostCapExceededException("globalUsdPerMin", 5.0, 5.42)
+
+            application {
+                install(ContentNegotiation) { json(apiJson) }
+                configureStatusPages()
+                routing {
+                    post("/api/v1/agents/{agentName}/debug") {
+                        DirectStartDeps(
+                            agentInputResolver = AgentInputResolver(),
+                            agentRunStarter =
+                                routeAgentRunStarter(
+                                    processFactory = mockProcessFactory,
+                                    processExecutor = mockProcessExecutor,
+                                    telemetryService = mockTelemetryService,
+                                    costMeter = mockCostMeter,
+                                ),
+                        ).handleAgentDebug(call, agent)
+                    }
+                }
+            }
+
+            val response =
+                client.post("/api/v1/agents/billed_codex_agent/debug") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"commandIndex":0}""")
+                }
 
             assertEquals(HttpStatusCode.TooManyRequests, response.status)
             // Refused at the boundary — no process was launched.
@@ -655,11 +760,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockCostMeter,
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockCostMeter,
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -726,11 +837,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -794,11 +911,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                     processExecutor = mockProcessExecutor,
                                     processFactory = mockProcessFactory,
                                     telemetryService = mockTelemetryService,
-                                    costMeter = mockk(relaxed = true),
-                                    maxInvocationDepth = 5,
-                                    cooldownGate = mockk(relaxed = true),
-                                    maintenanceGate = mockk(relaxed = true),
-                                    processReads = mockk(relaxed = true),
+                                    preflight =
+                                        RunPreflight(
+                                            maxInvocationDepth = 5,
+                                            costMeter = mockk(relaxed = true),
+                                            cooldownGate = mockk(relaxed = true),
+                                        ),
+                                    admission =
+                                        StartAdmission(
+                                            maintenanceGate = mockk(relaxed = true),
+                                            processReads = mockk(relaxed = true),
+                                        ),
                                 ),
                         )
                     }
@@ -849,12 +972,13 @@ class RunHandlersTest : ApiRouteTestBase() {
                     post("/api/v1/processes/{id}/retry") {
                         replayRouteDeps(
                             DirectStartDeps(
-                                serverId = "test-server",
                                 agentInputResolver = agentInputResolver,
-                                telemetryService = mockTelemetryService,
-                                processFactory = mockProcessFactory,
-                                processExecutor = mockProcessExecutor,
-                                maintenanceModeService = mockk(relaxed = true),
+                                agentRunStarter =
+                                    routeAgentRunStarter(
+                                        processFactory = mockProcessFactory,
+                                        processExecutor = mockProcessExecutor,
+                                        telemetryService = mockTelemetryService,
+                                    ),
                             ),
                         ).handleRetry(call, sourceProcess, reloadedAgent)
                     }
@@ -919,11 +1043,17 @@ class RunHandlersTest : ApiRouteTestBase() {
                                 processExecutor = mockProcessExecutor,
                                 processFactory = mockProcessFactory,
                                 telemetryService = mockTelemetryService,
-                                costMeter = mockk(relaxed = true),
-                                maxInvocationDepth = 5,
-                                cooldownGate = mockk(relaxed = true),
-                                maintenanceGate = mockk(relaxed = true),
-                                processReads = mockk(relaxed = true),
+                                preflight =
+                                    RunPreflight(
+                                        maxInvocationDepth = 5,
+                                        costMeter = mockk(relaxed = true),
+                                        cooldownGate = mockk(relaxed = true),
+                                    ),
+                                admission =
+                                    StartAdmission(
+                                        maintenanceGate = mockk(relaxed = true),
+                                        processReads = mockk(relaxed = true),
+                                    ),
                             ),
                     )
                 }
@@ -958,5 +1088,116 @@ class RunHandlersTest : ApiRouteTestBase() {
                 }
 
             assertNotEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        }
+
+    // ========== the optional X-Homer-Parent-Process-Id header (ADR-0058) ==========
+
+    @Test
+    fun `the parent-process header resolves a visible parent and answers a missing one 422`() =
+        testApplication {
+            val parent = ProcessInfo(id = 7, status = ProcessStatus.FINISHED, agentName = "deploy", owner = "alice")
+            val processManager =
+                mockk<ProcessManager>(relaxed = true) {
+                    coEvery { getProcessInfo(7) } returns parent
+                    coEvery { getProcessInfo(999) } returns null
+                }
+            // Unsecured mode, as the rest of this class: every check passes, so the header is the only variable.
+            val authorizer = Authorizer(emptyMap(), emptyMap(), enabled = false)
+            application {
+                install(ContentNegotiation) { json(apiJson) }
+                configureStatusPages()
+                routing {
+                    get("/probe") {
+                        val resolved = resolveParentProcessHeader(call, processManager, authorizer)
+                        call.respondText(resolved?.id?.toString() ?: "none")
+                    }
+                }
+            }
+
+            val visible = client.get("/probe") { header(HomerHeaders.PARENT_PROCESS_ID, "7") }
+            val absent = client.get("/probe") { header(HomerHeaders.PARENT_PROCESS_ID, "999") }
+            val malformed = client.get("/probe") { header(HomerHeaders.PARENT_PROCESS_ID, "abc") }
+            val unset = client.get("/probe")
+
+            assertEquals("7", visible.bodyAsText())
+            assertEquals(HttpStatusCode.UnprocessableEntity, absent.status)
+            assertContains(absent.bodyAsText(), "Parent process 999 not found")
+            assertEquals(HttpStatusCode.BadRequest, malformed.status)
+            assertEquals("none", unset.bodyAsText())
+        }
+
+    // ========== handleAgentDebug Tests ==========
+
+    @Test
+    fun `debug resolves query, body and header inputs through the request object`() =
+        testApplication {
+            val agent =
+                Agent(
+                    name = "debug_agent",
+                    commands = listOf(Command.Cmd(cmd = listOf("echo", "ok"), timeout = 60)),
+                    inputs =
+                        listOf(
+                            Param(
+                                paramName = "q",
+                                envName = "Q",
+                                src = ParamSource.QUERY,
+                                type = ParamType.STRING,
+                            ),
+                            Param(
+                                paramName = "user",
+                                envName = "USER",
+                                src = ParamSource.BODY,
+                                type = ParamType.STRING,
+                                required = true,
+                            ),
+                            Param(
+                                paramName = "X-Trace-Id",
+                                envName = "TRACE",
+                                src = ParamSource.HEADER,
+                                type = ParamType.STRING,
+                            ),
+                        ),
+                )
+            val mockProcessFactory = mockk<ProcessFactory>(relaxed = true)
+            val mockProcessExecutor = mockk<ProcessExecutor>(relaxed = true)
+            coEvery { mockProcessExecutor.execute(any(), any()) } returns ProcessCreationResult(7)
+
+            application {
+                install(ContentNegotiation) {
+                    json(apiJson)
+                }
+                configureStatusPages()
+                routing {
+                    post("/api/v1/agents/{agentName}/debug") {
+                        DirectStartDeps(
+                            agentInputResolver = AgentInputResolver(),
+                            agentRunStarter =
+                                routeAgentRunStarter(
+                                    processFactory = mockProcessFactory,
+                                    processExecutor = mockProcessExecutor,
+                                    telemetryService = mockTelemetryService,
+                                ),
+                        ).handleAgentDebug(call, agent)
+                    }
+                }
+            }
+
+            val response =
+                client.post("/api/v1/agents/debug_agent/debug") {
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """{"commandIndex":0,"queryParams":{"q":"hi"},"body":{"user":"alice"},""" +
+                            """"headers":{"x-trace-id":"abc"}}""",
+                    )
+                }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            verify(exactly = 1) {
+                mockProcessFactory.create(
+                    match {
+                        it.queryParams == mapOf("Q" to "hi", "USER" to "alice", "TRACE" to "abc")
+                    },
+                )
+            }
         }
 }

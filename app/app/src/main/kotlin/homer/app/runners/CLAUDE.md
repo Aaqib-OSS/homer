@@ -8,6 +8,16 @@ pull-runner model (root §9). It is backend-agnostic: it describes the
 primitives every runner implements, with ssh / kubernetes / external as
 examples under one contract.
 
+Part of the code this contract is written against lives in the
+[`runner-protocol`](../../../../../../../runner-protocol/) module instead, under these same
+`homer.app.*` packages: the protocol DTOs (`RunnerProtocol`, `RunnerOp`, `ClaimResponse`, …), the
+tar pack/apply code (`TarStreams`, `TarExtraction`, `TarRequests`, `UploadWalk`, `BoundedTarInputStream`),
+`DownloadMode`, `PathSafety`, `ProcessGroupSupport`, `Dumpability`, `coRunCatching`,
+`RunnerTagValidation` and `isHttpsOrLoopbackHttpUrl` — the module `:app` and `:homer-runner` both
+depend on (ADR-0119). Edit them in `app/runner-protocol/src/main/kotlin/homer/app/...` and run
+`:runner-protocol:test`; the server-only side (`RunnerSession`, the local / ssh / kubernetes
+runners, `ExternalRunnerDomain`, `RunnerProtocolRoutes`, `SftpDownloadBudget`) stays here.
+
 ## Runner contract (lifecycle primitives)
 
 `Runner.openSession` provisions only (connect/auth for ssh, pod
@@ -32,9 +42,9 @@ normalized is refused (both the link and, for a write-through dangling
 link, the destination the write landed on are deleted, the extract
 failed) rather than left with its pre-existing mode — a non-POSIX
 target, which has no mode to normalize, still extracts bytes-only. A tar-backed
-`download` also packs under a byte budget: `TarStreams.pack` takes an optional
-`maxBytes`, and the reference instance sets it to `TarStreams.MAX_PACKED_BYTES`
-(1 GiB, the same ceiling an extraction spends), failing the op with a fixed
+transfer also packs under a byte budget: `TarStreams.pack` takes a
+`TarPackRequest`, whose optional `maxBytes`
+the reference instance sets to `TarStreams.MAX_PACKED_BYTES` (1 GiB, the extraction cap), failing the op with a fixed
 reason past it and deleting the temporary archive (ADR-0047 rule 4, CWE-400). Only the
 local runner keeps all of those no-ops; ssh implements the transfer primitives
 (`upload`/`download`) over SFTP (ADR-0032) and `cleanWorkspace` as one
@@ -61,15 +71,24 @@ ADR-0047 boundary enforcement; an `upload` override must honour them).
 (e.g. `pod.name`) is stamped onto command-execution spans. See
 ADR-0033.
 
+**The ssh and kubernetes session payloads stay separate types.**
+`SshSessionSpec` and `KubernetesSessionSpec` carry the same fields plus a
+Kubernetes-only `env` map and share `sessionSpecText`, but each is built from
+its own backend's session and the two
+runners may be retired independently, so one shared `SessionSpec` was rejected
+as a premature abstraction; a field added to either spec must be added to
+`sessionSpecText` too, or it vanishes from the rendered text.
+
 **A lost Kubernetes exec channel** is diagnosed in
-`KubernetesShellExecutor.exitCodeOf`, after `failIfPodStopped` has had its
-say: a pod Kubernetes stopped keeps its own `runner.termination` reason, and
-a channel lost while the pod still runs stops the leftover command through
-the same pod-wide `killInsidePod` the abort path uses (ADR-0041), then fails
-the step as `ExecChannelLost` with the cause on the run's
-`runner.termination`. There is no reattach: a command still running when its
-channel dies is killed, never waited for — a decision with its rejected
-reattach alternative in ADR-0103, not a pause.
+`KubernetesShellExecutor.exitCodeOf` after `failIfPodStopped`: a pod
+Kubernetes stopped keeps its own termination reason. A loss on a running pod
+kills the
+leftover command pod-wide (`killInsidePod`, ADR-0041), failing the step
+`ExecChannelLost` — never a reattach: a running command is killed, not waited
+for. An env-file upload is re-sent on a lost channel, and
+`retryUnstartedExec: true` re-execs a command whose launcher took no claim
+(the `mkdir` proves nothing ran); anything else kills; the termination
+carries `launched` and the recorded `execLoss` (ADR-0103).
 
 Every run reaches a runner through the claim queue (ADR-0066):
 `RunnerRegistry.forAgent(agent)` returns a `QueuedRunner` whose

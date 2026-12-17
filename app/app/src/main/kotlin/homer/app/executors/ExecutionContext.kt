@@ -4,6 +4,7 @@ import homer.app.EnvConstants
 import homer.app.SpanAttributes
 import homer.app.config.ExecutionConfig
 import homer.app.infra.DefaultTextCompiler
+import homer.app.infra.ExecOutput
 import homer.app.infra.FileOperations
 import homer.app.infra.SecretRedactor
 import homer.app.infra.ShellExecutor
@@ -64,6 +65,9 @@ fun ExecutionContext.timeoutFor(command: Command): Duration = (timeoutOverrideSe
 // Redactor for this run's secret values; every executor writing command text or output into a span
 // must pass values through it, or a secret egresses to Langfuse in cleartext.
 fun ExecutionContext.secretRedactor(): SecretRedactor = SecretRedactor.from(workspace.config.env, workspace.config.secretEnvNames)
+
+/** This step's output files carrying [span]'s exec-loss sink, as every executor hands them to its shell call. */
+fun ExecutionContext.execOutput(span: Span): ExecOutput = ExecOutput(stdOut, stdErr, execLoss = span.execLossSink())
 
 /** Records the command's stdout on this span as `output.value` through [redactor], or a file pointer past the size cap. */
 fun Span.setOutputValue(

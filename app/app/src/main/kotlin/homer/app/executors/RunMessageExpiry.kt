@@ -2,7 +2,7 @@ package homer.app.executors
 
 /**
  * What [ProcessExecutor] and startup reconciliation tell the run inbox when a run ends: its queued
- * operator messages can never be delivered any more. Implemented by `RunMessagesService`. See ADR-0097.
+ * operator messages can never be delivered any more. Implemented by `RunMessagesService`. See ADR-0097, ADR-0083.
  */
 interface RunMessageExpiry {
     /** Marks [processId]'s QUEUED messages UNDELIVERED. */

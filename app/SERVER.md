@@ -67,14 +67,7 @@ This document provides comprehensive documentation for configuring the Homer ser
   - [Production Configuration](#production-configuration)
   - [Development Configuration with Logging](#development-configuration-with-logging)
 - [API Endpoints Reference](#api-endpoints-reference)
-  - [GET /api/v1/status/all](#get-apiv1statusall)
-  - [GET /api/v1/artifacts](#get-apiv1artifacts)
-  - [POST /api/v1/processes/{id}/retry](#post-apiv1processesidretry)
 - [Streaming Endpoints (Server-Sent Events)](#streaming-endpoints-server-sent-events)
-  - [GET /api/v1/stream/processes](#get-apiv1streamprocesses)
-  - [GET /api/v1/stream/agents](#get-apiv1streamagents)
-  - [GET /api/v1/stream/processes/{processId}/llm-events](#get-apiv1streamprocessesprocessidllm-events)
-  - [GET /api/v1/stream/processes/{processId}/logs](#get-apiv1streamprocessesprocessidlogs)
 - [Runners (pluggable execution backends)](#runners-pluggable-execution-backends)
   - [Remote runner requirements](#remote-runner-requirements)
   - [KubernetesRunner fields](#kubernetesrunner-fields)
@@ -121,7 +114,7 @@ server:
   apiAuth: !<bearer>
     tokens:
       admin:
-        token: "secret-token-123"
+        token: "secret-token-0123456789abcdef0123456789"
         role: admin
 
 agentsSearchPath: "./agents"
@@ -156,7 +149,7 @@ llmPrice:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "secret-token-123", "role": "admin" }
+        "admin": { "token": "secret-token-0123456789abcdef0123456789", "role": "admin" }
       }
     }
   },
@@ -205,20 +198,15 @@ llmPrice:
 ## Cost Limits
 
 `costLimits` adds rolling-window caps on spend from any LLM harness command
-(`!<claude>`, `!<codex>`, `!<opencode>`). Caps are checked before a
-run starts on `POST/GET /api/v1/agent/{name}`, cron, MCP tools, `!<agent>`,
-dispatch, continuation fires (all via the shared preflight in
-`AgentRunStarter`), and on the retry and resume endpoints, which check
-explicitly.
+(`!<claude>`, `!<codex>`, `!<opencode>`). Caps are checked before a run starts on
+every start path — `POST/GET /api/v1/agent/{name}`, cron, MCP tools, `!<agent>`,
+dispatch, continuation fires, and the retry, resume and debug endpoints — all
+through the shared preflight in `AgentRunStarter`.
 
-**`POST /api/v1/agents/{name}/debug` is not capped.** It runs a single declared
-command by index, which may be a `!<claude>`, `!<codex>` or `!<opencode>` one, and it does not
-check spend caps. It honours the agent's `cooldown.minInterval`, which is
-enforced when the process row is inserted — but not `cooldown.afterFailure`,
-which a manual investigation is meant to bypass. Same for the retry and resume
-endpoints. A `debug` grant on an agent is therefore a way to spend past
-that agent's cap; scope the grant accordingly. If the
-relevant window already meets-or-exceeds the cap, the start is refused with
+Retry, resume and debug are manual recovery: they honour the agent's
+`cooldown.minInterval` (whose authoritative bound is the process-row insert), but
+not `cooldown.afterFailure`, which they are meant to bypass. If the relevant
+window already meets-or-exceeds the cap, the start is refused with
 `CostCapExceededException` (`429 Too Many Requests` over HTTP) before any
 process is launched, so no LLM tokens are spent and `ProcessManager` is not
 consumed. A run that has already passed the check runs to completion even if
@@ -476,10 +464,10 @@ server:
   apiAuth: !<bearer>
     tokens:
       admin:
-        token: "admin-token"
+        token: "admin-token-0123456789abcdef0123456789"
         role: admin
       user:
-        token: "user-token"
+        token: "user-token-0123456789abcdef0123456789"
         grants:
           - agents: ["*"]
             actions: [run]
@@ -495,8 +483,8 @@ server:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "admin-token", "role": "admin" },
-        "user":  { "token": "user-token",  "grants": [{ "agents": ["*"], "actions": ["run"] }] }
+        "admin": { "token": "admin-token-0123456789abcdef0123456789", "role": "admin" },
+        "user":  { "token": "user-token-0123456789abcdef0123456789",  "grants": [{ "agents": ["*"], "actions": ["run"] }] }
       }
     }
   }
@@ -510,7 +498,7 @@ server:
 |-------|------|----------|---------|-------------|
 | `port` | `Int` | No | `8080` | HTTP server port |
 | `apiAuth` | `AuthConfig` | **Yes** | — | API authentication configuration. Omitting it is a **startup error** — running without auth requires the explicit `!<unsecured>` opt-in. See [ADR-0036](../docs/adr/0036-explicit-api-auth-opt-in.md). |
-| `rateLimit` | `RateLimitConfig` | No | `{limit=1000, refillPeriod=60}` | Global API rate limiting: a server-wide ceiling, one bucket shared by every request; the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes)), and `POST /api/v1/auth/login` and runner requests use their own buckets; the same size also caps all logins together, and all runner requests without a valid domain token together (see [Rate Limiting](#rate-limiting)) |
+| `rateLimit` | `RateLimitConfig` | No | `{limit=1000, refillPeriod=60}` | Global API rate limiting: a server-wide ceiling, one bucket shared by every request that presents no credential the limiter can verify — an HMAC request's credential verifies only with the request body, so HMAC traffic shares this bucket too; the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes)), `POST /api/v1/auth/login` and runner requests use their own buckets, and a request presenting a credential that verifies — an operator token, a signed-in session or a live run's callback token — gets a bucket of its own; `limit` sizes each of those buckets (see [Rate Limiting](#rate-limiting)) |
 | `perCallerRateLimit` | `RateLimitConfig` | No | `{limit=300, refillPeriod=60}` | Per-caller rate limit on the secured `/api/v1` routes, keyed on the authenticated identity so each token/key/user gets its own bucket. Layered *under* `rateLimit` (both apply). Raise `limit` to effectively disable. See [Rate Limiting](#rate-limiting) and [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md). |
 | `loginRateLimit` | `RateLimitConfig` | No | `{limit=5, refillPeriod=60}` | Stricter per-IP cap on `POST /api/v1/auth/login` to slow brute-force guessing. Keyed on the direct TCP peer — behind a reverse proxy that peer is the proxy, so it becomes one shared bucket for all clients; raise `limit` for a busy multi-user or proxied deployment. See [Rate Limiting](#rate-limiting). |
 | `corsAllowedOrigins` | `List<String>` | No | `[]` | Allowed CORS origins, each `http(s)://host[:port]` with no path and a port of 1–65535 if any (e.g. `["http://console.example.com"]`). An entry may contain `@SYSENV:VAR` placeholders, resolved at startup like the auth secrets, so the console's port can come from the environment: `"http://localhost:@SYSENV:FRONTEND_PORT"`. An unset variable, or an entry that does not resolve to an origin, is a **startup error**. Unlike `globalEnv`, a placeholder here does not mark the value secret. Empty list = any host **without** credential reflection (development default; a `*` response can never carry cookies). Pinned origins enable credentialed CORS. Under a `Password` (cookie) auth scheme an empty list is a **startup error** — cookie auth needs credentialed CORS, so explicit origins are required. See [ADR-0016](../docs/adr/0016-cookie-auth-csrf-protection.md). |
@@ -929,7 +917,10 @@ health checking:
 
 Both probes are **exempt from every rate limiter** — the global
 [`rateLimit`](#rate-limiting) bucket and the per-caller one — and never answer
-`429`. The global bucket is unauthenticated and shared by every non-probe request, so
+`429`. The global bucket is reachable unauthenticated and shared by every request that
+presents no credential the limiter can verify (a bearer token, a signed-in session or a
+live run's callback token; an HMAC request's traffic shares it too, since its signature
+verifies only with the request body), so
 without the exemption any client able to reach the port could drain it and turn
 `/livez` into a `429`, which the kubelet reads as a liveness failure and answers
 by restarting the pod and killing every in-flight run. With the exemption the
@@ -1186,7 +1177,7 @@ apiAuth: !<bearer>
 </details>
 
 **Fields:**
-- `tokens`: Map of `username → TokenConfig` with `token` (non-blank string; blank values — including `@SYSENV` references resolving to blank — are rejected at startup), `role` (`"admin"` or unset), and `grants` (see [Grants and roles](#grants-and-roles)). The map key becomes the principal name verbatim, so it must **not** start with the reserved `session:`, `hmac:`, or `system:` prefixes (claimed by cookie/session principals, HMAC key principals, and internal synthetic owners such as `system:cron` respectively); such a key fails startup.
+- `tokens`: Map of `username → TokenConfig` with `token` (non-blank string; blank values — including `@SYSENV` references resolving to blank — are rejected at startup; at least 32 characters after `@SYSENV` resolution — shorter tokens are **deprecated**, warned about at startup and refused from the next minor release, so generate one with e.g. `openssl rand -hex 32`), `role` (`"admin"` or unset), and `grants` (see [Grants and roles](#grants-and-roles)). The map key becomes the principal name verbatim, so it must **not** start with the reserved `session:`, `hmac:`, or `system:` prefixes (claimed by cookie/session principals, HMAC key principals, and internal synthetic owners such as `system:cron` respectively); such a key fails startup.
 
 **Response Codes:**
 - `401 Unauthorized` — token not found in config
@@ -1252,7 +1243,7 @@ apiAuth: !<hmac>
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `secret` | `String` | Yes | — | Shared secret; must not be blank (a `@SYSENV:VAR` resolving to blank is rejected at startup). |
+| `secret` | `String` | Yes | — | Shared secret; must not be blank (a `@SYSENV:VAR` resolving to blank is rejected at startup). At least 32 characters after `@SYSENV` resolution — shorter secrets are **deprecated**, warned about at startup and refused from the next minor release, so generate one with e.g. `openssl rand -hex 32`. |
 | `role` | `String?` | No | `null` | `"admin"` or unset. See [Grants and roles](#grants-and-roles). |
 | `grants` | `List<Grant>` | No | `[]` | See [Grants and roles](#grants-and-roles). |
 | `signatureHeader` | `String` | No | `X-Homer-Signature` | Header carrying the signature. |
@@ -1657,22 +1648,23 @@ server:
 
 ### Behavior
 
-- Rate limiting is applied globally to all API endpoints, through **one bucket shared by every request** (it is not keyed on caller or path), including `401`s and `404`s, with three exceptions:
+- Rate limiting is applied globally to all API endpoints, through **one bucket shared by every request that presents no credential the limiter can verify** (it is not keyed on path), including `401`s and `404`s, with four exceptions:
   - the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes));
   - `POST /api/v1/auth/login`, when a `password` scheme mounts it, uses an aggregate login bucket of its own instead, the same size as `rateLimit` (see [Login rate limiting](#login-rate-limiting));
-  - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting)).
+  - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting));
+  - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a signed-in session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own. When several credentials verify on one request, the run's token wins over the operator's token and the operator's token over the session — the same order the callback whoami route reads them in. An HMAC request's credential is *not* one the limiter can verify — checking the signature needs the request body, which the limiter does not read — so HMAC traffic stays in the shared bucket (see [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md)).
 
-  So a client draining the global bucket cannot stall run pickup or lock operators out of login, and a runner-protocol flood without a valid token cannot drain the global bucket. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
+  So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a signed-in operator or a live run; a runner-protocol flood without a valid token is shed from its own aggregate unverified-runner bucket and cannot drain the buckets operator and live-run traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
 - When the limit is exceeded, the server responds with **`429 Too Many Requests`** and no response body
 - The bucket refills fully after each `refillPeriod` interval
 
 ### Per-caller rate limiting
 
-`rateLimit` alone is a single bucket shared by every non-probe request, so one noisy caller
-can consume the whole budget and starve everyone else. `perCallerRateLimit`
-adds a *second*, per-identity bucket on the secured `/api/v1` routes. The two
-limiters are layered — secured routes are subject to **both** the global
-ceiling and the per-caller limit.
+`rateLimit` alone is a shared bucket for every request that presents no credential the
+limiter can verify (HMAC traffic included — see [Behavior](#behavior)), so one noisy
+caller can consume the whole budget and starve everyone else. `perCallerRateLimit` adds a *second*, per-identity bucket on the secured
+`/api/v1` routes. The two limiters are layered — secured routes are subject to
+**both** the global ceiling and the per-caller limit.
 
 ```yaml
 server:
@@ -1701,6 +1693,14 @@ server:
   - Bearer → the token's config-map name.
   - HMAC → `hmac:<keyId>`.
   - Password/session → `session:<username>`.
+- **Distinct from the global limiter's identity buckets.** A verified operator
+  token, a signed-in session and a live run's callback token each get a bucket of
+  their own in the *global* limiter too, sized by `rateLimit` (see
+  [Behavior](#behavior)). For an operator token and a signed-in session this
+  per-caller ceiling is the second, narrower one the same secured routes are subject
+  to, keyed on the same identity; a live run's callback routes mount outside
+  `authenticate(...)` and carry no per-caller ceiling, so the run's global bucket is
+  the only bound on its polling. Raising one `limit` does not raise the other.
 - **Unsecured mode (`apiAuth: Unsecured`).** There is no principal, so the key
   falls back to the direct TCP peer (`local.remoteHost`). `X-Forwarded-For` is
   **not** trusted — same stance as the login limiter (see
@@ -1759,14 +1759,16 @@ server:
 ### Runner rate limiting
 
 Requests under `/api/v1/runner/` whose domain token verifies (the same
-constant-time match the routes use) skip the global bucket and draw from a
+constant-time match the routes use) skip the shared bucket and draw from a
 bucket of their domain's own, so an unauthenticated flood cannot stall run
 pickup or let a healthy instance miss its heartbeat. A request with a missing
 or invalid token is refused `401` and draws from one aggregate unverified-runner
 bucket, the size of `rateLimit`, shared by every such request and answering
-`429` once spent; it never draws from the global bucket operator requests use.
-A domain token exempts runner routes only; on an operator route it is
-unauthenticated traffic like any other.
+`429` once spent; it never draws from the shared bucket, nor from the bucket a
+verified operator's credential earns. Like the per-principal and per-run
+buckets, it is one of the additional buckets the global limiter holds, each
+sized by `rateLimit`. A domain token exempts runner routes only; on an operator
+route it is unauthenticated traffic like any other.
 
 - **Size.** `maxInstances × maxConcurrencyPerInstance × 1000` requests per 60 s
   (512 000 at the defaults), not configurable. An idle claim slot polls 2 times
@@ -2488,448 +2490,11 @@ openTelemetryExport: LOG
 
 ## API Endpoints Reference
 
-### GET /api/v1/status/all
-
-Get a list of all processes with optional filtering, ordering, and pagination.
-
-**Authentication**: Required (when configured)
-
-**Query Parameters**:
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `types` | string | No | - | Comma-separated list of status types to filter. Valid values: CREATED, WORKING, FINISHED, KILLED, FAILED, UNKNOWN (case-insensitive) |
-| `order` | string | No | `desc` | Sort order by process ID. Valid values: `asc`, `desc` |
-| `limit` | integer | No | `100` | Maximum number of results to return. Must be between 1 and 1000 |
-| `offset` | integer | No | `0` | Number of results to skip. Must be >= 0 |
-| `agentName` | string | No | - | Exact-match filter on the agent name (case-sensitive) |
-| `parentProcessId` | integer | No | - | Only runs whose parent (the run that caused them) has this id. Must be a positive integer |
-| `rootProcessId` | integer | No | - | Only the runs belonging to the flow rooted at this run — its descendants at every depth, in one paginated read. Must be a positive integer. Rows with no stored root (pre-v22 rows, or a descendant whose root had already been evicted when the descendant started) are not matched. The id is also gated on visibility: a flow root the caller cannot see reads as an empty list, never as an unfiltered list |
-| `roots` | boolean | No | - | `true` returns only runs with no parent (`parent_process_id IS NULL`) — one row per flow. Composes with `types`, `agentName` and `tag` |
-| `tag` | string | No | - | Subject-tag filter `key:value`. Repeatable; repeated values AND together (a run must carry every one). At most 10, each at most 193 characters |
-
-**Request Examples**:
-
-```bash
-# Get all processes (default: desc order, limit 100)
-curl "http://localhost:8080/api/v1/status/all" \
-  -H "Authorization: Bearer your-token"
-
-# Filter by status types
-curl "http://localhost:8080/api/v1/status/all?types=WORKING,FINISHED" \
-  -H "Authorization: Bearer your-token"
-
-# Order ascending
-curl "http://localhost:8080/api/v1/status/all?order=asc" \
-  -H "Authorization: Bearer your-token"
-
-# Pagination
-curl "http://localhost:8080/api/v1/status/all?limit=50&offset=0" \
-  -H "Authorization: Bearer your-token"
-
-# Combine all parameters
-curl "http://localhost:8080/api/v1/status/all?types=WORKING&order=asc&limit=20&offset=10" \
-  -H "Authorization: Bearer your-token"
-
-# Case-insensitive status types
-curl "http://localhost:8080/api/v1/status/all?types=working,finished" \
-  -H "Authorization: Bearer your-token"
-
-# Filter by agent name (exact match)
-curl "http://localhost:8080/api/v1/status/all?agentName=deploy-service" \
-  -H "Authorization: Bearer your-token"
-```
-
-**Success Response (200 OK)**:
-
-```json
-{
-  "processes": [
-    {
-      "id": 12345,
-      "status": "WORKING",
-      "agentName": "example-agent",
-      "history": [
-        {
-          "timestamp": 1700000000,
-          "status": "CREATED"
-        },
-        {
-          "timestamp": 1700000100,
-          "status": "WORKING"
-        }
-      ],
-      "executions": [
-        {
-          "label": "cmd",
-          "start": 1700000050,
-          "end": 1700000090,
-          "resultCode": 0,
-          "stdOut": "/tmp/homer/workspace-12345/artifacts/cmd_0.out",
-          "stdErr": "/tmp/homer/workspace-12345/artifacts/cmd_0.err",
-          "errMsg": null
-        }
-      ]
-    }
-  ],
-  "total": 150,
-  "offset": 0,
-  "limit": 100
-}
-```
-
-**Response Fields**:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `processes` | array | Array of process information objects (same format as `/status/{processId}`) |
-| `total` | integer | Total number of matching processes before pagination |
-| `offset` | integer | The offset that was applied |
-| `limit` | integer | The limit that was applied |
-
-**Error Responses (400 Bad Request)**:
-
-Invalid status type:
-```json
-{
-  "err": 1,
-  "msg": "Invalid status types: INVALID"
-}
-```
-
-Invalid order parameter:
-```json
-{
-  "err": 1,
-  "msg": "Invalid order parameter. Must be 'asc' or 'desc'"
-}
-```
-
-Invalid limit:
-```json
-{
-  "err": 1,
-  "msg": "Invalid limit parameter. Must be between 1 and 1000"
-}
-```
-
-Invalid offset:
-```json
-{
-  "err": 1,
-  "msg": "Invalid offset parameter. Must be >= 0"
-}
-```
-
-**Usage Notes**:
-
-- Results are filtered by visibility (`admin` ∪ owner ∪ `read` grant on the agent — see [Process ownership and visibility](#process-ownership-and-visibility)); a run the caller cannot see is simply absent, and `total` counts only visible runs
-- Status types are case-insensitive (e.g., `working`, `WORKING`, or `Working` all work)
-- When no processes match the filter, returns empty `processes` array with `total: 0`
-- The `total` field represents the count BEFORE pagination, useful for building pagination UI
-- Default ordering is descending (newest processes first)
-- Multiple status types can be specified as comma-separated values
-- Clients can calculate if there are more results via: `offset + limit < total`
-
-### GET /api/v1/artifacts
-
-Download artifact files from process executions.
-
-**Authentication**: Required (when configured)
-
-**Query Parameters**:
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `processId` | integer | Yes | Process identifier |
-| `path` | string | Yes | Relative path from artifacts directory (e.g., `cmd_0.out`, `cmd_1.err`) |
-
-**Request Examples**:
-
-```bash
-# Get command stdout file
-curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=cmd_0.out" \
-  -H "Authorization: Bearer your-token"
-
-# Get command stderr file
-curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=cmd_1.err" \
-  -H "Authorization: Bearer your-token"
-
-# Get custom artifact file (written by agent commands)
-curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=output.json" \
-  -H "Authorization: Bearer your-token"
-```
-
-**Response Headers**:
-
-| Header | Type | Description |
-|--------|------|-------------|
-| `X-Process-Status` | string | Current process status (CREATED, WORKING, FINISHED, KILLED, FAILED, UNKNOWN) |
-| `X-File-Complete` | boolean | `true` if file is complete, `false` if still being written by active process |
-| `Content-Type` | string | `text/plain` (no `charset` parameter) |
-
-**Success Response (200 OK)**:
-
-Returns the file's contents at the time of the request, at most [`server.maxArtifactBytes`](#server-fields) bytes — a file that grows past the cap while it is downloaded is cut off at the cap.
-
-**Security**:
-
-- Path traversal attacks prevented (paths containing `..` are rejected)
-- Only files within process artifacts directory accessible
-- Absolute paths rejected
-- Paths escaping the artifacts directory rejected
-
-**Error Responses (400 Bad Request)**:
-
-Missing processId parameter:
-```json
-{
-  "err": 1,
-  "msg": "Invalid or missing processId parameter"
-}
-```
-
-Missing path parameter:
-```json
-{
-  "err": 1,
-  "msg": "Missing path parameter"
-}
-```
-
-Invalid path (directory traversal attempt):
-```json
-{
-  "err": 1,
-  "msg": "Invalid path: Path traversal (..) is not allowed"
-}
-```
-
-Invalid path (absolute path):
-```json
-{
-  "err": 1,
-  "msg": "Invalid path: Absolute paths are not allowed"
-}
-```
-
-Invalid path (escapes directory):
-```json
-{
-  "err": 1,
-  "msg": "Invalid path: Path escapes the artifacts directory"
-}
-```
-
-**Error Responses (404 Not Found)**:
-
-Process not found (also returned when the caller cannot see the process):
-```json
-{
-  "err": 1,
-  "msg": "Process not found"
-}
-```
-
-Artifact file not found:
-```json
-{
-  "err": 1,
-  "msg": "Artifact file not found"
-}
-```
-
-The path resolves outside the artifacts directory (e.g. through a symlink),
-names something other than a regular file, names a hard link (a file with more
-than one link), or the process has no artifacts directory:
-```json
-{ "err": 1, "msg": "Artifact not found" }
-```
-```json
-{ "err": 1, "msg": "Process has no artifacts directory" }
-```
-
-**Error Responses (413 Payload Too Large)**:
-
-Artifact larger than [`server.maxArtifactBytes`](#server-fields) — checked before the download starts and again at open, so a file that grew past the cap after the first check answers the same `413`:
-```json
-{
-  "err": 1,
-  "msg": "Artifact exceeds server.maxArtifactBytes (209715200 > 104857600)"
-}
-```
-
-**Usage Notes**:
-
-- All command stdout/stderr is automatically written to `<stem>.out` and `<stem>.err` files; the stem comes from the agent's `artifactNameTemplate` and defaults to `cmd_N`, where N is the command index
-- Agents can write custom artifacts to `HMR_ARTIFACTS_DIR` for retrieval via this endpoint
-- The `X-File-Complete` header indicates whether the file is still being written by an active process
-- If file is incomplete (still being written), clients may poll this endpoint to get updated content
-
-**Example Use Cases**:
-
-1. **Retrieve completed command output**:
-   ```bash
-   # After process finishes, get final output
-   curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=cmd_0.out"
-   ```
-
-2. **Access custom artifacts**:
-   ```bash
-   # If agent writes files to $HMR_ARTIFACTS_DIR/report.html
-   curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=report.html"
-   ```
-
-### POST /api/v1/processes/{id}/retry
-
-Retry a finished process (`FINISHED`, `FAILED` or `KILLED`) by launching a new execution of the same agent with the source process's captured `inputParams`. The stored inputs are re-validated against the agent's **current** definition first, exactly as a fresh request would be — plus one replay-specific refusal: a `cooldown.key` placeholder naming an input that was secret when the source run stored its values is refused, which no fresh request could trip over. An `UNKNOWN` run (interrupted by a restart) cannot be retried — use `POST /api/v1/processes/{id}/resume` for a LangGraph run; an `UNKNOWN` run of any other agent cannot be replayed through the API.
-
-**Authentication**: Required (when configured)
-
-**Path Parameters**:
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `id` | integer | Yes | Source process identifier to replay |
-
-**Request Body**: None. The body is ignored; parameters come from the source process.
-
-**Request Example**:
-
-```bash
-curl -X POST "http://localhost:8080/api/v1/processes/12345/retry" \
-  -H "Authorization: Bearer your-token"
-```
-
-**Success Response (200 OK)**:
-
-```json
-{
-  "processId": 12346
-}
-```
-
-The returned `processId` identifies the newly started execution. The original source process is left untouched.
-
-**Error Responses**:
-
-400 Bad Request — non-integer `id`:
-```json
-{ "err": 1, "msg": "Invalid process id" }
-```
-
-400 Bad Request — a stored input no longer satisfies the agent's current definition (for example a newly required input, or a value the current validation rejects):
-```json
-{ "err": 1, "msg": "Cannot retry: agent 'deploy-service' now requires input 'env' which is absent from the original run" }
-```
-
-400 Bad Request — an unusable `cooldown.key` (an unresolved placeholder, a rendered value that is empty, over 128 characters, or outside `[A-Za-z0-9._:/-]`, or a placeholder naming an input that was secret when the source run stored its values):
-```json
-{ "err": 1, "msg": "Agent 'deploy-service' has an unusable cooldown.key: placeholder {{MR}} names a secret input" }
-```
-
-404 Not Found — unknown source process, or one the caller cannot retry (see **Authorization** below):
-```json
-{ "err": 1, "msg": "Process 12345 not found" }
-```
-
-409 Conflict — source process is not `FINISHED`, `FAILED` or `KILLED` (still running, or `UNKNOWN`):
-```json
-{ "err": 1, "msg": "Cannot retry a non-terminal process (status: WORKING)" }
-```
-
-429 Too Many Requests — the agent's cost cap or `cooldown.minInterval` refuses the new run (`afterFailure` does not gate this path).
-
-503 Service Unavailable — [`server.maxProcesses`](#server-fields) is reached and no terminal row can be evicted to make room.
-
-404 Not Found — the agent the source process used is no longer registered:
-```json
-{ "err": 1, "msg": "Agent 'deploy-service' no longer exists" }
-```
-
-**Authorization**: the caller must be able to see the source run and hold a `run` grant on its agent. Otherwise the response is `404`, the same as not-found.
-
-**Record Retention Note**:
-
-Retry replays the source process's `inputParams` from its record in the SQLite database. Once that record is gone — purged after the agent's `workspace.purgeAfter` (or `workspace.retain.recordFor`, when set), or evicted at [`server.maxProcesses`](#server-fields) — retrying that process id returns `404`.
-
-**Telemetry**:
-
-The retry handler opens a span named `agent_retry_request` with attribute `retry.of_process_id` set to the source process id, so the new execution trace can be linked back to the original.
+Moved to [`README.md` § API Endpoints](README.md#api-endpoints).
 
 ## Streaming Endpoints (Server-Sent Events)
 
-Four read-only SSE endpoints under `/api/v1/stream/*` stream realtime updates to clients. All require the same bearer authentication as other `/api/v1/*` endpoints. All emit a `: ping` comment line immediately on connect — flushing the response headers, which Netty otherwise defers until the first body byte — and every 15 seconds thereafter to keep idle connections open through proxies.
-
-**Concurrent streams are capped per caller and server-wide.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints, and all callers together at most 1000; a further stream request gets `429 Too Many Requests` without opening the stream. The `429` is bodiless, `Cache-Control: no-store`, with `Retry-After: 1`. The server-wide slot is reserved first and rolled back when the per-caller cap refuses, rather than checked together with the per-caller count in one fused step: the fused form would put both counters behind one lock on the open path, so the reserve-and-rollback keeps the per-caller update lock-free at the cost of reserving a slot a refusal gives straight back — a refusal leaves neither count changed either way.
-
-**Single-instance only.** Events are broadcast in-process via a `MutableSharedFlow`; there is no cross-node pub/sub. Horizontal scaling (running multiple Homer replicas behind a load balancer) would require adding Redis/Kafka as a backplane — not currently supported.
-
-### GET /api/v1/stream/processes
-
-Emits process lifecycle, question and run-message events, filtered to the runs the caller can see (see [Process ownership and visibility](#process-ownership-and-visibility)).
-
-| Event | Data |
-|-------|------|
-| `process.status` | `{"processId": int, "status": "CREATED"\|"WORKING"\|"FINISHED"\|"FAILED"\|"KILLED"\|"UNKNOWN", "agentName": string}` |
-| `process.cmd` | `{"processId": int, "label": string\|null, "startedAt": int\|null}` (Unix seconds) |
-| `question.asked` | `{"processId": int, "questionId": string, "agentName": string}` |
-| `question.answered` | `{"processId": int, "questionId": string}` |
-| `question.expired` | `{"processId": int, "questionId": string}` |
-| `message.queued` | `{"processId": int, "messageId": string}` |
-| `message.delivered` | `{"processId": int, "messageId": string}` |
-| `message.undelivered` | `{"processId": int, "messageId": string}` |
-
-```bash
-curl -N "http://localhost:8080/api/v1/stream/processes" \
-  -H "Authorization: Bearer your-token"
-```
-
-### GET /api/v1/stream/agents
-
-Emits an event every time the agent set is reloaded: after `POST /api/v1/agents/reload`, and after an agent file is written or deleted, or an agent created, through the agent files API. Each list is filtered to the agents the caller holds a grant on.
-
-| Event | Data |
-|-------|------|
-| `agent.reload` | `{"added": [string], "updated": [string], "removed": [string]}` |
-
-### GET /api/v1/stream/processes/{processId}/llm-events
-
-Streams the canonical LLM events of one run the caller can see (`404` otherwise, the same as not-found), live or finished. Query `cmd` names a command by its index in the agent's `commands` and follows that one `!<claude>`/`!<codex>`/`!<opencode>` command (`404` for any other command type or an index the run did not execute, except on a run recorded before the index field existed, where the row at that position still resolves); without it the stream follows every LLM command of the run in order. Poll latency is set by [`server.claudeStreamPollMs`](#server-fields). Event kinds and resume: [README](README.md#get-apiv1streamprocessesprocessidllm-events).
-
-| Event | Id | Data |
-|-------|-----|------|
-| `llm.event` | `cmdIndex:attemptIndex:lineOffset:eventIndex` | `{"processId": int, "cmdIndex": int, "attemptIndex": int, "event": object}` — `event` is one canonical event |
-| `llm.end` | — | `{}` — emitted when the process reaches a terminal status (with `cmd`, also once a later command has started) and the stdout has been drained |
-
-### GET /api/v1/stream/processes/{processId}/logs
-
-Tails a command's stdout or stderr file. New bytes are emitted as they are written.
-
-**Query Parameters**:
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `cmd` | integer | No | `0` | The command's index in the agent's `commands` (0-based); a step is matched by the index it recorded, or, for a run recorded before the field existed, by the row's position among the run's rows |
-| `stream` | string | No | `out` | `out` or `err` |
-
-**Headers**:
-
-| Header | Description |
-|--------|-------------|
-| `Last-Event-ID` | Byte offset to resume from on reconnect. Absent = start from byte 0 (the whole file so far). |
-
-| Event | Id | Data |
-|-------|-----|------|
-| `log.chunk` | `<new-byte-offset>` | `{"content": string}` — the offset travels only in the SSE `id`; content is at most 1 MiB, cut on a whole UTF-8 character, so chunks concatenate safely |
-| `log.end` | — | `{}` — emitted when the process reaches a terminal status and the final bytes have been flushed |
-
-```bash
-curl -N "http://localhost:8080/api/v1/stream/processes/12345/logs?cmd=0&stream=out" \
-  -H "Authorization: Bearer your-token"
-```
-
-The tailer polls file length every 500 ms — sufficient latency for UI updates without relying on unreliable cross-platform filesystem watch APIs.
+Moved to [`README.md` § Streaming endpoints](README.md#streaming-endpoints-server-sent-events).
 
 ## Runners (pluggable execution backends)
 
@@ -3033,6 +2598,7 @@ started in-process by Homer ([ADR-0030](../docs/adr/0030-runagent-in-process-dis
 | `workload` | `Pod` \| `Job` | No | `Pod` | Kubernetes object each run executes in; `Job` is opt-in — see [Job workload](#job-workload). |
 | `maxRunSeconds` | `Long` | No | `86400` | Upper bound on a whole run's wall-clock time in the cluster, `>= 1` (default 24 h). Kubernetes stops the pod at the limit, and the run fails up to `terminationGracePeriodSeconds` (30 s by default) later, because the main container ignores SIGTERM; the run's `runner.termination` says `DeadlineExceeded`. Set on the pod in both modes — see [Job workload](#job-workload). |
 | `gracefulStopSeconds` | `Long?` | No | `null` | Opt-in soft deadline: this many seconds before the pod's `maxRunSeconds` hard deadline, Homer interrupts the step that is running so the agent's `onStop:` steps can save state before Kubernetes kills the pod. `>= 1` and smaller than `maxRunSeconds`; `null` (default) = no soft deadline, and no extra Kubernetes read. The pod's `activeDeadlineSeconds` is unchanged, so a stop phase that overruns still ends with the pod. See [Job workload](#job-workload) and [AGENT.md → Graceful stop](AGENT.md#graceful-stop). |
+| `retryUnstartedExec` | `Boolean` | No | `false` | Opt-in: re-run a command whose exec channel was lost *before* the command started, proven by a claim (`mkdir`) its launcher takes in the pod's runtime directory. A loss with the claim already taken, or one the check cannot decide, still kills pod-wide and fails `ExecChannelLost`; at most one re-exec per step and three per session. The image needs `sh` and `mkdir`. See [ADR-0103](../docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md) § Amendment (2026-12-07). |
 | `jobTtlSecondsAfterFinished` | `Long?` | No | `null` | Seconds a finished Job is kept before the cluster deletes it, `>= 0`; only valid with `workload: Job`; `null` = `3600` — see [Job workload](#job-workload). |
 | `homerApiUrl` | `String?` | No | `null` | Cluster-internal Homer URL; exposed in-pod as `HMR_API_URL` so the `homer-*` helpers and MCP question tools can reach Homer from inside the pod. |
 | `env` | `Map<String, String>` | No | `{}` | Per-runner environment variables, layered between `globalEnv` and agent `env` — the place for values describing *this* runner's host/image (`PATH` with `/opt/homebrew/bin` on a macOS ssh box, `JAVA_HOME`, `HOME` for a uid with no passwd entry). Values support `@SYSENV:VAR` (fail-fast at startup, and the resolved names join the telemetry redaction set exactly like `@SYSENV` in `globalEnv`); keys must be shell identifiers (`^[A-Za-z_][A-Za-z0-9_]*$`) and must not use the reserved `HMR_` prefix. Remote runners receive no `parentEnvAllowlist` host env, so this is also where a value the image must still see goes. Like agent `env`, values reach each command through a 0600 env file in the pod's workspace that the command's shell sources and removes before it starts, never through the exec request. For a run that selected this runner via `runnerTags` rather than by alias, these keys are instead merged **above** agent `env` when the run is claimed — see [Runner claim queue](#runner-claim-queue). |
@@ -3103,6 +2669,51 @@ step. A pod Kubernetes actually stopped still wins — its own reason
 Homer does not reattach to a lost channel: a command that was still
 running is not waited for. See
 [ADR-0103](../docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
+
+The failure names which case the loss was. The env-file upload that carries a
+step's `env` is re-sent when its channel dies mid-transfer — the write is
+idempotent, so it is retried once or twice (three attempts) with 250 ms and
+1 s between the attempts, and nothing is killed because nothing of the step
+has run. With
+`retryUnstartedExec: true`, a command whose channel was lost before it started
+is re-run instead: its launcher takes a claim (a `mkdir` of a random path in
+the pod's runtime directory) before it `exec`s, and the same `mkdir` tells
+Homer afterwards whether any launcher got that far. Only a claim the pod still
+lacks — proof the command never started — re-runs it, once per step and at
+most three times per session; a taken claim, or a check that cannot answer,
+kills the pod-wide and fails as before. The run's `runner.termination`
+carries `launched`: `false` for a re-runnable loss, `true` when the claim was
+taken, and `null` when the opt-in is off, the answer was unknown, or
+Kubernetes stopped the pod. The image needs `sh` and `mkdir` for the opt-in.
+See
+[ADR-0103](../docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md)
+§ Amendment (2026-12-07).
+
+```yaml
+runners:
+  k8s-dev: !<kubernetes>
+    image: ubuntu:24.04
+    retryUnstartedExec: true
+```
+
+The same in JSON: `{"runners":{"k8s-dev":{"type":"kubernetes","image":"ubuntu:24.04","retryUnstartedExec":true}}}`.
+
+**What a loss recorded.** A lost channel's `runner.termination` also carries `execLoss`, which
+names which of the endings it was: `no_status_close` (the channel closed, or the websocket failed,
+with no `v1.Status` frame), `unparsable_status` (a status frame that does not parse),
+`failure_status_no_exit` (a status that carries no exit code, what current API servers report for a
+lost connection to the kubelet) or `client_closed` (Homer closed a channel that had not ended on
+its own). Alongside `kind` it carries the websocket close code, and the close reason and the
+`v1.Status` frame's own `status`, `reason`, `message` and `details.causes` to an `admin` caller —
+like the `alias`, that text can name a host — so every other caller gets the close code and the
+counts with `closeReason` empty and `status` `null` — plus the milliseconds the channel was open,
+the stdout and stderr bytes Homer read from it, and whether Homer closed its stdin and how long
+before the end. The step's `command_execution_N` span carries the same record: `homer.exec.loss_kind` for
+the ending, one `homer.exec.loss` event with every field, and each field as a `homer.exec.*`
+attribute. Every text field is redacted and one-lined first, so no env value and no exec URL
+reaches a span, a log or the status API (ADR-0047 rule 7). Recording the ending changes nothing
+else: every negative exit is still a loss, the leftover command is still killed pod-wide, and the
+step still fails `ExecChannelLost`.
 
 **A stalled API server.** Every non-streaming call the runner makes to the
 API server — creating, reading, patching and deleting pods and Jobs, listing

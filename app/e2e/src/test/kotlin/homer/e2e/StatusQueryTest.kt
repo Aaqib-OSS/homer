@@ -92,7 +92,7 @@ class StatusQueryTest : E2eTestBase() {
         runBlocking {
             // CWE-203: the read-time screen hides a tag embedding the secret `token` input from `?tag=`, per row,
             // so a sibling run's tag still filters through (ADR-0060, reader-scoped caller per ADR-0038).
-            val scopedAuth = "Bearer tagged-scoped-token"
+            val scopedAuth = "Bearer tagged-scoped-token-0123456789abcdef0123456789"
             val nano = System.nanoTime().toString()
             val secretValue = "tokensecret$nano"
             val embeddedTag = "mr:embedded$secretValue"
@@ -276,7 +276,7 @@ class StatusQueryTest : E2eTestBase() {
     fun `status withholds the runner alias from a scoped non-admin caller`() =
         runBlocking {
             // CWE-200: a non-admin who can see the run gets the backend type, never the alias, on both paths.
-            val scopedAuth = "Bearer echo-scoped-token"
+            val scopedAuth = "Bearer echo-scoped-token-0123456789abcdef0123456789"
             val id =
                 HomerApi.startRun(
                     "echo",
@@ -314,7 +314,7 @@ class StatusQueryTest : E2eTestBase() {
     fun `health withholds the runner alias from a scoped non-admin caller`() =
         runBlocking {
             // CWE-200: a non-admin gets configured aliases and `runnerAlias` nulled, `local` keeps its alias.
-            val scopedAuth = "Bearer echo-scoped-token"
+            val scopedAuth = "Bearer echo-scoped-token-0123456789abcdef0123456789"
 
             val nonAdmin =
                 E2e.client.get("/api/v1/health") { header(HttpHeaders.Authorization, scopedAuth) }

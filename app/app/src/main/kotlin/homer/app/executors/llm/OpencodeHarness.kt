@@ -1,7 +1,6 @@
 package homer.app.executors.llm
 
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.TextCompiler
 import homer.app.models.Command
 import homer.app.models.LlmEscalation
 import homer.app.models.LlmEvent
@@ -16,7 +15,7 @@ import kotlinx.serialization.json.longOrNull
 
 /** opencode CLI (`opencode run --format json`). Every accessor is untyped and total. */
 class OpencodeHarness(
-    textCompiler: TextCompiler = DefaultTextCompiler(),
+    textCompiler: DefaultTextCompiler = DefaultTextCompiler(),
 ) : LlmHarness<Command.Opencode> {
     override val id: String = "opencode"
 

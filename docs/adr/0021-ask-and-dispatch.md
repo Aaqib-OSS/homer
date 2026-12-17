@@ -136,7 +136,8 @@ Registration against an existing-but-not-opted-in agent is rejected with
 though the operator must answer before any run fires, the set of
 dispatchable agents is constrained at registration time so a command
 cannot register a dispatch against an arbitrary agent. The check runs in
-`DispatchService.create`; `fire` keeps only its existence check, since the
+`DispatchTargetGate.check`, which the registration path
+(`DispatchRecordService.create`) calls; `fire` keeps only its existence check, since the
 authorization decision is made when the dispatch is registered.
 
 **Console.** The unified `/questions` inbox lists all OPEN questions;

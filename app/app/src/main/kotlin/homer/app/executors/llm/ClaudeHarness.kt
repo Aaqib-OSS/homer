@@ -6,7 +6,6 @@ import homer.app.executors.ClaudeArgvBuilder
 import homer.app.executors.PreStartFailureReason
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.LlmOutputJson
-import homer.app.infra.TextCompiler
 import homer.app.models.ClaudeEvent
 import homer.app.models.Command
 import homer.app.models.ContentBlock
@@ -29,7 +28,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 class ClaudeHarness(
     private val requireClaudeCodeVersion: String? = null,
     private val dropSystemSubtypes: Set<String> = emptySet(),
-    textCompiler: TextCompiler = DefaultTextCompiler(),
+    textCompiler: DefaultTextCompiler = DefaultTextCompiler(),
 ) : LlmHarness<Command.Claude> {
     override val id: String = "claude"
     override val reportsCost: Boolean = true

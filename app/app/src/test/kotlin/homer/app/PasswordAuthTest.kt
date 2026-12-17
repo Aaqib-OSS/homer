@@ -104,6 +104,7 @@ class PasswordAuthTest {
                 every { passwordScheme } returns s
                 every { passwordVerifier } returns PasswordVerifier()
                 every { isDraining } returns AtomicBoolean(false)
+                every { oidc } returns null
             }
         routing {
             install(ServerContentNegotiation) { json(apiJson) }

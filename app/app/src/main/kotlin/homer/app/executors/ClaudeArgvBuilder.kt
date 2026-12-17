@@ -1,7 +1,6 @@
 package homer.app.executors
 
 import homer.app.infra.DefaultTextCompiler
-import homer.app.infra.TextCompiler
 import homer.app.models.ClaudeCmdOptions
 import homer.app.models.ClaudeSubagent
 import kotlinx.serialization.builtins.MapSerializer
@@ -15,7 +14,7 @@ import kotlinx.serialization.json.Json
  * argument after. Raw `options` come before the variadic options, which sit directly before the fixed tail.
  */
 class ClaudeArgvBuilder(
-    private val textCompiler: TextCompiler = DefaultTextCompiler(),
+    private val textCompiler: DefaultTextCompiler = DefaultTextCompiler(),
 ) {
     private val agentsJson =
         Json {

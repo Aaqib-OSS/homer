@@ -26,6 +26,8 @@ import homer.app.runners.queue.RunnerClaimQueue
 import homer.app.services.AgentFilesService
 import homer.app.services.AgentRunStarter
 import homer.app.services.ProcessManager
+import homer.app.services.RunPreflight
+import homer.app.services.StartAdmission
 import homer.app.services.persistence.ProcessRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
@@ -145,9 +147,9 @@ class BadRequestResponsesTest {
     fun `retry, langgraph and resume with a non-numeric process id`() =
         testApplication {
             mountApiV1Routes()
-            assertBadRequest(client.post("/api/v1/processes/abc/retry"), "Invalid process id")
-            assertBadRequest(client.get("/api/v1/processes/abc/langgraph"), "Invalid process id")
-            assertBadRequest(client.post("/api/v1/processes/abc/resume"), "Invalid process id")
+            assertBadRequest(client.post("/api/v1/processes/abc/retry"), "Invalid process ID")
+            assertBadRequest(client.get("/api/v1/processes/abc/langgraph"), "Invalid process ID")
+            assertBadRequest(client.post("/api/v1/processes/abc/resume"), "Invalid process ID")
         }
 
     private fun ApplicationTestBuilder.mountResume(
@@ -193,11 +195,13 @@ class BadRequestResponsesTest {
                         processExecutor = mockk(relaxed = true),
                         processFactory = mockk(relaxed = true),
                         telemetryService = TestFixtures.mockTelemetryService(),
-                        costMeter = mockk(relaxed = true),
-                        maxInvocationDepth = 5,
-                        cooldownGate = mockk(relaxed = true),
-                        maintenanceGate = mockk(relaxed = true),
-                        processReads = mockk(relaxed = true),
+                        preflight =
+                            RunPreflight(
+                                maxInvocationDepth = 5,
+                                costMeter = mockk(relaxed = true),
+                                cooldownGate = mockk(relaxed = true),
+                            ),
+                        admission = StartAdmission(maintenanceGate = mockk(relaxed = true), processReads = mockk(relaxed = true)),
                     )
             }
             val response =

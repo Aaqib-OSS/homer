@@ -2,6 +2,7 @@ projectplan.md
 .worktrees/
 **/.idea
 .DS_Store
+node_modules/
 
 # Docker
 .env

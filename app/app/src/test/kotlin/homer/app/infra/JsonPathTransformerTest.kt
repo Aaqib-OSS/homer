@@ -2,6 +2,7 @@ package homer.app.infra
 
 import homer.app.exceptions.QueryParamValidationException
 import homer.app.fixtures.AgentFixtures
+import homer.app.infra.AgentInputResolver.InputResolutionRequest
 import homer.app.models.Param
 import homer.app.models.ParamType
 import homer.app.models.Transformer
@@ -48,11 +49,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("EXTRACTED_VALUE" to "3"), result)
@@ -76,11 +74,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("USER_NAME" to "Alice"), result)
@@ -106,11 +101,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("CONFIG" to """{"a":1,"b":"x","c":[true,null]}"""), result)
@@ -134,11 +126,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("ITEMS" to """[1,{"a":2}]"""), result)
@@ -162,11 +151,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("FIRST" to """{"a":2}"""), result)
@@ -193,11 +179,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("MATCH" to "[]"), result)
@@ -221,11 +204,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("SIMPLE_VALUE" to "value"), result)
@@ -251,11 +231,8 @@ class JsonPathTransformerTest {
         val exception =
             assertThrows<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    queryParams = params,
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                     bodyJson = null,
-                    headers = emptyMap(),
-                    agent = agent,
-                    enforceRequired = true,
                 )
             }
 
@@ -285,11 +262,8 @@ class JsonPathTransformerTest {
         val exception =
             assertThrows<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    queryParams = params,
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                     bodyJson = null,
-                    headers = emptyMap(),
-                    agent = agent,
-                    enforceRequired = true,
                 )
             }
 
@@ -314,11 +288,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("COUNT" to "42"), result)
@@ -343,11 +314,8 @@ class JsonPathTransformerTest {
         val exception =
             assertThrows<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    queryParams = params,
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                     bodyJson = null,
-                    headers = emptyMap(),
-                    agent = agent,
-                    enforceRequired = true,
                 )
             }
 
@@ -372,11 +340,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("ITEM" to "second"), result)
@@ -412,11 +377,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(
@@ -451,11 +413,8 @@ class JsonPathTransformerTest {
 
         assertThrows<QueryParamValidationException> {
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         }
     }
@@ -481,11 +440,8 @@ class JsonPathTransformerTest {
 
         assertThrows<QueryParamValidationException> {
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         }
     }
@@ -511,11 +467,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("CITY" to "NYC"), result)
@@ -541,11 +494,8 @@ class JsonPathTransformerTest {
         val exception =
             assertThrows<QueryParamValidationException> {
                 resolver.resolveDebug(
-                    queryParams = params,
+                    request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                     bodyJson = null,
-                    headers = emptyMap(),
-                    agent = agent,
-                    enforceRequired = true,
                 )
             }
 
@@ -573,11 +523,8 @@ class JsonPathTransformerTest {
 
         assertThrows<QueryParamValidationException> {
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
         }
     }
@@ -600,11 +547,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("AGE" to "25"), result)
@@ -628,11 +572,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("ACTIVE" to "true"), result)
@@ -657,11 +598,8 @@ class JsonPathTransformerTest {
 
         val result =
             resolver.resolveDebug(
-                queryParams = params,
+                request = InputResolutionRequest.fromHeaderMap(agent, params, emptyMap(), enforceRequired = true),
                 bodyJson = null,
-                headers = emptyMap(),
-                agent = agent,
-                enforceRequired = true,
             )
 
         assertEquals(mapOf("VALUE" to "3"), result)

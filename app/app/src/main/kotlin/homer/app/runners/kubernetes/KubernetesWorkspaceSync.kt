@@ -2,6 +2,8 @@ package homer.app.runners.kubernetes
 
 import homer.app.infra.readHead
 import homer.app.runners.DownloadMode
+import homer.app.runners.TarExtractRequest
+import homer.app.runners.TarPackRequest
 import homer.app.runners.TarStreams
 import java.io.InputStream
 import java.io.OutputStream
@@ -11,6 +13,16 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.time.Duration
+
+/**
+ * An exec channel that ended without an exit status, so the transfer it carried never completed: the caller may
+ * re-send the same bytes on a new channel. A timeout is not this — the channel may still be alive (ADR-0103).
+ */
+internal class LostTransferChannelException(
+    message: String,
+    cause: Throwable? = null,
+    val ending: ExecEnding? = null,
+) : IllegalStateException(message, cause)
 
 /**
  * Workspace transfer into a pod as one gzip'd tar stream per direction over exec (ADR-0043); the image needs `tar` and
@@ -45,7 +57,7 @@ class KubernetesWorkspaceSync(
         val stderr = drain(proc.errorStream)
         drain(proc.inputStream) // tar -x emits nothing, but never block on it: stdin is still open
         try {
-            TarStreams.pack(proc.outputStream, local, excludes, omitDirEntries, entryName)
+            TarStreams.pack(proc.outputStream, TarPackRequest(local, excludes, omitDirEntries, entryName))
         } catch (e: Exception) {
             val exited = proc.waitFor(5, TimeUnit.SECONDS)
             stderr.thread.join(2_000)
@@ -76,8 +88,18 @@ class KubernetesWorkspaceSync(
         try {
             TarStreams.packFile(proc.outputStream, path.substringAfterLast('/'), content, MODE_0600)
         } catch (e: Exception) {
+            // A write the channel cut short is a lost transfer the caller may re-send; a tar that refused
+            // the bytes has an exit status and is the pod's answer, not a lost channel (ADR-0103 amendment).
+            val exited = proc.waitFor(STREAM_FAILURE_WAIT_SECONDS, TimeUnit.SECONDS)
+            stderr.thread.join(2_000)
+            val exit = if (exited) proc.exitValue() else null
+            // Read before the destroy: Homer closing a channel that had not ended is itself an ending (ADR-0103).
+            val ending = proc.execEnding()
             proc.destroyForcibly()
-            throw IllegalStateException("private file upload to '$dir' failed while streaming: ${e.javaClass.simpleName}", e)
+            val exitPart = if (exit == null) " (still running)" else " (${describeExit(exit)})"
+            val message = "private file upload to '$dir' failed while streaming$exitPart: ${e.javaClass.simpleName}"
+            if (exit == null || isNoExitStatus(exit)) throw LostTransferChannelException(message, e, ending)
+            throw IllegalStateException(message, e)
         }
         awaitZeroExit(proc, stderr, "private file upload to '$dir'")
     }
@@ -113,12 +135,14 @@ class KubernetesWorkspaceSync(
                 // shared default (ADR-0047 rule 4, ADR-0066).
                 TarStreams.extract(
                     proc.inputStream,
-                    local,
-                    mode,
-                    isDir,
-                    name,
-                    "pod $podName",
-                    TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                    TarExtractRequest(
+                        local,
+                        mode,
+                        isDir,
+                        name,
+                        "pod $podName",
+                        TarStreams.DEFAULT_MAX_EXTRACTED_BYTES,
+                    ),
                 )
             } catch (e: Exception) {
                 proc.destroyForcibly()
@@ -182,8 +206,13 @@ class KubernetesWorkspaceSync(
         }
         stderr.thread.join(2_000)
         val exit = proc.exitValue()
-        if (exit != 0) {
-            throw IllegalStateException("$what failed (${describeExit(exit)}): ${stderr.text}")
+        if (exit == 0) return
+        val message = "$what failed (${describeExit(exit)}): ${stderr.text}"
+        // A negative exit is a channel that died, not a command that refused: only that is safe to re-send.
+        if (isNoExitStatus(exit)) {
+            throw LostTransferChannelException(message, null, proc.execEnding())
+        } else {
+            throw IllegalStateException(message)
         }
     }
 
@@ -222,6 +251,9 @@ class KubernetesWorkspaceSync(
     companion object {
         /** Bounded wait for the pod exec channel to report an exit status (websocket can wedge). */
         private const val EXIT_STATUS_TIMEOUT_SECONDS = 60L
+
+        /** Bounded wait for a channel whose streaming write failed to report what became of it. */
+        private const val STREAM_FAILURE_WAIT_SECONDS = 5L
 
         /** Most bytes of one exec stream the backend keeps for a failure message. */
         internal const val MAX_RETAINED_OUTPUT_BYTES = 16 * 1024

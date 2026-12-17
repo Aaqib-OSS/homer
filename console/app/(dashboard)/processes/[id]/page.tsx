@@ -15,7 +15,7 @@ import { ExternalLink } from 'lucide-react';
 import { formatCost } from '@/lib/utils/format';
 import { costSourceLabel, costSourceTitle } from '@/lib/utils/cost-source';
 import { parseProcessId } from '@/lib/utils/process';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { toArtifactApiPath } from '@/lib/utils/download';
 import { ArtifactPickerDialog } from '@/components/processes/artifact-picker-dialog';
 import { RunnerPanel } from '@/components/processes/runner-panel';
@@ -34,7 +34,9 @@ import { ChildRunsCard } from '@/components/processes/child-runs-card';
 import { useNow } from '@/lib/hooks/use-now';
 import { useRunActions } from '@/lib/hooks/use-run-actions';
 import { useProcessLangGraphView } from '@/lib/hooks/use-process-lang-graph-view';
-import type { LangGraphRunStatus, ProcessInfo, ProcessListResponse } from '@/types/homer';
+import type { WorkflowPanelState } from '@/components/processes/workflow-status';
+import type { ArtifactDownloader } from '@/components/processes/artifact-output-tabs';
+import type { ProcessInfo, ProcessListResponse } from '@/types/homer';
 
 // Children listed inline on the run page; the full, paged list lives behind
 // `/processes?parent=<id>`. A root shows the whole Flow section instead.
@@ -102,12 +104,15 @@ function ProcessMeta({ process }: { process: ProcessInfo }) {
   );
 }
 
-// The live command's workflow panel: the status once fetched, a loading state
-// while the first fetch is in flight, and nothing while the panel is closed.
-function liveWorkflow(open: boolean, status: { data?: LangGraphRunStatus | null; isFetching: boolean }) {
+// The live command's workflow panel; absent unless the running command is the LangGraph one.
+// `loading` covers only the first fetch, so a refetch keeps the loaded status on screen.
+function liveWorkflow(lg: LangGraphView, onToggle: () => void) {
+  if (!lg.liveIsLangGraph) return undefined;
   return {
-    workflow: open ? status.data ?? undefined : undefined,
-    workflowLoading: open && !status.data && status.isFetching,
+    status: lg.liveWorkflowOpen ? lg.lgStatus.data ?? null : null,
+    loading: lg.liveWorkflowOpen && !lg.lgStatus.data && lg.lgStatus.isFetching,
+    expanded: lg.liveWorkflowOpen,
+    onToggle,
   };
 }
 
@@ -130,15 +135,10 @@ function RelatedRuns({
 
 type RunActions = ReturnType<typeof useRunActions>;
 
-interface ArtifactDownload {
-  onDownloadArtifact: (artifactPath: string | null) => void;
-  downloadPending: boolean;
-}
-
-function useArtifactDownload(processId: number): ArtifactDownload {
+function useArtifactDownload(processId: number): ArtifactDownloader {
   const downloadArtifact = useDownloadArtifact();
-  // Stable callbacks: the 1 s `useNow` tick re-renders this page, and the
-  // memoized ExecutionItems skip that render only while their props hold still.
+  // Stable callbacks and a stable object: the 1 s `useNow` tick re-renders this
+  // page, and the memoized ExecutionItems skip that render only while their props hold still.
   const downloadArtifactAsync = downloadArtifact.mutateAsync;
   const handleArtifactDownload = useCallback(
     async (artifactPath: string | null) => {
@@ -155,7 +155,8 @@ function useArtifactDownload(processId: number): ArtifactDownload {
     },
     [downloadArtifactAsync, processId],
   );
-  return { onDownloadArtifact: handleArtifactDownload, downloadPending: downloadArtifact.isPending };
+  const pending = downloadArtifact.isPending;
+  return useMemo(() => ({ onDownload: handleArtifactDownload, pending }), [handleArtifactDownload, pending]);
 }
 
 // The indexes of the expanded execution items, with a stable toggle.
@@ -200,12 +201,19 @@ function useChildRuns(processId: number) {
 
 type LangGraphView = ReturnType<typeof useProcessLangGraphView>;
 
-// A finished execution's workflow panel: the status only when its label matches.
-function executionWorkflow(label: string, lg: LangGraphView) {
-  return {
-    workflow: lg.lgStatus.data && label === lg.lgStatus.data.label ? lg.lgStatus.data : undefined,
-    workflowLoading: label === lg.lgLabel && !lg.lgStatus.data && lg.lgStatus.isFetching,
-  };
+// Every execution whose label the LangGraph view does not track shares this
+// constant, so `memo(ExecutionItem)` still skips the page's 1 s tick.
+const NO_WORKFLOW: WorkflowPanelState = { status: null, loading: false };
+
+// The execution the LangGraph view tracks: its label, and the panel state (stable
+// while the polled status holds still) that only that row receives.
+function useTrackedWorkflow(lg: LangGraphView) {
+  const { data, isFetching } = lg.lgStatus;
+  const state = useMemo<WorkflowPanelState>(
+    () => ({ status: data ?? null, loading: !data && isFetching }),
+    [data, isFetching],
+  );
+  return { label: lg.lgLabel ?? null, state };
 }
 
 function ProcessHeader({
@@ -230,12 +238,13 @@ function ProcessHeader({
         <ProcessActions
           process={process}
           onDownloadArtifactClick={onDownloadClick}
-          onRetryClick={() => actions.retry(process.id)}
           onKillClick={() => actions.requestKill(process.id)}
-          retryPending={actions.retryProcess.isPending}
-          canResume={canResume}
-          onResumeClick={() => actions.resume(process.id)}
-          resumePending={actions.resumeProcess.isPending}
+          retry={{ onClick: () => actions.retry(process.id), pending: actions.retryProcess.isPending }}
+          resume={
+            canResume
+              ? { onClick: () => actions.resume(process.id), pending: actions.resumeProcess.isPending }
+              : null
+          }
         />
       </div>
     </div>
@@ -259,13 +268,14 @@ interface ExecutionsCardProps {
   processId: number;
   now: number;
   expansion: ReturnType<typeof useExpandedExecutions>;
-  download: ArtifactDownload;
+  download: ArtifactDownloader;
   lg: LangGraphView;
   onToggleLiveWorkflow: () => void;
 }
 
 // The finished executions, then the command running now, or an empty state.
 function ExecutionsCard({ process, processId, now, expansion, download, lg, onToggleLiveWorkflow }: ExecutionsCardProps) {
+  const tracked = useTrackedWorkflow(lg);
   return (
     <Card>
       <CardHeader>
@@ -285,24 +295,17 @@ function ExecutionsCard({ process, processId, now, expansion, download, lg, onTo
                 expanded={expansion.expanded.has(index)}
                 onToggle={expansion.toggle}
                 processId={processId}
-                {...download}
-                {...executionWorkflow(execution.label, lg)}
+                download={download}
+                workflow={execution.label === tracked.label ? tracked.state : NO_WORKFLOW}
               />
             ))}
             {process.currentCommand && (
               <CurrentCommandBox
-                command={process.currentCommand}
-                commandStart={process.currentCommandStart}
-                executionsLength={process.executions.length}
-                currentCommandIndex={process.currentCommandIndex}
-                commandKind={process.currentCommandKind}
-                now={now}
+                process={process}
                 processId={processId}
-                {...download}
-                showWorkflowToggle={lg.liveIsLangGraph}
-                workflowExpanded={lg.liveWorkflowOpen}
-                onToggleWorkflow={onToggleLiveWorkflow}
-                {...liveWorkflow(lg.liveWorkflowOpen, lg.lgStatus)}
+                now={now}
+                download={download}
+                workflow={liveWorkflow(lg, onToggleLiveWorkflow)}
               />
             )}
           </div>
@@ -411,7 +414,7 @@ export default function ProcessDetailPage({
         open={downloadDialogOpen}
         onOpenChange={setDownloadDialogOpen}
         onSelect={(path) => {
-          download.onDownloadArtifact(path);
+          download.onDownload(path);
         }}
       />
     </div>

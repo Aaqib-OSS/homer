@@ -1,5 +1,6 @@
 package homer.app.services
 
+import homer.app.infra.GraphCommand
 import homer.app.infra.GraphSubprocessOutcome
 import homer.app.infra.MAX_GRAPH_STDERR_BYTES
 import homer.app.infra.MAX_GRAPH_STDOUT_BYTES
@@ -35,9 +36,11 @@ class ProcessGraphInspectRunner : GraphInspectRunner {
             // See the ADR-0073 amendment.
             outcomeResult(
                 runBoundedGraphSubprocess(
-                    python = python,
-                    args = listOf("inspect", "--module", module, "--json"),
-                    env = env,
+                    GraphCommand(
+                        python = python,
+                        args = listOf("inspect", "--module", module, "--json"),
+                        env = env,
+                    ),
                     timeout = timeout,
                 ),
                 timeout,

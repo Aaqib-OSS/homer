@@ -7,7 +7,6 @@ import homer.app.exceptions.OutputCapExceededException
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.SecretRedactor
 import homer.app.infra.TelemetryService
-import homer.app.infra.TextCompiler
 import homer.app.infra.WhenEvaluator
 import homer.app.infra.Workspace
 import homer.app.infra.screenFailure
@@ -36,27 +35,27 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import kotlin.time.ExperimentalTime
 
-/**
- * Orchestrates agent execution by delegating command execution to specific executors
- */
+/** Orchestrates agent execution, delegating each command to its executor; collaborators come from [deps], the run from [run]. */
 class AgentExecutor(
-    private val agent: Agent,
-    private val workspace: Workspace,
-    private val executorFactory: CommandExecutorFactory,
-    private val telemetryService: TelemetryService,
-    private val config: ExecutionConfig,
-    private val parentContext: Context,
-    private val stepRecords: StepRecords,
+    deps: ProcessDeps,
+    run: RunSpec,
     private val processId: Int,
+    private val workspace: Workspace,
     private val runner: Runner,
-    private val activeSessions: ActiveSessionsRegistry,
-    private val commandIndices: List<Int>? = null,
-    private val owner: String? = null,
-    /** The flow's first run id, handed to the runner so `runnerAffinity` can key on it. See ADR-0099. */
-    private val rootProcessId: Int? = null,
 ) {
-    // Not a constructor parameter — no caller has ever needed a different TextCompiler.
-    private val textCompiler: TextCompiler = DefaultTextCompiler()
+    private val agent: Agent = run.agent
+    private val executorFactory: CommandExecutorFactory = deps.executorFactory
+    private val telemetryService: TelemetryService = deps.telemetryService
+    private val config: ExecutionConfig = deps.config
+    private val parentContext: Context = run.parentContext
+    private val stepRecords: StepRecords = deps.processManager
+    private val activeSessions: ActiveSessionsRegistry = deps.activeSessions
+    private val commandIndices: List<Int>? = run.commandIndices
+    private val owner: String? = run.owner
+
+    // The flow's first run id, handed to the runner so `runnerAffinity` can key on it. See ADR-0099.
+    private val rootProcessId: Int? = run.rootProcessId
+    private val textCompiler: DefaultTextCompiler = DefaultTextCompiler()
 
     @OptIn(ExperimentalTime::class)
     @Suppress("SuspendFunSwallowedCancellation") // rethrows; failsTheRun tells a kill from a failure
@@ -171,7 +170,8 @@ class AgentExecutor(
 
         // A Skip records its own row and continues; an EvalError, like artifactNameFailure, is rethrown
         // inside runCommand's try, so it gets the standard telemetry and row.
-        val whenResult = evaluateWhen(workspace, command, session, plan.artifactIndex, executorFactory.fileOperations)
+        val whenResult =
+            evaluateWhen(workspace, command, session, plan.artifactIndex, executorFactory.fileOperations, commandSpan)
 
         val run =
             StepRun(plan.artifactIndex, command, entry.nextCommand, startTime, commandSpan, stdOut, stdErr, executionContext, plan.onStop)

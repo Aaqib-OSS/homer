@@ -61,12 +61,10 @@ class OriginInputInheritanceTest {
     ): InheritedOriginInputs {
         originReads = 0
         return inheritedOriginInputs(
-            {
+            OriginRun(7, originAgentName, originOwner) {
                 originReads++
                 origin
             },
-            originAgentName,
-            originOwner,
             target,
             "Continuation",
             logger,

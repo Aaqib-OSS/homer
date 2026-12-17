@@ -1,8 +1,7 @@
 package homer.app.routes
 
+import homer.app.auth.oidc.OidcRouteWiring
 import homer.app.executors.ParallelRunsManager
-import homer.app.executors.ProcessExecutor
-import homer.app.executors.ProcessFactory
 import homer.app.infra.AgentInputResolver
 import homer.app.infra.FileOperations
 import homer.app.infra.PasswordVerifier
@@ -19,9 +18,11 @@ import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
 import homer.app.services.Authorizer
 import homer.app.services.ContinuationService
+import homer.app.services.ContinuationStartService
 import homer.app.services.CostMeter
 import homer.app.services.CronSchedulerService
 import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.LangGraphInspectService
 import homer.app.services.LangGraphRunStatusService
@@ -63,8 +64,6 @@ internal data class ApiDeps(
     val agentRunStarter: AgentRunStarter,
     val mcpToolFactory: McpToolFactory,
     val telemetryService: TelemetryService,
-    val processFactory: ProcessFactory,
-    val processExecutor: ProcessExecutor,
     val artifactService: ArtifactService,
     val fileOperations: FileOperations,
     val cronSchedulerService: CronSchedulerService,
@@ -76,8 +75,10 @@ internal data class ApiDeps(
     val questionsService: QuestionsService,
     val runMessagesService: RunMessagesService,
     val dispatchService: DispatchService,
+    val dispatchRecordService: DispatchRecordService,
     val dispatchGroupService: DispatchGroupService,
     val continuationService: ContinuationService,
+    val continuationStartService: ContinuationStartService,
     val resultTokenService: ResultTokenService,
     val questionsMcpToolFactory: QuestionsMcpToolFactory,
     val activeSessions: ActiveSessionsRegistry,
@@ -88,4 +89,5 @@ internal data class ApiDeps(
     val passwordScheme: AuthConfig.Password?,
     val bearerScheme: AuthConfig.Bearer?,
     val passwordVerifier: PasswordVerifier,
+    val oidc: OidcRouteWiring? = null,
 )

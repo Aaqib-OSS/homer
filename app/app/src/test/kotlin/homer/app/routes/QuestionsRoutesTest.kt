@@ -10,6 +10,7 @@ import homer.app.fixtures.mountApiV1Routes
 import homer.app.models.Action
 import homer.app.models.Agent
 import homer.app.models.AgentDispatchConfig
+import homer.app.models.DispatchRegistration
 import homer.app.models.ErrorResponse
 import homer.app.models.Grant
 import homer.app.models.NewRunRecord
@@ -26,6 +27,7 @@ import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.Authorizer
 import homer.app.services.DispatchGroupService
+import homer.app.services.DispatchRecordService
 import homer.app.services.DispatchService
 import homer.app.services.DispatchStatus
 import homer.app.services.ProcessEventBroadcaster
@@ -69,6 +71,7 @@ class QuestionsRoutesTest {
         questionsService: QuestionsService,
         processManager: ProcessManager,
         dispatchService: DispatchService = mockk(relaxed = true),
+        dispatchRecordService: DispatchRecordService = mockk(relaxed = true),
         agentsService: AgentsService = mockk(relaxed = true),
     ): ApiDeps =
         mockk(relaxed = true) {
@@ -76,6 +79,7 @@ class QuestionsRoutesTest {
             every { this@mockk.questionsService } returns questionsService
             every { this@mockk.processManager } returns processManager
             every { this@mockk.dispatchService } returns dispatchService
+            every { this@mockk.dispatchRecordService } returns dispatchRecordService
             every { this@mockk.agentsService } returns agentsService
         }
 
@@ -112,6 +116,7 @@ class QuestionsRoutesTest {
         val questions: QuestionsService,
         val agents: AgentsService,
         val dispatches: DispatchService,
+        val dispatchRecords: DispatchRecordService,
         val runStarter: AgentRunStarter,
         val created: DispatchGroupService.CreateResult,
     )
@@ -146,6 +151,14 @@ class QuestionsRoutesTest {
                 inputResolver = mockk(relaxed = true),
                 nowSec = { sweepAt },
             )
+        val dispatchRecords =
+            PersistenceTestSupport.dispatchRecordService(
+                db = db,
+                questionsService = questions,
+                agentsService = agents,
+                inputResolver = mockk(relaxed = true),
+                nowSec = { sweepAt },
+            )
         val groups =
             PersistenceTestSupport.dispatchGroupService(
                 db = db,
@@ -158,15 +171,11 @@ class QuestionsRoutesTest {
             runBlocking {
                 questions.registerProcess(7, "asker")
                 groups.create(
-                    7,
+                    DispatchRegistration(7, "handler", "answer", emptyMap(), ttlSec),
                     listOf("First?", "Second?").map { DispatchGroupService.QuestionSpec(it) },
-                    "handler",
-                    "answer",
-                    emptyMap(),
-                    ttlSec,
                 )
             }
-        return GroupFixture(questions, agents, dispatches, runStarter, created)
+        return GroupFixture(questions, agents, dispatches, dispatchRecords, runStarter, created)
     }
 
     @Test
@@ -178,6 +187,7 @@ class QuestionsRoutesTest {
                 every { questionsService } returns f.questions
                 every { agentsService } returns f.agents
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
             }
 
             val inbox =
@@ -192,12 +202,12 @@ class QuestionsRoutesTest {
             // One member answered: the group is still short of its gate, so nothing fires.
             assertEquals(HttpStatusCode.OK, client.answerWith(f.created.questionIds[0], "one").status)
             coVerify(exactly = 0) { f.runStarter.start(any(), any(), any(), any()) }
-            assertEquals(DispatchStatus.PENDING, runBlocking { f.dispatches.get(f.created.dispatchId) }?.status)
+            assertEquals(DispatchStatus.PENDING, runBlocking { f.dispatchRecords.get(f.created.dispatchId) }?.status)
 
             // The last one fires the target exactly once.
             assertEquals(HttpStatusCode.OK, client.answerWith(f.created.questionIds[1], "two").status)
             coVerify(exactly = 1) { f.runStarter.start(any(), any(), any(), any()) }
-            assertEquals(DispatchStatus.DISPATCHED, runBlocking { f.dispatches.get(f.created.dispatchId) }?.status)
+            assertEquals(DispatchStatus.DISPATCHED, runBlocking { f.dispatchRecords.get(f.created.dispatchId) }?.status)
         }
 
     @Test
@@ -207,8 +217,9 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
             }
-            runBlocking { f.dispatches.cancel(f.created.dispatchId) }
+            runBlocking { f.dispatchRecords.cancel(f.created.dispatchId) }
 
             // The member questions went with the group, so there is nothing left to answer.
             assertEquals(HttpStatusCode.NotFound, client.answerWith(f.created.questionIds.first(), "one").status)
@@ -222,8 +233,9 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
             }
-            runBlocking { f.dispatches.sweepExpired() }
+            runBlocking { f.dispatchRecords.sweepExpired() }
 
             assertEquals(HttpStatusCode.NotFound, client.answerWith(f.created.questionIds.first(), "one").status)
             coVerify(exactly = 0) { f.runStarter.start(any(), any(), any(), any()) }
@@ -243,7 +255,7 @@ class QuestionsRoutesTest {
             application {
                 installGrantsApp(
                     tokens,
-                    grantsDeps(authorizerFor(tokens), f.questions, mockk(relaxed = true), f.dispatches, f.agents),
+                    grantsDeps(authorizerFor(tokens), f.questions, mockk(relaxed = true), f.dispatches, f.dispatchRecords, f.agents),
                 )
             }
 
@@ -264,6 +276,7 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
 
@@ -280,6 +293,7 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
 
@@ -299,6 +313,7 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
 
@@ -317,6 +332,7 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
             assertEquals(HttpStatusCode.OK, client.answerWith(f.created.questionIds.first(), SECRET_ANSWER).status)
@@ -434,6 +450,7 @@ class QuestionsRoutesTest {
             mountApiV1Routes {
                 every { questionsService } returns f.questions
                 every { dispatchService } returns f.dispatches
+                every { dispatchRecordService } returns f.dispatchRecords
                 every { agentsService } returns f.agents
             }
 

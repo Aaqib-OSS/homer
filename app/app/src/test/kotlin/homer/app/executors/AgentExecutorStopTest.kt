@@ -51,7 +51,7 @@ class AgentExecutorStopTest : AgentExecutorTestBase() {
     private val clockMs = AtomicLong(NOW * 1_000)
 
     /** An executor of [agent] that reads the run deadline off [clockMs]. */
-    private fun clockedExecutor(agent: Agent) = executor(agent, config = ExecutionConfig(clock = clockMs::get))
+    private fun clockedExecutor(agent: Agent) = executor(agent, config = ExecutionConfig(nowMs = clockMs::get))
 
     /** Moves [clockMs] to [epochSec], as a step that runs that long would. */
     private fun outliveUntil(epochSec: Long) = clockMs.set(epochSec * 1_000)

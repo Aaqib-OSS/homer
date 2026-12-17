@@ -91,7 +91,10 @@ class ExternalRunnerTest : E2eTestBase() {
             assertTrue(queue.pending >= 0)
 
             for (path in listOf("/api/v1/runners", "/api/v1/runners/queue")) {
-                val scoped = E2e.unauthClient.get(path) { header(HttpHeaders.Authorization, "Bearer echo-scoped-token") }
+                val scoped =
+                    E2e.unauthClient.get(path) {
+                        header(HttpHeaders.Authorization, "Bearer echo-scoped-token-0123456789abcdef0123456789")
+                    }
                 assertEquals(HttpStatusCode.Forbidden, scoped.status, path)
                 val domain =
                     E2e.unauthClient.get(path) {

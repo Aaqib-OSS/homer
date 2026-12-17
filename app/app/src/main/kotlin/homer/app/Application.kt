@@ -1,6 +1,10 @@
 package homer.app
 
 import homer.app.auth.CsrfProtection
+import homer.app.auth.oidc.OidcAuthorityDirectory
+import homer.app.auth.oidc.OidcSettings
+import homer.app.auth.oidc.OidcSettingsRef
+import homer.app.auth.oidc.buildOidcRouteWiring
 import homer.app.config.applyLogLevelOverrides
 import homer.app.di.bootModules
 import homer.app.exceptions.ConfigurationException
@@ -29,6 +33,7 @@ import homer.app.services.ContinuationSweepService
 import homer.app.services.CronSchedulerService
 import homer.app.services.DispatchSweepService
 import homer.app.services.MaintenanceModeService
+import homer.app.services.QuestionsService
 import homer.app.services.StartupReconciliation
 import homer.app.services.WorkspacePurgeService
 import homer.app.services.persistence.DatabaseService
@@ -228,12 +233,15 @@ private fun Application.configureRouting(
     }
 }
 
-fun Application.configureServer(config: AppConfig) {
+internal fun Application.configureServer(
+    config: AppConfig,
+    oidc: OidcSettings? = null,
+) {
     // `isDraining` is JVM-global and never cleared on exit, so reset it here: a second application in the same
     // JVM would otherwise start draining (`/readyz` 503, runs refused). See ADR-0102.
     isDraining.set(false)
     validateStartupConfig(config)
-    installKoin(config)
+    installKoin(config, oidc)
     installHttpPlugins(config)
     val databaseService = migrateDatabase(config)
 
@@ -243,12 +251,13 @@ fun Application.configureServer(config: AppConfig) {
 
     val drainTimeout = config.server.shutdownDrainSec.seconds
     val background = BackgroundServices(this)
+    val oidcWiring = oidc?.let { buildOidcRouteWiring(it, background.applicationScope, get<OidcAuthorityDirectory>()) }
     subscribeShutdownDrain(databaseService, background, drainTimeout)
     startBackgroundWork(databaseService, background)
 
     val schemes = flattenAuthSchemes(config.server.apiAuth)
     val passwordVerifier = get<PasswordVerifier>()
-    val authSetup = configureAuth(schemes, passwordVerifier)
+    val authSetup = configureAuth(schemes, passwordVerifier, oidcWiring)
 
     warnIfUnsecured(config)
 
@@ -271,8 +280,9 @@ private fun validateStartupConfig(config: AppConfig) {
     validateHmacSignatureScope(config)
     // Abort boot on a too-short session signing secret (checked post-resolution).
     validateSessionSecretStrength(config)
-    // Non-fatal: warn on HMAC keys with no replay window.
+    // Non-fatal: warn on HMAC keys with no replay window, and on operator secrets the next minor release refuses.
     warnOnHmacReplayWindow(config)
+    warnOnShortOperatorSecrets(config)
     // Abort boot unless a set langfuse.serverUrl is https:// or loopback http:// (CWE-319).
     validateLangfuseServerUrl(config)
     // Abort boot on an extraUploads entry whose local path is missing (ADR-0042).
@@ -284,13 +294,17 @@ private fun validateStartupConfig(config: AppConfig) {
  * the whole graph: every module that owns definitions is named there once, and `KoinGraphTest`
  * verifies the same list, so the test cannot be left behind when a module is added.
  */
-private fun Application.installKoin(config: AppConfig) {
+private fun Application.installKoin(
+    config: AppConfig,
+    oidc: OidcSettings?,
+) {
     install(Koin) {
         // slf4jLogger() - Optional logger
         modules(
             // Config module - provide AppConfig as singleton
             module {
                 single { config }
+                single { OidcSettingsRef(oidc) }
             },
             // Application modules
             *bootModules.toTypedArray(),
@@ -312,8 +326,9 @@ private fun Application.installHttpPlugins(config: AppConfig) {
     // Install StatusPages
     configureStatusPages()
 
-    // Install RateLimit
-    configureRateLimiting(config)
+    // Install RateLimit. Koin is installed by now, so the live run registry is reachable: a verified callback
+    // token keys its run's own bucket, an unverified one the shared one. See ADR-0014.
+    configureRateLimiting(config, get<QuestionsService>()::resolveToken)
 
     // Application-level, installed BEFORE configureAuth: the HMAC body-capture plugin reads the whole body in
     // onCall, before any routing-scoped limit attaches.
@@ -468,8 +483,6 @@ private fun Application.apiDeps(
         agentRunStarter = get(),
         mcpToolFactory = get(),
         telemetryService = get(),
-        processFactory = get(),
-        processExecutor = get(),
         artifactService = get(),
         fileOperations = get(),
         cronSchedulerService = background.cronSchedulerService,
@@ -481,8 +494,10 @@ private fun Application.apiDeps(
         questionsService = get(),
         runMessagesService = get(),
         dispatchService = get(),
+        dispatchRecordService = get(),
         dispatchGroupService = get(),
         continuationService = get(),
+        continuationStartService = get(),
         resultTokenService = get(),
         questionsMcpToolFactory = get(),
         activeSessions = background.activeSessions,
@@ -493,4 +508,5 @@ private fun Application.apiDeps(
         passwordScheme = authSetup.passwordScheme,
         bearerScheme = authSetup.bearerScheme,
         passwordVerifier = passwordVerifier,
+        oidc = authSetup.oidc,
     )

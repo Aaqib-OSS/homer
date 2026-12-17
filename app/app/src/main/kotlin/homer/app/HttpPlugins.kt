@@ -56,6 +56,7 @@ import homer.app.exceptions.ValidationException
 import homer.app.exceptions.WorkspaceException
 import homer.app.exceptions.WorkspacePendingDeleteException
 import homer.app.models.ErrorResponse
+import homer.app.runners.TransferTooLargeException
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -216,6 +217,15 @@ fun Application.configureStatusPages() {
         exception<PayloadTooLargeException> { call, e ->
             call.respondText(
                 apiJson.encodeToString(ErrorResponse.serializer(), ErrorResponse(msg = e.message ?: "Request body too large")),
+                ContentType.Application.Json,
+                HttpStatusCode.PayloadTooLarge,
+            )
+        }
+        // A transfer bound the shared tar/extraction code enforces (ADR-0119); same status and body as
+        // :app's own RunnerTransferTooLargeException, which the handler above does not cover.
+        exception<TransferTooLargeException> { call, e ->
+            call.respondText(
+                apiJson.encodeToString(ErrorResponse.serializer(), ErrorResponse(msg = e.message ?: "Transfer too large")),
                 ContentType.Application.Json,
                 HttpStatusCode.PayloadTooLarge,
             )

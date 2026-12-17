@@ -4,6 +4,7 @@ import homer.app.exceptions.DispatchAgentNotFoundException
 import homer.app.exceptions.DispatchGroupTooLargeException
 import homer.app.exceptions.ValidationException
 import homer.app.fixtures.TestFixtures.firstText
+import homer.app.models.DispatchRegistration
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -63,7 +64,10 @@ class QuestionsMcpGroupToolTest {
     fun `ask_and_dispatch_group registers the group and returns the dispatch and question ids`() =
         runTest {
             coEvery {
-                dispatchGroupService.create(5, any(), "handler", "reply", mapOf("p1" to "v1"), 60)
+                dispatchGroupService.create(
+                    DispatchRegistration(5, "handler", "reply", mapOf("p1" to "v1"), 60),
+                    any(),
+                )
             } returns DispatchGroupService.CreateResult(11, listOf("qid-1", "qid-2"))
             val args =
                 args(
@@ -93,13 +97,13 @@ class QuestionsMcpGroupToolTest {
     fun `ask_and_dispatch_group defaults answerParam and parses the question options`() =
         runTest {
             val specSlot = mutableListOf<List<DispatchGroupService.QuestionSpec>>()
-            coEvery { dispatchGroupService.create(5, capture(specSlot), any(), any(), any(), any()) } returns
+            coEvery { dispatchGroupService.create(any(), capture(specSlot)) } returns
                 DispatchGroupService.CreateResult(1, listOf("qid-1"))
 
             call(args(questions = buildJsonArray { add(question("q1", listOf("a", "b"))) }))
 
             assertEquals(listOf(DispatchGroupService.QuestionSpec("q1", listOf("a", "b"))), specSlot.single())
-            coVerify { dispatchGroupService.create(5, any(), "handler", "answer", emptyMap(), null) }
+            coVerify { dispatchGroupService.create(DispatchRegistration(5, "handler", "answer", emptyMap(), null), any()) }
         }
 
     // A group is registered atomically, so a malformed question must fail the whole call rather
@@ -120,14 +124,14 @@ class QuestionsMcpGroupToolTest {
                 val result = call(case)
                 assertTrue(result.isError == true, "args=$case")
             }
-            coVerify(exactly = 0) { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { dispatchGroupService.create(any(), any()) }
         }
 
     // The service's size refusal reaches the agent as a tool error, not as a failed MCP call.
     @Test
     fun `ask_and_dispatch_group reports the size refusal as a tool error`() =
         runTest {
-            coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } throws
+            coEvery { dispatchGroupService.create(any(), any()) } throws
                 DispatchGroupTooLargeException(8)
 
             val result = call(args())
@@ -141,7 +145,7 @@ class QuestionsMcpGroupToolTest {
     @Test
     fun `ask_and_dispatch_group reports an unknown agent as a tool error`() =
         runTest {
-            coEvery { dispatchGroupService.create(any(), any(), any(), any(), any(), any()) } throws
+            coEvery { dispatchGroupService.create(any(), any()) } throws
                 DispatchAgentNotFoundException("nope")
 
             val result = call(args(agent = "nope"))
@@ -189,7 +193,7 @@ class QuestionsMcpGroupToolTest {
     fun `ask_and_dispatch_group passes a negative ttlSec through for the service to refuse`() =
         runTest {
             coEvery {
-                dispatchGroupService.create(5, any(), "handler", "answer", emptyMap(), -30)
+                dispatchGroupService.create(DispatchRegistration(5, "handler", "answer", emptyMap(), -30), any())
             } throws ValidationException("ttlSec must be > 0; got -30", "ttlSec")
 
             val result = call(args(ttlSec = -30))

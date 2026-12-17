@@ -31,34 +31,45 @@ class HookServiceTest {
     private val authorizer =
         mockk<Authorizer>().also { every { it.canDispatchHop(any(), any(), any()) } returns true }
 
+    /** The real fire service over the same mocks, as `HookWiring` builds it. */
+    private fun fires(
+        logger: Logger,
+        config: HookConfig,
+        now: () -> Long,
+    ) = HookFireService(
+        repository = repo,
+        derivedRunStarter =
+            DerivedRunStarter(agents, authorizer, runStarter, mockk<AgentInputResolver>(relaxed = true), processManager, logger),
+        processManager = processManager,
+        logger = logger,
+        config = config,
+        nowSec = now,
+    )
+
     private fun service(
         config: HookConfig = HookConfig(),
         now: Long = 1000L,
     ) = HookService(
-        repo,
-        runStarter,
-        agents,
-        authorizer,
-        mockk<AgentInputResolver>(relaxed = true),
-        processManager,
-        LoggerFactory.getLogger("t"),
-        config,
-    ) { now }
+        repository = repo,
+        fires = fires(LoggerFactory.getLogger("t"), config) { now },
+        agents = agents,
+        logger = LoggerFactory.getLogger("t"),
+        config = config,
+        nowSec = { now },
+    )
 
     /** The same service over [logger], so a test can assert the lines it writes. */
     private fun serviceOver(
         logger: Logger,
         config: HookConfig = HookConfig(),
     ) = HookService(
-        repo,
-        runStarter,
-        agents,
-        authorizer,
-        mockk<AgentInputResolver>(relaxed = true),
-        processManager,
-        logger,
-        config,
-    ) { 1000L }
+        repository = repo,
+        fires = fires(logger, config) { 1000L },
+        agents = agents,
+        logger = logger,
+        config = config,
+        nowSec = { 1000L },
+    )
 
     private fun hook(
         id: Int,

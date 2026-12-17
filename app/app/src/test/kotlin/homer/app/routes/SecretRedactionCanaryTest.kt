@@ -3,6 +3,9 @@ package homer.app.routes
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.ResetDrainingExtension
+import homer.app.auth.oidc.OidcAccessRule
+import homer.app.auth.oidc.OidcMapping
+import homer.app.auth.oidc.OidcSettings
 import homer.app.configureServer
 import homer.app.fixtures.eventually
 import homer.app.fixtures.send
@@ -10,9 +13,12 @@ import homer.app.infra.PasswordVerifier
 import homer.app.infra.RunLineage
 import homer.app.infra.SecretRedactor
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.models.Action
 import homer.app.models.Agent
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
+import homer.app.models.DispatchRegistration
+import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.LockStrategy
 import homer.app.models.McpServerConfig
@@ -26,8 +32,9 @@ import homer.app.models.Server
 import homer.app.models.TagValidation
 import homer.app.models.TokenConfig
 import homer.app.services.AgentsService
+import homer.app.services.ContinuationRegistration
 import homer.app.services.ContinuationService
-import homer.app.services.DispatchService
+import homer.app.services.DispatchRecordService
 import homer.app.services.ProcessEvent
 import homer.app.services.ProcessEventBroadcaster
 import homer.app.services.ProcessManager
@@ -356,20 +363,38 @@ class SecretRedactionCanaryTest {
         val question = questions.ask(watched, "Proceed?")
         val dispatch =
             app
-                .get<DispatchService>()
-                .create(watched, "Pick?", emptyList(), CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null)
+                .get<DispatchRecordService>()
+                .create(
+                    DispatchRegistration(watched, CANARY_AGENT, "answer", mapOf("canary" to secretCanary), null),
+                    "Pick?",
+                    emptyList(),
+                )
         // A dispatch-bound answer that becomes the target's `secret: true` input: the questions list must
         // serve it masked, or the canary reaches the sweep through this row (ADR-0052).
         val answered =
             app
-                .get<DispatchService>()
-                .create(watched, "Which token?", emptyList(), CANARY_AGENT, "canary", emptyMap(), null)
+                .get<DispatchRecordService>()
+                .create(
+                    DispatchRegistration(watched, CANARY_AGENT, "canary", emptyMap(), null),
+                    "Which token?",
+                    emptyList(),
+                )
         questions.answer(answered.questionId, secretCanary)
         val watchedToo = processes.obtainProcessId(NewRunRecord(CANARY_AGENT, owner = ADMIN))
         val continuation =
             app
                 .get<ContinuationService>()
-                .create(watched, watchedToo, CANARY_AGENT, mapOf("canary" to secretCanary), "result", null, null)
+                .create(
+                    ContinuationRegistration(
+                        watched,
+                        CANARY_AGENT,
+                        mapOf("canary" to secretCanary),
+                        "result",
+                        null,
+                    ),
+                    watchedToo,
+                    null,
+                )
         return Canary(processId, watched, question.id, dispatch.dispatchId, continuation, answered.questionId, callbackToken)
     }
 
@@ -397,11 +422,28 @@ class SecretRedactionCanaryTest {
         writeAgent(phaseOne = true)
         writeLoadErrorAgents()
         application {
-            configureServer(config())
+            configureServer(config(), oidc = oidcSettings())
             app = this
         }
         startApplication()
     }
+
+    /**
+     * OIDC wiring so the canary boot mounts every optional surface the routes know (the two OIDC
+     * handshake routes among them, whose CANARY_ROUTES rows then name registered routes). The issuer
+     * is unreachable on purpose: the sweep never drives a login, and discovery backs off in the background.
+     */
+    private fun oidcSettings(): OidcSettings =
+        OidcSettings(
+            issuer = "http://localhost:1",
+            clientId = "canary-oidc-client",
+            clientSecret = "canary-oidc-client-secret",
+            redirectUri = "http://localhost:3000/api/v1/auth/oidc/callback",
+            access = OidcAccessRule("groups", listOf("member")),
+            mappings = listOf(OidcMapping("groups", "member", grants = listOf(Grant(listOf("*"), listOf(Action.READ))))),
+            sessionSecret = "canary-oidc-session-secret-aaaaaaaaaa",
+            cookieSecure = false,
+        )
 
     /**
      * Two directories every scan fails, so `/agents/load-errors` serves real messages: one whose `env` references

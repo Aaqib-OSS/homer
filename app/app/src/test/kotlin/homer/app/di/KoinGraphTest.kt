@@ -3,6 +3,7 @@ package homer.app.di
 import homer.app.executors.QuestionExpiry
 import homer.app.executors.QuestionRegistration
 import homer.app.executors.RunInputBytes
+import homer.app.executors.RunKiller
 import homer.app.executors.RunMessageExpiry
 import homer.app.executors.RunRecords
 import homer.app.executors.RunWorkRecords
@@ -20,6 +21,7 @@ import homer.app.runners.ConfiguredRunners
 import homer.app.runners.RunnerLookup
 import homer.app.runners.kubernetes.ActiveRunIds
 import homer.app.runners.queue.RegisteredRunner
+import homer.app.services.QuestionWaitPolicy
 import homer.app.services.persistence.ProcessRecordReads
 import org.junit.jupiter.api.Test
 import org.koin.core.annotation.KoinExperimentalAPI
@@ -29,6 +31,7 @@ import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.koin.test.verify.verify
 import java.nio.file.Path
+import java.time.Clock
 import kotlin.test.assertEquals
 
 /**
@@ -68,16 +71,21 @@ class KoinGraphTest {
                 Boolean::class,
                 Map::class,
                 Path::class,
+                Clock::class,
+                Function0::class,
+                Function1::class,
                 // Config sections read out of `AppConfig` and passed inline.
                 MaintenanceConfig::class,
                 McpServerConfig::class,
                 QuestionsConfig::class,
+                // The question tools' ask-and-wait timing, built inline from `server.questions`.
+                QuestionWaitPolicy::class,
                 RunMessagesConfig::class,
                 SessionSpendConfig::class,
                 CostRecorder::class,
                 LlmStepTelemetry::class,
                 // Ports implemented by a service registered under its own type: `ProcessManager` (run, question,
-                // message, input-byte and step records), `RunnerRegistry` (runners, runner lookup), `AgentSubRunStarter`.
+                // message, input-byte, kill and step records), `RunnerRegistry` (runners, runner lookup), `AgentSubRunStarter`.
                 ActiveRunIds::class,
                 ConfiguredRunners::class,
                 ProcessRecordReads::class,
@@ -85,6 +93,7 @@ class KoinGraphTest {
                 QuestionRegistration::class,
                 RegisteredRunner::class,
                 RunInputBytes::class,
+                RunKiller::class,
                 RunMessageExpiry::class,
                 RunnerLookup::class,
                 RunRecords::class,
@@ -103,11 +112,12 @@ class KoinGraphTest {
                 listOf(
                     "Logger",
                     "ExecutionConfig",
-                    "TextCompiler",
+                    "DefaultTextCompiler",
                     "FileOperations",
                     "ProcessEventBroadcaster",
                     "InputSchemaValidator",
                     "PasswordVerifier",
+                    "OidcAuthorityDirectory",
                     "Authorizer",
                     "ActiveSessionsRegistry",
                     "RunnerStateSink",
@@ -137,6 +147,7 @@ class KoinGraphTest {
                 // executionModule
                 listOf(
                     "WorkspaceConfigFactory",
+                    "WorkspaceEnvConfig",
                     "LockManager",
                     "ParallelRunsManager",
                     "SweepStatus",
@@ -145,12 +156,18 @@ class KoinGraphTest {
                     "ProcessDeps",
                     "ProcessFactory",
                     "AgentRunStarter",
+                    "RunPreflight",
+                    "StartAdmission",
                     "CoroutineScope",
                     "ProcessExecutor",
+                    "RunInputCap",
+                    "ProcessTerminalCleanup",
                     "RunAgentExecutor",
                     "LangGraphExecutor",
                     "RunnerCmdExecutor",
                     "CommandExecutorFactory",
+                    "LlmCommandExecutors",
+                    "LlmHarnessConfig",
                 ),
                 // servicesModule
                 listOf(
@@ -162,14 +179,27 @@ class KoinGraphTest {
                     "GraphStateRunner",
                     "LangGraphRunStatusService",
                     "MaintenanceModeService",
+                    "InterruptedRunReconciler",
                     "StartupReconciliation",
+                    "McpRunOutcome",
+                    "McpRunTools",
+                    "McpAgentTools",
                     "McpToolFactory",
                     "QuestionsService",
                     "RunMessagesService",
+                    "DispatchTuning",
+                    "ContinuationTuning",
+                    "DispatchTargetGate",
+                    "DerivedRunStarter",
+                    "DispatchRecordService",
                     "DispatchGroupService",
                     "DispatchService",
                     "DispatchSweepService",
+                    "ContinuationRegistrationGate",
+                    "ContinuationResultReader",
+                    "ContinuationFireService",
                     "ContinuationService",
+                    "ContinuationStartService",
                     "ResultTokenService",
                     "ContinuationSweepService",
                     "QuestionsWorkspaceSetup",
@@ -187,6 +217,7 @@ class KoinGraphTest {
                 // hookModule
                 listOf(
                     "HookRepository",
+                    "HookFireService",
                     "HookService",
                 ),
             )

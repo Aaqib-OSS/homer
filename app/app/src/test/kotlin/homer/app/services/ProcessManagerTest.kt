@@ -66,15 +66,22 @@ class ProcessManagerTest {
     ): ProcessManager {
         val registry = ProcessJobRegistry()
         val repository = ProcessRepository(PersistenceTestSupport.tempDatabase(), registry)
+        val recordHooks = hookRecording
+        val hooksRecorded = onHooksRecorded
+        val evicted = onProcessEvicted
         return ProcessManager(
             repository = repository,
             jobRegistry = registry,
             logger = mockLogger,
-            maxProcesses = maxProcesses,
-            workspaceRoot = workspaceRoot,
-            onProcessEvicted = onProcessEvicted,
-            hookRecording = hookRecording,
-            onHooksRecorded = onHooksRecorded,
+            config = ProcessManagerConfig(maxProcesses = maxProcesses, workspaceRoot = workspaceRoot),
+            effects =
+                object : ProcessTransitionEffects {
+                    override fun hookRecording(): HookRecording? = recordHooks()
+
+                    override suspend fun onHooksRecorded(recorded: RecordedHooks) = hooksRecorded(recorded)
+
+                    override suspend fun onProcessEvicted(processId: Int) = evicted(processId)
+                },
         )
     }
 
@@ -316,7 +323,7 @@ class ProcessManagerTest {
     @Test
     fun `compareAndSetStatus should refuse to overwrite KILLED with FINISHED`() =
         runTest {
-            // DefaultLockManager set KILLED while ProcessExecutor is about to write FINISHED: KILLED must win.
+            // LockManager set KILLED while ProcessExecutor is about to write FINISHED: KILLED must win.
             val id = processManager.obtainProcessId(NewRunRecord("test-agent"))
             processManager.setProcessStatus(id, ProcessStatus.WORKING)
             processManager.setProcessStatus(id, ProcessStatus.KILLED)

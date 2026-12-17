@@ -257,7 +257,7 @@ Output:
 | GET | `/api/v1/agents/{name}/files/{path...}` | Read a text file inside an agent's directory (paths inside a nested agent's directory are 404, ADR-0068) | `edit` grant on `name`. `404` for an unknown agent or one the caller holds no grant on; `403` when it holds another grant but not `edit` |
 | PUT | `/api/v1/agents/{name}/files/{path...}` | Write a file (body: `{ content }` → `200 { path, ok }`; `400` on a malformed body; `422` if `agent.yaml`/`agent.json` fails schema, or if its `env` or `cron.enabled` names a host variable with `@SYSENV:` that neither `agentSysEnvAllowlist` lists nor `globalEnv` references; paths inside — or reached through a symlink into — a nested agent's directory are 404, ADR-0068); a definition file declaring a new agent name also needs edit on that name, an unparsable definition-named file outside the agent's own root is denied (404), and a definition discovery could not load (deeper than its depth cap or under a hidden directory) is refused as 400 | `edit` grant on `name`. `404` for an unknown agent or one the caller holds no grant on; `403` when it holds another grant but not `edit` |
 | DELETE | `/api/v1/agents/{name}/files/{path...}` | Delete a file (refuses `agent.yaml`/`agent.json`; paths inside a nested agent's directory are 404, ADR-0068) | `edit` grant on `name`. `404` for an unknown agent or one the caller holds no grant on; `403` when it holds another grant but not `edit` |
-| POST | `/api/v1/agents/{name}/debug` | Run a single command (body: `{ commandIndex, env?, queryParams?, body?, headers? }`). `400` malformed body, `commandIndex` out of range, `env` overriding a reserved name, or an unusable `cooldown.key` (an unresolved placeholder, or a rendered value that is empty, over 128 characters, or outside `[A-Za-z0-9._:/-]`); `413` resolved inputs over [`server.maxInputBytes`](SERVER.md#servermaxinputbytes); `503` process manager at capacity or the server is draining. | `debug` grant on `name` (never implied by a wildcard grant — only `role: admin` or an explicit `debug` action). `404` for an unknown agent or one the caller holds no grant on; `403` when it holds another grant but not `debug`; `429` when the agent's `cooldown.minInterval` is active (the `afterFailure` window does not gate this path) |
+| POST | `/api/v1/agents/{name}/debug` | Run a single command (body: `{ commandIndex, env?, queryParams?, body?, headers? }`). `400` malformed body, `commandIndex` out of range, `env` overriding a reserved name, or an unusable `cooldown.key` (an unresolved placeholder, or a rendered value that is empty, over 128 characters, or outside `[A-Za-z0-9._:/-]`); `429` cost cap exceeded or the agent's `cooldown.minInterval` active (the `afterFailure` window does not gate this path); `413` resolved inputs over [`server.maxInputBytes`](SERVER.md#servermaxinputbytes); `503` process manager at capacity or the server is draining. | `debug` grant on `name` (never implied by a wildcard grant — only `role: admin` or an explicit `debug` action). `404` for an unknown agent or one the caller holds no grant on; `403` when it holds another grant but not `debug` |
 | POST | `/api/v1/agents/{name}/cron-run` | Fire `name` immediately with cron semantics — source `cron`, owner `system:cron`, no caller-supplied inputs, the same code path as a tick. A preflight refusal (cost cap, cooldown, a required input with no default, resolved inputs over [`server.maxInputBytes`](SERVER.md#servermaxinputbytes), the process manager at capacity, or the server draining during the shutdown drain) starts nothing and is only logged — the response is still `204` with no body, exactly as on a tick. Lock and parallel-run limits are applied inside the run, as on a tick: a `SKIP_CURRENT` collision, a `REJECT` cap or a full wait queue (runs waiting for a slot or for a lock) creates a process that ends `FAILED`. Works on any agent, with or without a `cron` block, and on one whose schedule is off (`cron.enabled: false`); the new process id is read from `GET /api/v1/agents` (`cron.lastRunProcessId`) once it is the agent's most recent run, which is surfaced only for agents that declare `cron` (others report `cron: null`). See [ADR-0080](../docs/adr/0080-manual-cron-fire-endpoint.md). | `admin` role required; `404` for an unknown agent, identical to not-found |
 | POST | `/api/v1/processes/{id}/retry` | Retry a terminal process (FINISHED/FAILED/KILLED) with the same agent and inputs. The stored input values (as the source run resolved them, after transformers, keyed by `envName`) are re-validated against the **current** agent's input definitions: a since-tightened or newly-required input, or an unusable `cooldown.key` — an unresolved placeholder, a rendered value that is empty, over 128 characters, or outside `[A-Za-z0-9._:/-]`, or a placeholder naming an input that was secret when the source run stored its values — rejects the retry with `400`, and values for inputs removed since are dropped. The agent's `inputSchema` is **not** re-checked: the request body it validates is not stored. `409` for a non-terminal source (use resume for `UNKNOWN`); `404` when the agent no longer exists; `429` cost cap exceeded or the agent's `cooldown.minInterval` active (a manual retry is not gated by `afterFailure`); `413` the stored inputs exceed [`server.maxInputBytes`](SERVER.md#servermaxinputbytes); `503` process manager at capacity or the server is draining. Checks run in order: visibility, then status (`409`), then agent existence (`404`), then the `run` grant — so a caller that can see the run but lacks `run` can still get the `409` or the agent-missing `404`. | Visible to caller + a `run` grant on its agent (`404`, existence hidden, otherwise — owner alone does not grant retry) |
 | GET | `/api/v1/processes/{id}/langgraph` | LangGraph run introspection: thread id and, with `?graph=true`, the graph `topology` plus per-node status and `traversed` (the edges the run took, when the runtime reports them). `404` when the run's agent no longer exists (answered before the run's LangGraph state is read), and `404` if the process is not a LangGraph run (no run-identity artifact). See [below](#get-apiv1processesidlanggraph). | Visible to `admin`, the process's owner, or a `read` grant on its agent (`404`, existence hidden, otherwise) |
@@ -288,9 +288,187 @@ Output:
 | POST | `/api/v1/auth/logout` | Clear the session cookie. Idempotent — returns 204 whether or not a cookie was present. Only mounted when `apiAuth: password` (or `combined` with `password`). | Not required |
 | GET | `/api/v1/auth/me` | Returns `{ username, role, grants }` for the caller's own principal — the console's capability source. When a `bearer` scheme is configured, a request carrying `Authorization: Bearer` is answered for that token (its name, role and grants; never the token itself) and gets `401` for an unknown token; without a `bearer` scheme the header is ignored. Any other request is answered for its session cookie, `401` for a missing, expired or revoked session. Mounted when `apiAuth` has a `bearer` or a `password` scheme. | Bearer token or session cookie |
 | POST | `/mcp` | Stateless Streamable HTTP MCP endpoint exposing opted-in agents as MCP tools. Only mounted when `server.mcp.enabled`. See [MCP Server](#mcp-server). | Any authenticated caller (open under `unsecured`) |
+| GET | `/mcp` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Any authenticated caller (open under `unsecured`) |
+| DELETE | `/mcp` | Always `405 Method Not Allowed` — the endpoint is POST-only. | Any authenticated caller (open under `unsecured`) |
 | POST | `/mcp/questions` | MCP question tools (`ask_user`, `check_answer`, `ask_user_and_wait`, `ask_and_dispatch`, `ask_and_dispatch_group`) and `check_messages` for the running command's Claude process. Only mounted when `server.mcp.enabled`. See [MCP question tools](#mcp-question-tools). | Callback token (`HMR_CALLBACK_TOKEN`) |
+| GET | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | None — always `405`, the endpoint is POST-only |
+| DELETE | `/mcp/questions` | Always `405 Method Not Allowed` — the endpoint is POST-only. | None — always `405`, the endpoint is POST-only |
 
-### `GET /api/v1/stream/processes/{processId}/llm-events`
+### `GET /api/v1/status/all`
+
+Get a list of all processes with optional filtering, ordering, and pagination.
+
+Filtered to the runs the caller can see (`admin` ∪ owner ∪ `read` grant on the agent — see [Process ownership and visibility](SERVER.md#process-ownership-and-visibility)); a run the caller cannot see is simply absent, and `total` counts only visible runs.
+
+**Query Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `types` | string | No | - | Comma-separated list of status types to filter. Valid values: CREATED, WORKING, FINISHED, KILLED, FAILED, UNKNOWN (case-insensitive) |
+| `order` | string | No | `desc` | Sort order by process ID. Valid values: `asc`, `desc` |
+| `limit` | integer | No | `100` | Maximum number of results to return. Must be between 1 and 1000 |
+| `offset` | integer | No | `0` | Number of results to skip. Must be >= 0 |
+| `agentName` | string | No | - | Exact-match filter on the agent name (case-sensitive) |
+| `parentProcessId` | integer | No | - | Only runs whose parent (the run that caused them) has this id. Must be a positive integer |
+| `rootProcessId` | integer | No | - | Only the runs belonging to the flow rooted at this run — its descendants at every depth, in one paginated read. Must be a positive integer. Rows with no stored root (pre-v22 rows, or a descendant whose root had already been evicted when the descendant started) are not matched. The id is also gated on visibility: a flow root the caller cannot see reads as an empty list, never as an unfiltered list |
+| `roots` | boolean | No | - | `true` returns only runs with no parent (`parent_process_id IS NULL`) — one row per flow. Composes with `types`, `agentName` and `tag` |
+| `tag` | string | No | - | Subject-tag filter `key:value`. Repeatable; repeated values AND together (a run must carry every one). At most 10, each at most 193 characters |
+
+**Request Examples**:
+
+```bash
+# Get all processes (default: desc order, limit 100)
+curl "http://localhost:8080/api/v1/status/all" \
+  -H "Authorization: Bearer your-token-here"
+
+# Filter by status types
+curl "http://localhost:8080/api/v1/status/all?types=WORKING,FINISHED" \
+  -H "Authorization: Bearer your-token-here"
+
+# Order ascending
+curl "http://localhost:8080/api/v1/status/all?order=asc" \
+  -H "Authorization: Bearer your-token-here"
+
+# Pagination
+curl "http://localhost:8080/api/v1/status/all?limit=50&offset=0" \
+  -H "Authorization: Bearer your-token-here"
+
+# Combine all parameters
+curl "http://localhost:8080/api/v1/status/all?types=WORKING&order=asc&limit=20&offset=10" \
+  -H "Authorization: Bearer your-token-here"
+
+# Case-insensitive status types
+curl "http://localhost:8080/api/v1/status/all?types=working,finished" \
+  -H "Authorization: Bearer your-token-here"
+
+# Filter by agent name (exact match)
+curl "http://localhost:8080/api/v1/status/all?agentName=deploy-service" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+**Success Response (200 OK)**:
+
+```json
+{
+  "processes": [
+    {
+      "id": 12345,
+      "status": "WORKING",
+      "agentName": "example-agent",
+      "history": [
+        {
+          "timestamp": 1700000000,
+          "status": "CREATED"
+        },
+        {
+          "timestamp": 1700000100,
+          "status": "WORKING"
+        }
+      ],
+      "executions": [
+        {
+          "label": "cmd",
+          "start": 1700000050,
+          "end": 1700000090,
+          "resultCode": 0,
+          "stdOut": "/tmp/homer/workspace-12345/artifacts/cmd_0.out",
+          "stdErr": "/tmp/homer/workspace-12345/artifacts/cmd_0.err",
+          "errMsg": null
+        }
+      ]
+    }
+  ],
+  "total": 150,
+  "offset": 0,
+  "limit": 100
+}
+```
+
+**Response Fields**:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `processes` | array | Array of process information objects (same format as `/status/{processId}`) |
+| `total` | integer | Total number of matching processes before pagination |
+| `offset` | integer | The offset that was applied |
+| `limit` | integer | The limit that was applied |
+
+**Error Responses (400 Bad Request)** — an invalid `types`, `order`, `limit` or `offset` value:
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid status types: INVALID"
+}
+```
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid order parameter. Must be 'asc' or 'desc'"
+}
+```
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid limit parameter. Must be between 1 and 1000"
+}
+```
+
+```json
+{
+  "err": 1,
+  "msg": "Invalid offset parameter. Must be >= 0"
+}
+```
+
+**Usage Notes**:
+
+- Status types are case-insensitive (e.g., `working`, `WORKING`, or `Working` all work)
+- When no processes match the filter, returns an empty `processes` array with `total: 0`
+- The `total` field represents the count before pagination, useful for building pagination UI
+- Default ordering is descending (newest processes first)
+- Multiple status types can be specified as comma-separated values
+- Clients can calculate whether there are more results via `offset + limit < total`
+
+### Streaming endpoints (Server-Sent Events)
+
+Four read-only SSE endpoints under `/api/v1/stream/*` stream realtime updates to clients. All require the same bearer authentication as other `/api/v1/*` endpoints. All emit a `: ping` comment line immediately on connect — flushing the response headers, which Netty otherwise defers until the first body byte — and every 15 seconds thereafter to keep idle connections open through proxies.
+
+**Concurrent streams are capped per caller and server-wide.** Each caller (keyed like the per-caller rate limit: principal name, else the TCP peer) may hold at most 100 open streams across all four endpoints, and all callers together at most 1000; a further stream request gets `429 Too Many Requests` without opening the stream. The `429` is bodiless, `Cache-Control: no-store`, with `Retry-After: 1`. The server-wide slot is reserved first and rolled back when the per-caller cap refuses, rather than checked together with the per-caller count in one fused step: the fused form would put both counters behind one lock on the open path, so the reserve-and-rollback keeps the per-caller update lock-free at the cost of reserving a slot a refusal gives straight back — a refusal leaves neither count changed either way.
+
+**Single-instance only.** Events are broadcast in-process via a `MutableSharedFlow`; there is no cross-node pub/sub. Horizontal scaling (running multiple Homer replicas behind a load balancer) would require adding Redis/Kafka as a backplane — not currently supported.
+
+#### `GET /api/v1/stream/processes`
+
+Emits process lifecycle, question and run-message events, filtered to the runs the caller can see (see [Process ownership and visibility](SERVER.md#process-ownership-and-visibility)).
+
+| Event | Data |
+|-------|------|
+| `process.status` | `{"processId": int, "status": "CREATED"\|"WORKING"\|"FINISHED"\|"FAILED"\|"KILLED"\|"UNKNOWN", "agentName": string}` |
+| `process.cmd` | `{"processId": int, "label": string\|null, "startedAt": int\|null}` (Unix seconds) |
+| `question.asked` | `{"processId": int, "questionId": string, "agentName": string}` |
+| `question.answered` | `{"processId": int, "questionId": string}` |
+| `question.expired` | `{"processId": int, "questionId": string}` |
+| `message.queued` | `{"processId": int, "messageId": string}` |
+| `message.delivered` | `{"processId": int, "messageId": string}` |
+| `message.undelivered` | `{"processId": int, "messageId": string}` |
+
+```bash
+curl -N "http://localhost:8080/api/v1/stream/processes" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+#### `GET /api/v1/stream/agents`
+
+Emits an event every time the agent set is reloaded: after `POST /api/v1/agents/reload`, and after an agent file is written or deleted, or an agent created, through the agent files API. Each list is filtered to the agents the caller holds a grant on.
+
+| Event | Data |
+|-------|------|
+| `agent.reload` | `{"added": [string], "updated": [string], "removed": [string]}` |
+
+#### `GET /api/v1/stream/processes/{processId}/llm-events`
 
 Each `llm.event` frame carries one harness-neutral event, translated from the
 command's stdout by its harness adapter, except the starting `prompt`, which
@@ -312,7 +490,8 @@ written after the stream's last poll of a failed attempt may not appear before
 the file is truncated by the next attempt; a per-attempt template (with
 `{{HMR_CMD_ATTEMPT}}`) keeps each attempt's own file. `llm.end`
 (`{}`) closes the stream once the process is terminal (with `cmd`, also once a
-later command has started) and the files are drained.
+later command has started) and the files are drained. Poll latency is set by
+[`server.claudeStreamPollMs`](SERVER.md#server-fields).
 
 `event.type` is one of seven kinds — six translated from the CLI plus the
 Homer-injected `prompt` ([ADR-0070](../docs/adr/0070-llm-harness-adapter-boundary.md)) —
@@ -336,6 +515,35 @@ data: {"processId":12345,"cmdIndex":2,"attemptIndex":0,"event":{"type":"assistan
 event: llm.end
 data: {}
 ```
+
+#### `GET /api/v1/stream/processes/{processId}/logs`
+
+Tails a command's stdout or stderr file. New bytes are emitted as they are written.
+
+**Query Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `cmd` | integer | No | `0` | The command's index in the agent's `commands` (0-based); a step is matched by the index it recorded, or, for a run recorded before the field existed, by the row's position among the run's rows |
+| `stream` | string | No | `out` | `out` or `err` |
+
+**Headers**:
+
+| Header | Description |
+|--------|-------------|
+| `Last-Event-ID` | Byte offset to resume from on reconnect. Absent = start from byte 0 (the whole file so far). |
+
+| Event | Id | Data |
+|-------|-----|------|
+| `log.chunk` | `<new-byte-offset>` | `{"content": string}` — the offset travels only in the SSE `id`; content is at most 1 MiB, cut on a whole UTF-8 character, so chunks concatenate safely |
+| `log.end` | — | `{}` — emitted when the process reaches a terminal status and the final bytes have been flushed |
+
+```bash
+curl -N "http://localhost:8080/api/v1/stream/processes/12345/logs?cmd=0&stream=out" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+The tailer polls file length every 500 ms — sufficient latency for UI updates without relying on unreliable cross-platform filesystem watch APIs.
 
 ### `GET /api/v1/costs/monthly?month=YYYY-MM`
 
@@ -581,6 +789,83 @@ process's current status) and `X-File-Complete` (`false` while the process
 is still `WORKING`/`CREATED` and may still append to the file, `true`
 otherwise) headers.
 
+**Query Parameters**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `processId` | integer | Yes | Process identifier |
+| `path` | string | Yes | Relative path from the artifacts directory (e.g. `cmd_0.out`, `cmd_1.err`) |
+
+**Response Headers**:
+
+| Header | Type | Description |
+|--------|------|-------------|
+| `X-Process-Status` | string | Current process status (CREATED, WORKING, FINISHED, KILLED, FAILED, UNKNOWN) |
+| `X-File-Complete` | boolean | `true` if the file is complete, `false` if still being written by an active process |
+| `Content-Type` | string | `text/plain` (no `charset` parameter) |
+
+**Error Responses**:
+
+Missing or invalid `processId`, a missing `path`, or a path that traverses (`..`), is absolute or escapes the artifacts directory returns `400`:
+
+```json
+{ "err": 1, "msg": "Invalid or missing processId parameter" }
+```
+
+```json
+{ "err": 1, "msg": "Missing path parameter" }
+```
+
+```json
+{ "err": 1, "msg": "Invalid path: Path traversal (..) is not allowed" }
+```
+
+```json
+{ "err": 1, "msg": "Invalid path: Absolute paths are not allowed" }
+```
+
+```json
+{ "err": 1, "msg": "Invalid path: Path escapes the artifacts directory" }
+```
+
+An unknown process (also returned when the caller cannot see it), a missing artifact file, a path resolving outside the artifacts directory (e.g. through a symlink), a non-regular file, a hard link, or a process with no artifacts directory returns `404`:
+
+```json
+{ "err": 1, "msg": "Process not found" }
+```
+
+```json
+{ "err": 1, "msg": "Artifact file not found" }
+```
+
+```json
+{ "err": 1, "msg": "Artifact not found" }
+```
+
+```json
+{ "err": 1, "msg": "Process has no artifacts directory" }
+```
+
+An artifact over [`server.maxArtifactBytes`](SERVER.md#server-fields) returns `413` — checked before the download starts and again at open, so a file that grew past the cap after the first check answers the same `413`:
+
+```json
+{ "err": 1, "msg": "Artifact exceeds server.maxArtifactBytes (209715200 > 104857600)" }
+```
+
+**Usage Notes**:
+
+- All command stdout/stderr is automatically written to `<stem>.out` and `<stem>.err` files; the stem comes from the agent's `artifactNameTemplate` and defaults to `cmd_N`, where N is the command index
+- Agents can write custom artifacts to `HMR_ARTIFACTS_DIR` for retrieval via this endpoint
+- The `X-File-Complete` header indicates whether the file is still being written by an active process
+- If a file is incomplete (still being written), clients may poll this endpoint to get updated content
+
+**Example**:
+
+```bash
+curl "http://localhost:8080/api/v1/artifacts?processId=12345&path=cmd_0.out" \
+  -H "Authorization: Bearer your-token-here"
+```
+
 ### `GET /api/v1/processes/{id}/langgraph`
 
 LangGraph run introspection for a process. Returns the run's thread id and
@@ -621,6 +906,71 @@ answered after the visibility check and before the run's identity and state are
 read, so a removed agent is never confused with a run that has no LangGraph
 state (which answers its own `404`).
 
+### `POST /api/v1/processes/{id}/retry`
+
+Retry a finished process (`FINISHED`, `FAILED` or `KILLED`) by launching a new execution of the same agent with the source process's captured `inputParams`. The stored inputs are re-validated against the agent's **current** definition first, exactly as a fresh request would be — plus one replay-specific refusal: a `cooldown.key` placeholder naming an input that was secret when the source run stored its values is refused, which no fresh request could trip over. An `UNKNOWN` run (interrupted by a restart) cannot be retried — use `POST /api/v1/processes/{id}/resume` for a LangGraph run; an `UNKNOWN` run of any other agent cannot be replayed through the API.
+
+The request body is ignored; parameters come from the source process. The returned `processId` identifies the newly started execution, and the source process is left untouched.
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/processes/12345/retry" \
+  -H "Authorization: Bearer your-token-here"
+```
+
+```json
+{
+  "processId": 12346
+}
+```
+
+**Error Responses**:
+
+400 Bad Request — non-integer `id`:
+
+```json
+{ "err": 1, "msg": "Invalid process ID" }
+```
+
+400 Bad Request — a stored input no longer satisfies the agent's current definition (for example a newly required input, or a value the current validation rejects):
+
+```json
+{ "err": 1, "msg": "Cannot retry: agent 'deploy-service' now requires input 'env' which is absent from the original run" }
+```
+
+400 Bad Request — an unusable `cooldown.key` (an unresolved placeholder, a rendered value that is empty, over 128 characters, or outside `[A-Za-z0-9._:/-]`, or a placeholder naming an input that was secret when the source run stored its values):
+
+```json
+{ "err": 1, "msg": "Agent 'deploy-service' has an unusable cooldown.key: placeholder {{MR}} names a secret input" }
+```
+
+404 Not Found — unknown source process, or one the caller cannot retry (see **Authorization** below):
+
+```json
+{ "err": 1, "msg": "Process not found" }
+```
+
+409 Conflict — source process is not `FINISHED`, `FAILED` or `KILLED` (still running, or `UNKNOWN`):
+
+```json
+{ "err": 1, "msg": "Cannot retry a non-terminal process (status: WORKING)" }
+```
+
+429 Too Many Requests — the agent's cost cap or `cooldown.minInterval` refuses the new run (`afterFailure` does not gate this path).
+
+503 Service Unavailable — [`server.maxProcesses`](SERVER.md#server-fields) is reached and no terminal row can be evicted to make room.
+
+404 Not Found — the agent the source process used is no longer registered:
+
+```json
+{ "err": 1, "msg": "Agent 'deploy-service' no longer exists" }
+```
+
+**Authorization**: the caller must be able to see the source run and hold a `run` grant on its agent. Otherwise the response is `404`, the same as not-found.
+
+**Record Retention Note**: retry replays the source process's `inputParams` from its record in the SQLite database. Once that record is gone — purged after the agent's `workspace.purgeAfter` (or `workspace.retain.recordFor`, when set), or evicted at [`server.maxProcesses`](SERVER.md#server-fields) — retrying that process id returns `404`.
+
+**Telemetry**: the retry handler opens a span named `agent_retry_request` with attribute `retry.of_process_id` set to the source process id, so the new execution trace can be linked back to the original.
+
 ### `POST /api/v1/processes/{id}/resume`
 
 Resume a failed LangGraph run from its latest checkpoint. Allowed for
@@ -656,8 +1006,8 @@ actions (`run`/`read`/`control`/`edit`/`debug`) it may reach:
     "apiAuth": {
       "type": "bearer",
       "tokens": {
-        "admin": { "token": "secret-admin-token", "role": "admin" },
-        "ci":    { "token": "ci-token", "grants": [{ "agents": ["deploy-*"], "actions": ["run"] }] }
+        "admin": { "token": "secret-admin-token-0123456789abcdef0123456789", "role": "admin" },
+        "ci":    { "token": "ci-token-0123456789abcdef0123456789", "grants": [{ "agents": ["deploy-*"], "actions": ["run"] }] }
       }
     }
   }
@@ -782,7 +1132,7 @@ The response includes:
 - **currentCommandIndex**: Index of the command currently executing, `null` if none
 - **purgeAt**: Unix epoch seconds when the process is scheduled for purge, `null` if not yet scheduled or still active
 - **inputParams**: The input parameter values the run was started with. Values of `secret: true` inputs (flagged now or at run start) and of any key the current definition does not declare as an input (including control markers such as `HMR_LG_THREAD`) come back as `***`; every value does when the agent is no longer loaded
-- **runner**: The backend that served the run — `{alias, type, podName, podPhase, createdAt, readyAt, endedAt, startupFailure, termination, jobName}`. `type` is the generic backend kind (`local`, `ssh`, `kubernetes`, `external`, or `unknown` for an alias no longer configured) and is always emitted, matching the `kind` on `GET /api/v1/runners`. `alias` is the operator-chosen backend name and is returned **only to an `admin` caller**; every other caller who can see the run gets `alias: null` with the generic `type`, because the alias can name a host, tenant or environment. For a run that got a session and created its workspace it is the `local`, `ssh`, `external` or Kubernetes runner that served it, not the queue filter of a `runnerTags` run. The pod fields (`podName`, `podPhase`, the timestamps, `startupFailure`, `termination`, `jobName`) are populated only for a Kubernetes run. `jobName` names the Job that owns the pod when the runner uses `workload: Job` and is `null` otherwise; in that mode `podName` is `null` until the Job controller has created the pod ([SERVER.md](SERVER.md#job-workload)). `termination` (`{reason, message}`) is set when Kubernetes stopped the pod mid-run (`DeadlineExceeded`, `Evicted`, `OOMKilled`, `PodDeleted`, ...) or when the exec channel into a pod that was still running was lost (`ExecChannelLost`, a reason Homer sets itself); `DeadlineExceeded` means the runner's `maxRunSeconds` was hit. A client that switches on known reasons must tolerate a reason it does not know. On a Kubernetes stop the `message` is the kubelet's, else the main container's exit code, else `Pod phase <phase>` (a pod being deleted reads `Pod phase Running`), never the container's termination log, which the agent can write; on `ExecChannelLost` it is Homer-built text — what closed the channel plus the pod's last event or diagnostic — with the command's secret env values masked. `reason` and `message` are each one line of at most 512 characters. The whole `runner` block is `null` for a run that never got a session (claim timeout, refused claim, or a run from before this field was populated), and for a run whose workspace creation failed after the session opened
+- **runner**: The backend that served the run — `{alias, type, podName, podPhase, createdAt, readyAt, endedAt, startupFailure, termination, jobName}`. `type` is the generic backend kind (`local`, `ssh`, `kubernetes`, `external`, or `unknown` for an alias no longer configured) and is always emitted, matching the `kind` on `GET /api/v1/runners`. `alias` is the operator-chosen backend name and is returned **only to an `admin` caller**; every other caller who can see the run gets `alias: null` with the generic `type`, because the alias can name a host, tenant or environment. For a run that got a session and created its workspace it is the `local`, `ssh`, `external` or Kubernetes runner that served it, not the queue filter of a `runnerTags` run. The pod fields (`podName`, `podPhase`, the timestamps, `startupFailure`, `termination`, `jobName`) are populated only for a Kubernetes run. `jobName` names the Job that owns the pod when the runner uses `workload: Job` and is `null` otherwise; in that mode `podName` is `null` until the Job controller has created the pod ([SERVER.md](SERVER.md#job-workload)). `termination` (`{reason, message, launched, execLoss}`) is set when Kubernetes stopped the pod mid-run (`DeadlineExceeded`, `Evicted`, `OOMKilled`, `PodDeleted`, ...) or when the exec channel into a pod that was still running was lost (`ExecChannelLost`, a reason Homer sets itself); `DeadlineExceeded` means the runner's `maxRunSeconds` was hit. A client that switches on known reasons must tolerate a reason it does not know. On a Kubernetes stop the `message` is the kubelet's, else the main container's exit code, else `Pod phase <phase>` (a pod being deleted reads `Pod phase Running`), never the container's termination log, which the agent can write; on `ExecChannelLost` it is Homer-built text — what closed the channel plus the pod's last event or diagnostic — with the command's secret env values masked. `launched` is present only on `ExecChannelLost` with the runner's `retryUnstartedExec` opt-in: `false` when the command provably never started, `true` when it did, and `null` when the opt-in is off, the answer was unknown, or Kubernetes stopped the pod ([SERVER.md](SERVER.md#runners-pluggable-execution-backends)). `execLoss` is set only on `ExecChannelLost`, and only when the runner could observe how the channel ended: it names which ending it was (`no_status_close`, `unparsable_status`, `failure_status_no_exit`, or `client_closed`) and carries the websocket close code, and the close reason and the pod's `v1.Status` frame where one arrived to an `admin` caller — like the `alias`, that text can name a host — so every other caller gets the close code and the counts with `closeReason` empty and `status` `null`, plus the channel's open time, its stdout and stderr byte counts, and whether Homer closed its stdin; every text field is redacted and one-lined first, so no env value and no exec URL appears ([SERVER.md](SERVER.md#runners-pluggable-execution-backends)). `reason` and `message` are each one line of at most 512 characters. The whole `runner` block is `null` for a run that never got a session (claim timeout, refused claim, or a run from before this field was populated), and for a run whose workspace creation failed after the session opened
 - **costUsd**: LLM harness (Claude/Codex/opencode) spend attributed to this process so far
 - **costSource**: Which pricing rung produced `costUsd`: `cli` (the CLI's own estimate), `session` (the configured `llmPrice.sessionSpend` endpoint), or `mixed` (charges on this run came from both). See [SERVER.md → LLM price](SERVER.md#llm-price).
 - **openQuestions**: Count of OPEN operator questions waiting on this process

@@ -33,6 +33,9 @@ class SecuredRoutesTest {
                     log(authorizer)
                     call.respond("authorizer.canSee(")
                 }
+                get("/loaded") {
+                    authorizedProcess(deps.processManager, authorizer, null, 1, ProcessAccess.SEE) ?: call.respond(404)
+                }
             }
         }
 
@@ -45,6 +48,15 @@ class SecuredRoutesTest {
             authorizer: Authorizer,
         ): Boolean = authorizer.canSee(call.principalName(), null, "x")
 
+        // The load-and-authorize helper: its Authorizer call lives here, at the definition site.
+        private suspend fun authorizedProcess(
+            processManager: ProcessManager,
+            authorizer: Authorizer,
+            principal: String?,
+            id: Int,
+            access: ProcessAccess,
+        ): ProcessInfo? = null.takeIf { authorizer.canSee(principal, null, "x") }
+
         private fun log(authorizer: Authorizer) {
             println(authorizer)
         }
@@ -55,7 +67,14 @@ class SecuredRoutesTest {
         val keys = SecuredRoutes.parse(mapOf(path to source)).handlers().map { it.key }
 
         assertEquals(
-            listOf("GET /api/v1/admin", "POST /api/v1/visible", "DELETE /api/v1/logged", "GET /api/v1/v2/s", "GET /api/v1/s"),
+            listOf(
+                "GET /api/v1/admin",
+                "POST /api/v1/visible",
+                "DELETE /api/v1/logged",
+                "GET /api/v1/loaded",
+                "GET /api/v1/v2/s",
+                "GET /api/v1/s",
+            ),
             keys,
         )
     }
@@ -74,7 +93,7 @@ class SecuredRoutesTest {
             ),
             violations.map { it.text },
         )
-        assertEquals(listOf(21, 29, 29), violations.map { it.line })
+        assertEquals(listOf(21, 32, 32), violations.map { it.line })
     }
 
     @Test

@@ -3,11 +3,12 @@ package homer.app.routes
 import homer.app.fixtures.PersistenceTestSupport
 import homer.app.fixtures.TestFixtures
 import homer.app.fixtures.all
-import homer.app.fixtures.passthroughDispatchService
+import homer.app.fixtures.passthroughDispatchRecordService
 import homer.app.models.NewRunRecord
 import homer.app.models.QuestionsConfig
 import homer.app.models.RunMessagesConfig
 import homer.app.services.ProcessEventBroadcaster
+import homer.app.services.QuestionWaitPolicy
 import homer.app.services.QuestionsMcpToolFactory
 import homer.app.services.QuestionsService
 import homer.app.services.RunMessageStatus
@@ -70,12 +71,11 @@ class QuestionsMcpRoutesTest {
         val factory =
             QuestionsMcpToolFactory(
                 questionsService = service,
-                questionsConfig = QuestionsConfig(),
-                dispatchService = passthroughDispatchService(),
+                dispatchRecordService = passthroughDispatchRecordService(),
                 dispatchGroupService = mockk(relaxed = true),
                 runMessagesService = runMessages,
                 logger = TestFixtures.mockLogger(),
-                holdChunkSec = holdChunkSec,
+                waitPolicy = QuestionWaitPolicy(QuestionsConfig().maxWaitSec, holdChunkSec),
             )
         val deps =
             mockk<ApiDeps> {

@@ -7,6 +7,7 @@ import homer.app.exceptions.InvocationCycleDetectedException
 import homer.app.exceptions.ServerDrainingException
 import homer.app.infra.AgentInputResolver
 import homer.app.models.Agent
+import homer.app.models.HookConfig
 import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
 import homer.app.models.RunStartRequest
@@ -46,15 +47,14 @@ class HookFireServiceTest {
 
     private val fires =
         HookFireService(
-            repo,
-            agents,
-            authorizer,
-            runStarter,
-            inputResolver,
-            processManager,
-            LoggerFactory.getLogger("t"),
-            MAX_CHAIN_DEPTH,
-        ) { 1000L }
+            repository = repo,
+            derivedRunStarter =
+                DerivedRunStarter(agents, authorizer, runStarter, inputResolver, processManager, LoggerFactory.getLogger("t")),
+            processManager = processManager,
+            logger = LoggerFactory.getLogger("t"),
+            config = HookConfig(maxChainDepth = MAX_CHAIN_DEPTH),
+            nowSec = { 1000L },
+        )
 
     private fun hook(
         id: Int = 5,

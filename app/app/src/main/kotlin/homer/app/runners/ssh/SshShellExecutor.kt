@@ -33,18 +33,25 @@ import kotlin.io.path.outputStream
 import kotlin.time.Duration
 
 /**
- * Runs each command in its own SSH exec channel, argv kept by [RemoteCommandBuilder] and env in a file under [envDir]
- * written over [sync], under KubernetesShellExecutor's timeout, cancellation and output-cap contract. With
- * [reapProcessGroup] the command leads its own remote process group, killed over a control channel first (ADR-0041).
+ * The executor's settings: the remote env-file directory and the process-group reaping knobs.
+ */
+data class SshExecSettings(
+    val envDir: String,
+    val maxOutputBytes: Long = Long.MAX_VALUE,
+    val reapProcessGroup: Boolean = false,
+    val reapDir: String? = null,
+)
+
+/**
+ * Runs each command in its own SSH exec channel, argv kept by [RemoteCommandBuilder] and env in a file under
+ * [SshExecSettings.envDir] written over [sync], under KubernetesShellExecutor's timeout, cancellation and output-cap
+ * contract. With [SshExecSettings.reapProcessGroup] the command leads its own group, killed over a control channel first (ADR-0041).
  */
 class SshShellExecutor(
     private val session: ClientSession,
     private val remoteWorkdir: String,
     private val sync: WorkspaceSync,
-    private val envDir: String,
-    private val maxOutputBytes: Long = Long.MAX_VALUE,
-    private val reapProcessGroup: Boolean = false,
-    private val reapDir: String? = null,
+    private val settings: SshExecSettings,
 ) : ShellExecutor {
     private val reapCounter = AtomicLong(0)
 
@@ -54,8 +61,13 @@ class SshShellExecutor(
     ): CommandResult =
         withContext(Dispatchers.IO) {
             // Non-null exactly when the command reaps its process group.
-            val pgidFile = if (reapProcessGroup && reapDir != null) "$reapDir/cmd-${reapCounter.incrementAndGet()}.pgid" else null
-            val envFile = if (request.env.isNotEmpty()) RemoteEnvFile.render(envDir, request.env) else null
+            val pgidFile =
+                if (settings.reapProcessGroup && settings.reapDir != null) {
+                    "${settings.reapDir}/cmd-${reapCounter.incrementAndGet()}.pgid"
+                } else {
+                    null
+                }
+            val envFile = if (request.env.isNotEmpty()) RemoteEnvFile.render(settings.envDir, request.env) else null
             RemoteEnvFile.removingUnlessSucceeded(envFile?.path, ::removeEnvFile) {
                 envFile?.let { sync.writePrivateFile(it.path, it.content) }
                 execOnChannel(remoteCommand(request.command, envFile?.path, pgidFile), pgidFile, request, output)
@@ -103,7 +115,7 @@ class SshShellExecutor(
                             // SSH signal reaches a group outside the session's own (ADR-0041).
                             reapOnStop(pgidFile, kill, request.interruptGrace)
                             runCatching { channel.close(true) }
-                            appendKillNotices(output.stdErr, kill, request.timeout, maxOutputBytes)
+                            appendKillNotices(output.stdErr, kill, request.timeout, settings.maxOutputBytes)
                         }
                         throw e
                     }
@@ -225,9 +237,9 @@ class SshShellExecutor(
         }
         // MINA has flushed all output by CLOSED, so a command that passed the cap after the last poll fails
         // here too; only a filtered stdout's last partial line lands later, when its stream closes.
-        if (exceedsOutputCap(stdOut, stdErr, maxOutputBytes)) {
+        if (exceedsOutputCap(stdOut, stdErr, settings.maxOutputBytes)) {
             kill.byCap = true
-            throw OutputCapExceededException("Output cap exceeded: $maxOutputBytes bytes.")
+            throw OutputCapExceededException("Output cap exceeded: ${settings.maxOutputBytes} bytes.")
         }
     }
 
@@ -245,9 +257,9 @@ class SshShellExecutor(
         if (!currentCoroutineContext().isActive) {
             throw CancellationException("Command cancelled after $timeout")
         }
-        if (!closed && exceedsOutputCap(stdOut, stdErr, maxOutputBytes)) {
+        if (!closed && exceedsOutputCap(stdOut, stdErr, settings.maxOutputBytes)) {
             kill.byCap = true
-            throw OutputCapExceededException("Output cap exceeded: $maxOutputBytes bytes.")
+            throw OutputCapExceededException("Output cap exceeded: ${settings.maxOutputBytes} bytes.")
         }
         return closed
     }

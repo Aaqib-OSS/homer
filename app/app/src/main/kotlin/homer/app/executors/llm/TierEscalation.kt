@@ -2,6 +2,7 @@ package homer.app.executors.llm
 
 import homer.app.EnvConstants
 import homer.app.exceptions.CommandExecutionException
+import homer.app.executors.execLossSink
 import homer.app.infra.FileOperations
 import homer.app.infra.WhenEvaluator
 import homer.app.models.Command
@@ -51,7 +52,7 @@ internal class TierEscalation<C>(
             context.workspace.config.env +
                 mapOf(EnvConstants.LLM_OUTCOME to outcome, EnvConstants.LLM_EXIT_CODE to exitCode.toString())
         val result =
-            WhenEvaluator(context.shell, context.workspace.config.artifacts, fileOperations)
+            WhenEvaluator(context.shell, context.workspace.config.artifacts, fileOperations, execLoss = step.span.execLossSink())
                 // The stem names the tier whose `when` this is (tier + 1, the one being judged), not the
                 // tier that just ran, so `escalate_<cmdIndex>_1.out` holds tier 1's expressions. See ADR-0079.
                 .evaluate(next.whenClause, env, context.cmdIndex, artifactStem = "escalate_${context.cmdIndex}_${tier + 1}")

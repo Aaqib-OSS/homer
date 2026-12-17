@@ -27,7 +27,7 @@ export const EXCLUDED = [
   { pattern: /\/META-INF\/services\//, reason: 'service registrations: class names only' },
   { pattern: /\.(?:md|html|xml|mmd|txt)$/, reason: 'Markdown, HTML, XML, Mermaid and text: no lexer; prose has its own checks' },
   { pattern: /\.jsonl?$/, reason: 'JSON: no comment syntax' },
-  { pattern: /\.(?:png|svg|gif|ico|jpe?g|webp|jar|sqlite)$/, reason: 'binary or image' },
+  { pattern: /\.(?:png|svg|gif|ico|jpe?g|webp|jar|sqlite|p12)$/, reason: 'binary or image' },
   { pattern: /^app\/e2e\/fixtures\/agents\/file-links\/(?:inside|outside)-link$/, reason: 'e2e fixture symlinks' },
 ];
 

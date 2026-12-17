@@ -25,6 +25,7 @@ import homer.app.models.RunStartRequest
 import homer.app.services.AgentRunStarter
 import homer.app.services.AgentsService
 import homer.app.services.ArtifactService
+import homer.app.services.ContinuationRegistration
 import homer.app.services.ProcessManager
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
@@ -402,7 +403,11 @@ class ProcessRoutesTest : ApiRouteTestBase() {
                     // the continuation immediately (ADR-0023).
                     val watched = pm.obtainProcessId(NewRunRecord("continuer"))
                     pm.setProcessStatus(watched, ProcessStatus.FINISHED)
-                    continuations.create(originId, watched, "continuer", emptyMap(), "HMR_LG_RESUME", null, null)
+                    continuations.create(
+                        ContinuationRegistration(originId, "continuer", emptyMap(), "HMR_LG_RESUME", null),
+                        watched,
+                        null,
+                    )
                 }
                 originId = assertNotNull(lastFired, "the chain's segment $it did not fire")
             }

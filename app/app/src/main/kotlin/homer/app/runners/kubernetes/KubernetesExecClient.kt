@@ -10,7 +10,8 @@ internal fun isNoExitStatus(exitValue: Int): Boolean = exitValue < 0
 
 /**
  * Seam over io.kubernetes.client.Exec, so KubernetesShellExecutor is testable without a cluster. The returned [Process]'s
- * streams are wired to the pod over the exec websocket, as the upstream client's are.
+ * streams are wired to the pod over the exec websocket, as the upstream client's are, and it carries how that channel
+ * ended through [execEnding] — client-java's own listener sees neither the close code nor the status frame (ADR-0103).
  */
 fun interface KubernetesExecClient {
     fun start(

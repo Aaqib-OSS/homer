@@ -1,32 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Eye, Loader2, type LucideIcon, Workflow } from 'lucide-react';
 import { formatTimestamp, formatDuration } from '@/lib/utils/format';
-import { WorkflowStatus } from '@/components/processes/workflow-status';
-import { ArtifactOutputTabs } from '@/components/processes/artifact-output-tabs';
-import type { LangGraphRunStatus } from '@/types/homer';
+import { WorkflowStatus, type WorkflowPanelState } from '@/components/processes/workflow-status';
+import { ArtifactOutputTabs, type ArtifactDownloader, type CommandArtifacts } from '@/components/processes/artifact-output-tabs';
+import type { ProcessInfo } from '@/types/homer';
 
 interface CurrentCommandBoxProps {
-  command: string;
-  commandStart: number | null;
-  executionsLength: number;
-  // Running command's index from the status API's in-memory tracking, null after a restart;
-  // falls back to executionsLength. Used for artifact paths and the /llm-events `cmd`.
-  currentCommandIndex?: number | null;
-  // Command tag of the running command; passed through to the output tabs
-  // as `kind` to gate the Conversation view.
-  commandKind?: string | null;
-  now: number;
+  process: ProcessInfo;
   processId: number;
-  onDownloadArtifact: (artifactPath: string | null) => void;
-  downloadPending: boolean;
-  showWorkflowToggle?: boolean;
-  workflowExpanded?: boolean;
-  onToggleWorkflow?: () => void;
-  workflow?: LangGraphRunStatus | null;
-  workflowLoading?: boolean;
+  now: number;
+  download: ArtifactDownloader;
+  // The live command's workflow panel, absent unless the running command is the
+  // LangGraph one; `expanded`/`onToggle` drive the box's own panel toggle.
+  workflow?: WorkflowPanelState & { expanded: boolean; onToggle: () => void };
 }
 
 function CommandTiming({ commandStart, now }: { commandStart: number | null; now: number }) {
@@ -71,16 +60,10 @@ function PanelToggle({
 }
 
 // The open workflow panel: the status once fetched, a loading line while the first fetch runs.
-function LiveWorkflow({
-  workflow,
-  loading,
-}: {
-  workflow?: LangGraphRunStatus | null;
-  loading?: boolean;
-}) {
-  return workflow ? (
+function LiveWorkflow({ status, loading }: WorkflowPanelState) {
+  return status ? (
     <div className="mt-3 border-t pt-3">
-      <WorkflowStatus status={workflow} />
+      <WorkflowStatus status={status} />
     </div>
   ) : loading ? (
     <div className="mt-3 flex items-center gap-2 border-t pt-3 text-muted-foreground">
@@ -96,48 +79,43 @@ function LiveOutput({
   cmdIndex,
   kind,
   commandStart,
-  onDownload,
-  downloadPending,
+  download,
 }: {
   processId: number;
   cmdIndex: number;
   kind: string | null;
   commandStart: number | null;
-  onDownload: (artifactPath: string | null) => void;
-  downloadPending: boolean;
+  download: ArtifactDownloader;
 }) {
+  // Memoized on the command, so the 1 s `now` tick leaves `memo(ArtifactOutputTabs)` holding.
+  const artifacts = useMemo<CommandArtifacts>(
+    () => ({
+      processId,
+      executionIndex: cmdIndex,
+      stdoutPath: `cmd_${cmdIndex}.out`,
+      stderrPath: `cmd_${cmdIndex}.err`,
+    }),
+    [processId, cmdIndex],
+  );
   return (
     <div className="mt-3 border-t pt-3">
       <ArtifactOutputTabs
-        processId={processId}
-        stdoutPath={`cmd_${cmdIndex}.out`}
-        stderrPath={`cmd_${cmdIndex}.err`}
-        executionIndex={cmdIndex}
+        artifacts={artifacts}
+        download={download}
         kind={kind}
         enabled
         commandStart={commandStart}
-        onDownload={onDownload}
-        downloadPending={downloadPending}
       />
     </div>
   );
 }
 
 export function CurrentCommandBox({
-  command,
-  commandStart,
-  executionsLength,
-  currentCommandIndex = null,
-  commandKind = null,
-  now,
+  process,
   processId,
-  onDownloadArtifact,
-  downloadPending,
-  showWorkflowToggle,
-  workflowExpanded,
-  onToggleWorkflow,
+  now,
+  download,
   workflow,
-  workflowLoading,
 }: CurrentCommandBoxProps) {
   const [outputExpanded, setOutputExpanded] = useState(false);
 
@@ -146,7 +124,7 @@ export function CurrentCommandBox({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
-          <span className="font-medium">{command}</span>
+          <span className="font-medium">{process.currentCommand}</span>
           <span className="text-sm text-muted-foreground">Running...</span>
           <PanelToggle
             noun="output"
@@ -154,30 +132,29 @@ export function CurrentCommandBox({
             expanded={outputExpanded}
             onToggle={() => setOutputExpanded((v) => !v)}
           />
-          {showWorkflowToggle && (
+          {workflow && (
             <PanelToggle
               noun="workflow"
               icon={Workflow}
-              expanded={workflowExpanded}
-              onToggle={onToggleWorkflow}
+              expanded={workflow.expanded}
+              onToggle={workflow.onToggle}
             />
           )}
         </div>
         <div className="text-sm text-muted-foreground text-right">
-          <CommandTiming commandStart={commandStart} now={now} />
+          <CommandTiming commandStart={process.currentCommandStart} now={now} />
         </div>
       </div>
       {outputExpanded && (
         <LiveOutput
           processId={processId}
-          cmdIndex={currentCommandIndex ?? executionsLength}
-          kind={commandKind}
-          commandStart={commandStart}
-          onDownload={onDownloadArtifact}
-          downloadPending={downloadPending}
+          cmdIndex={process.currentCommandIndex ?? process.executions.length}
+          kind={process.currentCommandKind ?? null}
+          commandStart={process.currentCommandStart}
+          download={download}
         />
       )}
-      {workflowExpanded && <LiveWorkflow workflow={workflow} loading={workflowLoading} />}
+      {workflow?.expanded && <LiveWorkflow status={workflow.status} loading={workflow.loading} />}
     </div>
   );
 }

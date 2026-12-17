@@ -388,7 +388,7 @@ class CronSchedulerServiceTest {
                     agentInputResolver = agentInputResolver,
                     maintenanceMode = maintenanceMode,
                     logger = TestFixtures.mockLogger(),
-                    now = { fixedNow },
+                    tuning = CronSchedulerTuning(now = { fixedNow }),
                 )
 
             scheduled.fireNow(agent)
@@ -436,7 +436,7 @@ class CronSchedulerServiceTest {
                     agentInputResolver = agentInputResolver,
                     maintenanceMode = maintenanceMode,
                     logger = TestFixtures.mockLogger(),
-                    now = { ZonedDateTime.of(2025, 1, 1, 12, 0, 0, 0, ZoneOffset.UTC) },
+                    tuning = CronSchedulerTuning(now = { ZonedDateTime.of(2025, 1, 1, 12, 0, 0, 0, ZoneOffset.UTC) }),
                 )
 
             // Must not throw (no 500 to the caller), and no run is recorded.
@@ -646,8 +646,7 @@ class CronSchedulerServiceTest {
                 agentInputResolver = agentInputResolver,
                 maintenanceMode = maintenanceMode,
                 logger = TestFixtures.mockLogger(),
-                scope = backgroundScope,
-                now = clock,
+                tuning = CronSchedulerTuning(scope = backgroundScope, now = clock),
             )
         svc.start()
         return fires
@@ -747,7 +746,7 @@ class CronSchedulerServiceTest {
                 agentInputResolver = agentInputResolver,
                 maintenanceMode = maintenanceMode,
                 logger = TestFixtures.mockLogger(),
-                now = { fixed },
+                tuning = CronSchedulerTuning(now = { fixed }),
             )
         val config = CronConfig(expression = "*/5 * * * *", timezone = "UTC")
         val agent = AgentFixtures.simpleAgent(name = "every_five").copy(cron = config)
@@ -770,7 +769,7 @@ class CronSchedulerServiceTest {
                 agentInputResolver = agentInputResolver,
                 maintenanceMode = maintenanceMode,
                 logger = TestFixtures.mockLogger(),
-                scope = testScope,
+                tuning = CronSchedulerTuning(scope = testScope),
             )
         svc.start()
         assertTrue(supervisorJob.isActive)

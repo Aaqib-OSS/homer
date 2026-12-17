@@ -23,6 +23,7 @@ COPY app/buildSrc ./buildSrc
 COPY app/app ./app
 COPY app/agentdebug ./agentdebug
 COPY app/homer-runner ./homer-runner
+COPY app/runner-protocol ./runner-protocol
 COPY app/schemas ./schemas
 
 # settings.gradle.kts includes :e2e and :architecture, never built here; empty dirs satisfy Gradle.

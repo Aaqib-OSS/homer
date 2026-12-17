@@ -10,6 +10,8 @@ import homer.app.exceptions.ValidationException
 import homer.app.infra.matchesTokenConstantTime
 import homer.app.models.ErrorResponse
 import homer.app.runners.BoundedInputStream
+import homer.app.runners.TarExtractRequest
+import homer.app.runners.TarPackRequest
 import homer.app.runners.TarStreams
 import homer.app.runners.external.ExternalRunnerDomain
 import homer.app.runners.external.ExternalRunnerSession
@@ -162,9 +164,11 @@ private fun Route.runnerUploadTarRoute(domains: List<ExternalRunnerDomain>) {
                         withContext(Dispatchers.IO) {
                             TarStreams.pack(
                                 channel.toOutputStream(),
-                                source.local,
-                                excludes = source.excludes,
-                                singleFileEntryName = entryName,
+                                TarPackRequest(
+                                    source.local,
+                                    excludes = source.excludes,
+                                    singleFileEntryName = entryName,
+                                ),
                             )
                         }
                     }
@@ -202,15 +206,17 @@ private fun Route.runnerDownloadTarRoute(domains: List<ExternalRunnerDomain>) {
                     domain.withTransferTimeout(release = { channel.cancel(it) }) {
                         withContext(Dispatchers.IO) {
                             TarStreams.extract(
-                                input = input,
-                                local = target.local,
-                                mode = target.mode,
-                                remoteIsDir = isDir,
-                                fileName = target.remoteRelative.substringAfterLast('/'),
-                                sourceLabel = "runner instance '${session.instance.name}'",
-                                // The same ceiling on both sides of the decompressor: the compressed
-                                // body is bounded above, the bytes it expands to are bounded here.
-                                maxDecompressedBytes = limit,
+                                input,
+                                TarExtractRequest(
+                                    local = target.local,
+                                    mode = target.mode,
+                                    remoteIsDir = isDir,
+                                    fileName = target.remoteRelative.substringAfterLast('/'),
+                                    sourceLabel = "runner instance '${session.instance.name}'",
+                                    // The same ceiling on both sides of the decompressor: the compressed
+                                    // body is bounded above, the bytes it expands to are bounded here.
+                                    maxDecompressedBytes = limit,
+                                ),
                             )
                         }
                     }

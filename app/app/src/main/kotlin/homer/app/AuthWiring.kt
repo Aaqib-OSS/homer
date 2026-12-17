@@ -2,11 +2,15 @@ package homer.app
 
 import homer.app.auth.bearerCredential
 import homer.app.auth.installPasswordSessions
+import homer.app.auth.oidc.OIDC_PROVIDER_NAME
+import homer.app.auth.oidc.OidcRouteWiring
+import homer.app.auth.oidc.oidcSessionProvider
 import homer.app.auth.passwordSessionProvider
 import homer.app.auth.principalFor
 import homer.app.infra.HmacReplayCache
 import homer.app.infra.HmacVerifier
 import homer.app.infra.PasswordVerifier
+import homer.app.infra.SignedRequest
 import homer.app.models.AuthConfig
 import homer.app.models.AuthConfig.Bearer
 import homer.app.routes.ApiDeps
@@ -40,6 +44,7 @@ internal class AuthSetup(
     val passwordScheme: AuthConfig.Password?,
     val bearerScheme: AuthConfig.Bearer?,
     val hmacBodyKey: AttributeKey<ByteArray>,
+    val oidc: OidcRouteWiring? = null,
 )
 
 /**
@@ -92,11 +97,14 @@ internal fun io.ktor.server.auth.AuthenticationConfig.buildHmacProvider(
             val result =
                 hmacVerifier.verify(
                     keys = scheme.keys,
-                    method = call.request.httpMethod.value,
-                    path = call.request.path(),
-                    query = call.request.queryString(),
-                    headers = { name -> call.request.headers[name] },
-                    rawBody = body,
+                    request =
+                        SignedRequest(
+                            method = call.request.httpMethod.value,
+                            path = call.request.path(),
+                            query = call.request.queryString(),
+                            headers = { name -> call.request.headers[name] },
+                            rawBody = body,
+                        ),
                 )
             when (result) {
                 is HmacVerifier.Result.Rejected -> {
@@ -149,6 +157,7 @@ internal fun hmacBodyCapturePlugin(hmacBodyKey: AttributeKey<ByteArray>) =
 internal fun Application.configureAuth(
     schemes: List<AuthConfig>,
     passwordVerifier: PasswordVerifier,
+    oidc: OidcRouteWiring? = null,
 ): AuthSetup {
     // Sessions BEFORE Authentication: the auth-session provider reads call.sessions. Combined.init guarantees at
     // most one Password scheme. ADR-0011.
@@ -163,9 +172,15 @@ internal fun Application.configureAuth(
         install(hmacBodyCapturePlugin(hmacBodyKey))
     }
 
-    val authNames = installAuthProviders(schemes, hmacBodyKey)
+    val authNames = installAuthProviders(schemes, hmacBodyKey, oidc)
 
-    return AuthSetup(authNames = authNames, passwordScheme = passwordScheme, bearerScheme = bearerScheme, hmacBodyKey = hmacBodyKey)
+    return AuthSetup(
+        authNames = authNames,
+        passwordScheme = passwordScheme,
+        bearerScheme = bearerScheme,
+        hmacBodyKey = hmacBodyKey,
+        oidc = oidc,
+    )
 }
 
 /**
@@ -201,11 +216,12 @@ private fun Application.installPasswordAuthSessions(
 private fun Application.installAuthProviders(
     schemes: List<AuthConfig>,
     hmacBodyKey: AttributeKey<ByteArray>,
+    oidc: OidcRouteWiring?,
 ): List<String> {
     val hmacVerifier = HmacVerifier(replayCache = HmacReplayCache())
     val authNames = mutableListOf<String>()
 
-    if (schemes.isNotEmpty()) {
+    if (schemes.isNotEmpty() || oidc != null) {
         install(Authentication) {
             schemes.forEach { scheme ->
                 when (scheme) {
@@ -230,6 +246,10 @@ private fun Application.installAuthProviders(
                         error("unreachable: flatten() removes Combined and Unsecured")
                     }
                 }
+            }
+            if (oidc != null) {
+                oidcSessionProvider(oidc.settings, oidc.codec, oidc.directory, oidc.clock)
+                authNames += OIDC_PROVIDER_NAME
             }
         }
     }

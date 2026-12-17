@@ -65,7 +65,7 @@ class HookTest : E2eTestBase() {
             val declarerId =
                 HomerApi.startRun(
                     "hook-deny-declarer",
-                    headers = mapOf(HttpHeaders.Authorization to "Bearer hook-scoped-token"),
+                    headers = mapOf(HttpHeaders.Authorization to "Bearer hook-scoped-token-0123456789abcdef0123456789"),
                 )
             assertEquals("FINISHED", Awaits.awaitTerminal(declarerId).status, "the declaring run still ends FINISHED")
 
