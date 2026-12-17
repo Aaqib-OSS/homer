@@ -54,7 +54,7 @@ class DefaultExpiryMigrationTest {
         DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
             c.createStatement().use { st ->
                 assertEquals(
-                    36,
+                    DatabaseService.SCHEMA_VERSION,
                     st.executeQuery("PRAGMA user_version").use {
                         it.next()
                         it.getInt(1)
