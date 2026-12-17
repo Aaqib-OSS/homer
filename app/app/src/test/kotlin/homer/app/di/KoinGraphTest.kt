@@ -31,6 +31,7 @@ import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.koin.test.verify.verify
 import java.nio.file.Path
+import java.time.Clock
 import kotlin.test.assertEquals
 
 /**
@@ -70,6 +71,9 @@ class KoinGraphTest {
                 Boolean::class,
                 Map::class,
                 Path::class,
+                Clock::class,
+                Function0::class,
+                Function1::class,
                 // Config sections read out of `AppConfig` and passed inline.
                 MaintenanceConfig::class,
                 McpServerConfig::class,
@@ -113,6 +117,7 @@ class KoinGraphTest {
                     "ProcessEventBroadcaster",
                     "InputSchemaValidator",
                     "PasswordVerifier",
+                    "OidcAuthorityDirectory",
                     "Authorizer",
                     "ActiveSessionsRegistry",
                     "RunnerStateSink",

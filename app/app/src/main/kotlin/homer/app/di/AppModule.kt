@@ -1,5 +1,7 @@
 package homer.app.di
 
+import homer.app.auth.oidc.OidcAuthorityDirectory
+import homer.app.auth.oidc.OidcSettingsRef
 import homer.app.config.ExecutionConfig
 import homer.app.infra.DefaultTextCompiler
 import homer.app.infra.DescriptorOpen
@@ -15,6 +17,7 @@ import homer.app.services.ProcessManager
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import org.slf4j.LoggerFactory
+import java.time.Clock
 
 /**
  * The cross-cutting Koin definitions: the per-class logger factory, the execution defaults and the ports
@@ -44,7 +47,9 @@ val appModule =
 
         single { PasswordVerifier() }
 
-        single { Authorizer.from(get()) }
+        single { OidcAuthorityDirectory({ get<OidcSettingsRef>().value }, Clock.systemUTC()) }
+
+        single { Authorizer.from(get(), oidcGrants = get<OidcAuthorityDirectory>()::grantsFor) }
 
         single { ActiveSessionsRegistry() }
 

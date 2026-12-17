@@ -3,6 +3,9 @@ package homer.app.routes
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.ResetDrainingExtension
+import homer.app.auth.oidc.OidcAccessRule
+import homer.app.auth.oidc.OidcMapping
+import homer.app.auth.oidc.OidcSettings
 import homer.app.configureServer
 import homer.app.fixtures.eventually
 import homer.app.fixtures.send
@@ -10,10 +13,12 @@ import homer.app.infra.PasswordVerifier
 import homer.app.infra.RunLineage
 import homer.app.infra.SecretRedactor
 import homer.app.infra.WorkspaceConfigFactory
+import homer.app.models.Action
 import homer.app.models.Agent
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.DispatchRegistration
+import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.LockStrategy
 import homer.app.models.McpServerConfig
@@ -417,11 +422,28 @@ class SecretRedactionCanaryTest {
         writeAgent(phaseOne = true)
         writeLoadErrorAgents()
         application {
-            configureServer(config())
+            configureServer(config(), oidc = oidcSettings())
             app = this
         }
         startApplication()
     }
+
+    /**
+     * OIDC wiring so the canary boot mounts every optional surface the routes know (the two OIDC
+     * handshake routes among them, whose CANARY_ROUTES rows then name registered routes). The issuer
+     * is unreachable on purpose: the sweep never drives a login, and discovery backs off in the background.
+     */
+    private fun oidcSettings(): OidcSettings =
+        OidcSettings(
+            issuer = "http://localhost:1",
+            clientId = "canary-oidc-client",
+            clientSecret = "canary-oidc-client-secret",
+            redirectUri = "http://localhost:3000/api/v1/auth/oidc/callback",
+            access = OidcAccessRule("groups", listOf("member")),
+            mappings = listOf(OidcMapping("groups", "member", grants = listOf(Grant(listOf("*"), listOf(Action.READ))))),
+            sessionSecret = "canary-oidc-session-secret-aaaaaaaaaa",
+            cookieSecure = false,
+        )
 
     /**
      * Two directories every scan fails, so `/agents/load-errors` serves real messages: one whose `env` references

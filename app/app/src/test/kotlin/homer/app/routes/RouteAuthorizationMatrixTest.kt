@@ -1,6 +1,9 @@
 package homer.app.routes
 
 import homer.app.ResetDrainingExtension
+import homer.app.auth.oidc.OidcAccessRule
+import homer.app.auth.oidc.OidcMapping
+import homer.app.auth.oidc.OidcSettings
 import homer.app.configureServer
 import homer.app.fixtures.send
 import homer.app.infra.PasswordVerifier
@@ -164,6 +167,18 @@ class RouteAuthorizationMatrixTest {
         )
     }
 
+    private fun oidcSettings(): OidcSettings =
+        OidcSettings(
+            issuer = "http://localhost:1",
+            clientId = "matrix-oidc-client",
+            clientSecret = "matrix-oidc-client-secret",
+            redirectUri = "http://localhost:3000/api/v1/auth/oidc/callback",
+            access = OidcAccessRule("groups", listOf("member")),
+            mappings = listOf(OidcMapping("groups", "member", grants = listOf(Grant(listOf("*"), listOf(Action.READ))))),
+            sessionSecret = "matrix-oidc-session-secret-aaaaaaaa",
+            cookieSecure = false,
+        )
+
     private fun writeAgent(
         name: String,
         extra: String = "",
@@ -177,7 +192,7 @@ class RouteAuthorizationMatrixTest {
         writeAgent(VISIBLE_AGENT)
         lateinit var app: Application
         application {
-            configureServer(config())
+            configureServer(config(), oidc = oidcSettings())
             app = this
         }
         startApplication()

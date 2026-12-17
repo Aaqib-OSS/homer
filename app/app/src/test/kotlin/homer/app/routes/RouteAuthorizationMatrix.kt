@@ -87,7 +87,13 @@ internal val ROUTE_AUTHZ: List<RouteAuthz> =
         public("GET /api/v1/readyz", "none: readiness probe", 200),
         public("POST /api/v1/auth/login", "username + password", 401, body = """{"username":"nobody","password":"wrong"}"""),
         public("POST /api/v1/auth/logout", "none: clears the session cookie", 204),
-        operator("GET /api/v1/auth/me", "bearer token or session cookie; answers the caller's own role and grants", 200),
+        public("GET /api/v1/auth/oidc/login", "none: OIDC login handshake; oidc-login limiter; invalid returnTo is 400", 400),
+        public("GET /api/v1/auth/oidc/callback", "none: OIDC callback; oidc-login limiter; missing state is 400", 400),
+        operator(
+            "GET /api/v1/auth/me",
+            "bearer token, session cookie or OIDC session cookie; answers the caller's own role and grants",
+            200,
+        ),
         callback("POST /api/v1/callback/questions", CALLBACK_TOKEN, 200, body = """{"text":"own?"}"""),
         callback(
             "GET /api/v1/callback/questions/{id}",

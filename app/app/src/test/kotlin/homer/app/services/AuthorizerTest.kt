@@ -63,6 +63,33 @@ class AuthorizerTest {
     }
 
     @Test
+    fun `oidc principals resolve through the directory and an unknown oidc name is denied`() {
+        val held = Authorizer.PrincipalGrants(false, listOf(Grant(listOf("alpha"), listOf(Action.READ))))
+        val a =
+            Authorizer(
+                principals =
+                    mapOf(
+                        "oidc:ghost" to Authorizer.PrincipalGrants(admin = true, grants = emptyList()),
+                        "oidc:alice" to Authorizer.PrincipalGrants(admin = true, grants = emptyList()),
+                        "alice" to Authorizer.PrincipalGrants(admin = true, grants = emptyList()),
+                    ),
+                agentGrants = emptyMap(),
+                enabled = true,
+                oidcGrants = { name -> if (name == "alice") held else null },
+            )
+        assertEquals(held, a.principalGrants("oidc:alice"))
+        assertTrue(a.hasAction("oidc:alice", Action.READ, "alpha"))
+        assertFalse(a.hasAction("oidc:alice", Action.RUN, "alpha"))
+        assertFalse(a.isAdmin("oidc:alice"))
+        assertEquals(setOf("alpha"), a.readableAgents("oidc:alice"))
+        assertNull(a.principalGrants("oidc:ghost"))
+        assertFalse(a.hasAction("oidc:ghost", Action.READ, "alpha"))
+        assertFalse(a.isAdmin("oidc:ghost"))
+        assertEquals(emptySet<String>(), a.readableAgents("oidc:ghost"))
+        assertTrue(a.isAdmin("alice"))
+    }
+
+    @Test
     fun `readableAgents is an empty set, never null, for an unknown or read-less principal`() {
         val a =
             authz(

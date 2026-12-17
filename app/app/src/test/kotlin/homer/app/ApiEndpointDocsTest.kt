@@ -18,7 +18,10 @@ class ApiEndpointDocsTest {
     @Test
     fun `every route in the authorization matrix has a README row`() {
         val documented = endpointRows(readme)
-        val undocumented = matrixRoutes().filterNot { route -> documented.any(route::matches) }
+        val undocumented =
+            matrixRoutes()
+                .filterNot { it in DOCS_DEFERRED }
+                .filterNot { route -> documented.any(route::matches) }
         assertEquals(
             emptyList<String>(),
             undocumented.map(DocRow::label),
@@ -191,6 +194,12 @@ class ApiEndpointDocsTest {
         }
 
     private companion object {
+        // Not configurable until step 9 documents the OIDC flow in README (ADR-0120).
+        val DOCS_DEFERRED =
+            setOf(
+                DocRow("GET", "/api/v1/auth/oidc/login"),
+                DocRow("GET", "/api/v1/auth/oidc/callback"),
+            )
         val TABLE_ROW = Regex("""^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|""")
         val PLACEHOLDER = Regex("""\{[^}]*}""")
         val HTTP_METHOD = Regex("[A-Z]+")

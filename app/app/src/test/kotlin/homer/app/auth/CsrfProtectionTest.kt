@@ -16,6 +16,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.AuthenticationStrategy
+import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.response.respondText
@@ -66,6 +67,43 @@ class CsrfProtectionTest {
                 install(CsrfProtection)
                 get("/api/v1/agents") { call.respondText("agents") }
                 delete("/api/v1/kill/{processId}") { call.respondText("killed") }
+            }
+        }
+    }
+
+    @Test
+    fun `oidc session request without CSRF header is 403`() =
+        testApplication {
+            application { installOidcGuardedRoute() }
+            val resp = client.get("/api/v1/agents")
+            assertEquals(HttpStatusCode.Forbidden, resp.status)
+        }
+
+    @Test
+    fun `oidc session request with CSRF header succeeds`() =
+        testApplication {
+            application { installOidcGuardedRoute() }
+            val resp =
+                client.get("/api/v1/agents") {
+                    header("X-Homer-CSRF", "1")
+                }
+            assertEquals(HttpStatusCode.OK, resp.status)
+        }
+
+    private fun io.ktor.server.application.Application.installOidcGuardedRoute() {
+        install(ContentNegotiation) { json() }
+        configureStatusPages()
+        install(Authentication) {
+            provider("auth-oidc") {
+                authenticate { context ->
+                    context.principal(UserIdPrincipal("oidc:alice"))
+                }
+            }
+        }
+        routing {
+            authenticate("auth-oidc") {
+                install(CsrfProtection)
+                get("/api/v1/agents") { call.respondText("agents") }
             }
         }
     }
