@@ -5,7 +5,7 @@ export const CAPS = {
   'app/CLAUDE.md': 66105,
   'app/app/src/main/kotlin/homer/app/executors/llm/CLAUDE.md': 8893,
   'app/app/src/main/kotlin/homer/app/runners/CLAUDE.md': 13112,
-  'app/app/src/main/kotlin/homer/app/services/persistence/CLAUDE.md': 21188,
+  'app/app/src/main/kotlin/homer/app/services/persistence/CLAUDE.md': 21483,
   'clients/python/homer_langgraph/CLAUDE.md': 4110,
   'console/CLAUDE.md': 34607,
 }

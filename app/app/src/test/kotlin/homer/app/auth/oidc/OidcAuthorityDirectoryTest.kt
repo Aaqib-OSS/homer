@@ -9,7 +9,9 @@ import homer.app.services.persistence.OidcAuthorityRepository
 import homer.app.services.persistence.OidcPrincipalAuthority
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.junit.jupiter.api.AfterEach
@@ -395,21 +397,46 @@ class OidcAuthorityDirectoryTest {
         }
 
     @Test
-    fun `a confirm that lands after a remove's delete keeps its newer entry`() =
+    fun `a confirm whose put lands after a remove is dropped by its revocation stamp`() =
         runTest {
             val repo = mockk<OidcAuthorityRepository>()
             coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
+            coEvery { repo.delete(any()) } returns Unit
             val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
             val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
-            // A confirm whose table write lands after the revoke's delete re-confirms the principal
-            // legitimately: its entry is newer than the delete and must survive the revoke's re-check.
-            coEvery { repo.delete("alice") } coAnswers {
-                clock.now = clock.now.plus(Duration.ofMinutes(1))
-                assertTrue(directory.confirm("alice", memberClaims()))
+            // The confirm's write lands, the revoke runs to completion, and only then does its memory put
+            // execute: the delete took the row it wrote, so the revocation stamp must drop the late put.
+            val written = CompletableDeferred<Unit>()
+            val revoked = CompletableDeferred<Unit>()
+            coEvery { repo.upsert("alice", any(), any(), any(), any()) } coAnswers {
+                written.complete(Unit)
+                revoked.await()
+                true
             }
+            val confirmed = async { directory.confirm("alice", memberClaims()) }
+
+            written.await()
+            assertTrue(directory.remove("alice"))
+            revoked.complete(Unit)
+
+            assertFalse(confirmed.await(), "a confirmation a revocation overtook must not re-grant the principal")
+            assertNull(directory.grantsFor("alice"))
+        }
+
+    @Test
+    fun `a confirm that lands after a remove keeps its newer entry`() =
+        runTest {
+            val repo = mockk<OidcAuthorityRepository>()
+            coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
+            coEvery { repo.delete(any()) } returns Unit
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
+            assertTrue(directory.remove("alice"))
+            // A confirm whose write and put both land after the revoke's bookkeeping re-confirms the
+            // principal legitimately: the stamp fences only confirmations older than the revocation.
+            clock.now = clock.now.plus(Duration.ofMinutes(1))
             assertTrue(directory.confirm("alice", memberClaims()))
 
-            assertTrue(directory.remove("alice"))
             assertNotNull(directory.grantsFor("alice"))
         }
 

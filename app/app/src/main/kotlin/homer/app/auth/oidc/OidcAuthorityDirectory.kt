@@ -29,6 +29,10 @@ internal class OidcAuthorityDirectory(
     private val entries = ConcurrentHashMap<String, Entry>()
     private val mutex = Mutex()
 
+    // When each principal's last completed revocation was stamped, read and written under [mutex] only;
+    // never cleared, so it keeps fencing confirms a revocation overtook.
+    private val revokedAt = ConcurrentHashMap<String, Long>()
+
     /** Loads rows confirmed within `sessionMaxAgeMin`, skipping out-of-range, lapsed and over-capacity rows. */
     suspend fun load() {
         val current = settings() ?: return
@@ -43,7 +47,10 @@ internal class OidcAuthorityDirectory(
         }
     }
 
-    /** Confirms [principal] with [claimValues]; false when [settings] are absent, at capacity or the write fails. */
+    /**
+     * Confirms [principal] with [claimValues]; false when [settings] are absent, at capacity, the write fails or a
+     * concurrent revocation supersedes the confirmation.
+     */
     suspend fun confirm(
         principal: String,
         claimValues: Map<String, Set<String>>,
@@ -56,19 +63,27 @@ internal class OidcAuthorityDirectory(
             logger.warn("OIDC authority write failed for principal '{}'; refusing confirmation", principal)
             return false
         }
-        mutex.withLock {
-            purgeLapsed(current)
-            entries[principal] = Entry(claimValues, now)
-        }
-        return true
+        val granted =
+            mutex.withLock {
+                purgeLapsed(current)
+                // A revocation must not be re-granted from memory (CWE-613): a stamp at or after `now`
+                // means the revoke's delete could have taken the row this confirm just wrote.
+                if ((revokedAt[principal] ?: Long.MIN_VALUE) >= now) {
+                    logger.warn("OIDC authority confirmation for principal '{}' was superseded by a revocation", principal)
+                    false
+                } else {
+                    entries[principal] = Entry(claimValues, now)
+                    true
+                }
+            }
+        return granted
     }
 
     /** Revokes [principal]: drops the memory entry and deletes the persisted row; false when the delete failed. */
     suspend fun remove(principal: String): Boolean {
-        val staleAt = clock.millis()
         mutex.withLock { entries.remove(principal) }
-        // The delete takes no directory lock (SQLite rule 3); a confirm that wrote before this delete ran is
-        // dropped by the re-check, so memory never grants a row this revocation removed.
+        // The delete takes no directory lock (SQLite rule 3); the stamp recorded once it commits fences any
+        // confirm still in flight, so memory never grants a row this revocation removed (CWE-613).
         val deleted =
             try {
                 repository.delete(principal)
@@ -78,7 +93,13 @@ internal class OidcAuthorityDirectory(
             } catch (_: Exception) {
                 false
             }
-        mutex.withLock { entries.entries.removeIf { it.key == principal && it.value.confirmedAt <= staleAt } }
+        mutex.withLock {
+            val stamped = clock.millis()
+            revokedAt[principal] = stamped
+            // Anything still resident was put before this stamp, so the delete may have taken its row:
+            // drop it, and a row that survives restores the entry at the next restart.
+            entries.entries.removeIf { it.key == principal && it.value.confirmedAt <= stamped }
+        }
         if (!deleted) {
             logger.warn(
                 "OIDC authority revoke for principal '{}' did not persist; the row restores the grant at the next restart",
