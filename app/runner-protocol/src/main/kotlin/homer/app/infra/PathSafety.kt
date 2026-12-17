@@ -1,7 +1,10 @@
 package homer.app.infra
 
+import java.io.IOException
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -63,6 +66,63 @@ object PathSafety {
             throw SecurityException("Refusing to recursively delete the workspace root itself: $dir")
         }
         dir.deleteRecursively()
+    }
+
+    // Deletes [dir] as a run's projectRoot and then the empty ancestors the delete left: one entry point,
+    // so a new delete path cannot take the recursive delete alone. See ADR-0048 (2026-12-16 amendment).
+    fun deleteProjectRootContained(
+        root: Path,
+        dir: Path,
+        onFailure: (rootRelativePath: String, failure: Throwable) -> Unit = { _, _ -> },
+    ) {
+        deleteContainedRecursively(root, dir)
+        deleteEmptyAncestorsContained(root, dir, onFailure)
+    }
+
+    // Removes now-empty ancestors of [dir] below [root] via non-recursive delete; stops at the first
+    // non-empty, missing, linked or failing ancestor. See ADR-0047, ADR-0048 (2026-12-16 amendment).
+    fun deleteEmptyAncestorsContained(
+        root: Path,
+        dir: Path,
+        onFailure: (rootRelativePath: String, failure: Throwable) -> Unit = { _, _ -> },
+    ) {
+        val normalizedRoot = root.toAbsolutePath().normalize()
+        val normalizedDir = dir.toAbsolutePath().normalize()
+        if (!normalizedDir.startsWith(normalizedRoot) || normalizedDir == normalizedRoot) return
+        var current: Path? = normalizedDir.parent
+        var remaining = normalizedRoot.relativize(normalizedDir).nameCount - 1
+        while (remaining > 0 && current != null) {
+            val ancestor = current
+            if (ancestor == normalizedRoot || !deleteEmptyAncestor(root, ancestor, normalizedRoot, onFailure)) return
+            current = ancestor.parent
+            remaining--
+        }
+    }
+
+    private fun deleteEmptyAncestor(
+        root: Path,
+        ancestor: Path,
+        normalizedRoot: Path,
+        onFailure: (rootRelativePath: String, failure: Throwable) -> Unit,
+    ): Boolean {
+        val relative = normalizedRoot.relativize(ancestor).toString()
+        return try {
+            if (Files.isSymbolicLink(ancestor)) return false
+            assertContained(root, ancestor)
+            assertNoSymlinkComponentsBelow(root, ancestor)
+            Files.delete(ancestor)
+            true
+        } catch (expected: DirectoryNotEmptyException) {
+            false
+        } catch (expected: NoSuchFileException) {
+            false
+        } catch (e: IOException) {
+            onFailure(relative, e)
+            false
+        } catch (e: SecurityException) {
+            onFailure(relative, e)
+            false
+        }
     }
 
     // Rejects a symlink at any component below [root]; call after assertContained. See ADR-0053, ADR-0047.

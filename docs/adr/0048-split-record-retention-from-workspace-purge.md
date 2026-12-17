@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-24
 deciders: Lukáš Vlk
-amended: 2026-10-01, 2026-10-06, 2026-10-09, 2026-10-14, 2026-11-20, 2026-11-24
+amended: 2026-10-01, 2026-10-06, 2026-10-09, 2026-10-14, 2026-11-20, 2026-11-24, 2026-12-16
 superseded-by: ADR-0053
 ---
 # ADR-0048: A run's record outlives its workspace
@@ -316,3 +316,29 @@ so a start can be refused for the length of one directory delete; and the claim
 compares the stored path string exactly, like the shared-dir check it replaces, so
 a run whose `artifacts_dir` spells the same directory differently is not refused
 by it.
+
+## Amendment (2026-12-16): purge removes now-empty workspace parents
+
+A nested `workspace.path` such as `{{TICKET_ID}}/{{HMR_PROCESS_ID}}` left its
+parent folder behind empty after every purge, because the delete removed only
+the run's `projectRoot`. Every path that deletes a `projectRoot` — the
+`purgeAfter` sweep, the retained-artifact record purge, the `ArtifactRetention`
+delete-everything fallbacks and `EvictedWorkspaceCleanup` — now walks upwards
+from the deleted directory and removes each now-empty ancestor below the
+workspace root, with a non-recursive delete-if-empty (`Files.delete`). The walk
+stops at the first ancestor that is not empty, missing, linked, refused by
+containment or failing, and never removes or climbs above the workspace root.
+Containment and the no-symlink-below-root check are re-asserted for every
+ancestor at removal time (ADR-0047). The shared-directory check is unchanged:
+a shared workspace gets no ancestor cleanup, and the retained-files path keeps
+`projectRoot` and its parents.
+
+The delete races a new run creating its own folder in the same parent, so the
+removal is a kernel-level rmdir: a folder that gained a child fails with
+`DirectoryNotEmptyException` and the walk stops without touching the child.
+On the creation side, `Workspace.create()` retries `createDirectories` once on
+`NoSuchFileException`, so a purge that removes the parent between the parent
+and child mkdir does not fail the new run. Any other ancestor-removal failure
+is logged as the exception class and the root-relative path only and ignored;
+it never fails the purge, holds an eviction delete for retry or blocks a new
+run.

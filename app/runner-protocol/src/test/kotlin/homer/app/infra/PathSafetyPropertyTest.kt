@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -150,4 +151,51 @@ class PathSafetyPropertyTest {
             val rel = (parts + "missing-leaf").joinToString("/")
             if (absolute == "/") outside.resolve(rel).toString() else rel
         }
+
+    /**
+     * The empty-ancestor walk (ADR-0048, 2026-12-16 amendment): after a run's projectRoot is deleted, the walk
+     * removes exactly the ancestors the delete left empty, stops at the first one holding an entry, never
+     * touches the root or anything outside it, and reports only root-relative paths.
+     */
+    @Test
+    fun `the ancestor walk removes exactly the empty parents below the one that stops it`() {
+        runTest {
+            var run = 0
+            val layouts =
+                Arb.bind(Arb.list(Arb.element("d1", "d2", "d3"), 1..4), Arb.int(0, 3)) { parts, depth -> parts to depth }
+            checkAll(80, layouts) { (parts, depth) ->
+                // A fresh subtree per iteration, so no run's leftovers empty or stop another run's walk.
+                val rel = listOf("run${run++}") + parts
+                val projectRoot = root.resolve(rel.joinToString("/"))
+                Files.createDirectories(projectRoot)
+                // The walk stops at the first non-empty ancestor: a marker file planted that deep.
+                val stopIdx = (depth % parts.size) + 1
+                val stopDir = root.resolve(rel.take(stopIdx + 1).joinToString("/"))
+                Files.writeString(stopDir.resolve("marker"), "x")
+                val failures = mutableListOf<Pair<String, Throwable>>()
+
+                projectRoot.toFile().deleteRecursively()
+                PathSafety.deleteEmptyAncestorsContained(root, projectRoot) { r, e -> failures.add(r to e) }
+
+                assertTrue(Files.exists(root.resolve("a.txt")), "'$parts' the workspace root survives")
+                assertTrue(Files.exists(outside.resolve("secret.txt")), "'$parts' nothing outside the root is removed")
+                if (stopIdx < rel.size - 1) {
+                    assertTrue(Files.exists(stopDir.resolve("marker")), "'$parts' the stopping ancestor survives")
+                }
+                val firstRemoved = if (stopIdx < rel.size - 1) stopIdx + 1 else 0
+                for (i in firstRemoved until rel.size) {
+                    val ancestor = root.resolve(rel.take(i + 1).joinToString("/"))
+                    assertFalse(Files.exists(ancestor), "'$parts' level $i was empty and should be removed")
+                }
+                val relative = root.relativize(projectRoot)
+                for ((reported, _) in failures) {
+                    val path = Path.of(reported)
+                    assertTrue(reported.isNotEmpty(), "'$parts' onFailure saw an empty path")
+                    assertFalse(path.isAbsolute, "'$parts' onFailure saw an absolute path: $reported")
+                    assertFalse(reported.contains(".."), "'$parts' onFailure saw a non-root-relative path: $reported")
+                    assertTrue(relative.startsWith(path) && path != relative, "'$parts' onFailure saw a non-ancestor: $reported")
+                }
+            }
+        }
+    }
 }
