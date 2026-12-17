@@ -123,5 +123,11 @@ class OidcAuthorityDirectoryTest {
         assertNotNull(directory.grantsFor("alice"))
         directory.seedIfAbsent("alice", mapOf("groups" to setOf("other")))
         assertNotNull(directory.grantsFor("alice"), "an existing entry is not reseeded")
+        repeat(MAX_OIDC_PRINCIPALS - 1) { i ->
+            assertTrue(directory.confirm("user-$i", memberClaims()))
+        }
+        directory.seedIfAbsent("overflow", memberClaims())
+        assertNull(directory.grantsFor("overflow"), "seeding refuses a new principal at capacity")
+        assertNotNull(directory.grantsFor("alice"), "an existing principal still reads at capacity")
     }
 }
