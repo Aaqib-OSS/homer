@@ -318,6 +318,7 @@ describe('useLlmEventStream', () => {
     for (const event of cases) {
       const { event: clipped, size } = clipLlmEvent(event);
       expect(clipped.type).toBe('transient_error');
+      expect(transientCount(clipped)).toBe(MAX_LLM_EVENT_CHARS + 1);
       expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
     }
   });
@@ -517,6 +518,7 @@ describe('useLlmEventStream', () => {
     for (const event of cases) {
       const { event: clipped, size } = clipLlmEvent(event);
       expect(clipped.type).toBe('transient_error');
+      expect(transientCount(clipped)).toBe(MAX_LLM_EVENT_CHARS + 1);
       expect(size).toBeLessThanOrEqual(MAX_LLM_EVENT_CHARS);
     }
   });
