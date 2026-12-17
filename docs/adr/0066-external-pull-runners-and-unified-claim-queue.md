@@ -256,7 +256,7 @@ per-runner `env` values that reach the run through `RunnerSession.env` are maske
 - **HTTP client.** Calls use `prepareX(...).execute { }`, never the `client.get` shortcuts: their SaveBody
   step reads the whole response body into memory, defeating the bounded read of an error body.
 
-## Amendment (2026-12-17): a session stops its poller, it does not cancel it
+## Amendment (2026-12-17): a session stops its poller, it does not cancel it mid-request
 
 When a session ends, `homer-runner` stops its `next` poller instead of cancelling it: the poller checks a
 stop flag between polls, `run()` waits up to 5 s for the poll in flight to return, and cancels the poller
