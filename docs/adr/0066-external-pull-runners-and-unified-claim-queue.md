@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-09-18
-amended: 2026-11-20, 2026-11-21
+amended: 2026-11-20, 2026-11-21, 2026-12-17
 deciders: Lukáš Vlk
 ---
 # ADR-0066: External pull-mode runners and the unified claim queue
@@ -255,3 +255,19 @@ per-runner `env` values that reach the run through `RunnerSession.env` are maske
   named in the result and logged by session, op, stream and count only.
 - **HTTP client.** Calls use `prepareX(...).execute { }`, never the `client.get` shortcuts: their SaveBody
   step reads the whole response body into memory, defeating the bounded read of an error body.
+
+## Amendment (2026-12-17): a session stops its poller, it does not cancel it mid-request
+
+When a session ends, `homer-runner` stops its `next` poller instead of cancelling it: the poller checks a
+stop flag between polls, `run()` waits up to 5 s for the poll in flight to return, and cancels the poller
+only after that wait. Cancelling a `next` while its response is arriving leaves the Ktor CIO request's
+connection permit taken for good. After a `Close`, Homer answers that poll at once, so cancel-first lost a
+permit in about one session in 40, and once the pool was empty every request from the instance waited out
+the connect timeout (#652).
+
+- **Rejected: cancel at once.** It is the leak above.
+- **Rejected: wait a full poll window.** Homer answers a closed session's poll at once, so the wait is
+  short on every normal end. The paths where Homer has not closed the session — the dispatcher failing,
+  a result Homer will not take, a full op queue — are abnormal, and on them Homer is usually unreachable,
+  so no response is arriving. Holding each of those teardowns up to 45 s would keep a dead session's slot
+  for as long; they keep the 5 s wait and the cancel after it.

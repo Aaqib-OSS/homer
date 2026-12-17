@@ -14,6 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.util.UUID
@@ -68,7 +69,6 @@ class SessionWorker(
             try {
                 dispatchLoop()
             } finally {
-                poller.cancel()
                 killAll()
                 // Every exit reclaims the root, a lost session included (ADR-0047 rule 4); a refused
                 // pre-existing root is not ours to delete.
@@ -85,12 +85,19 @@ class SessionWorker(
                             }
                     }
                 }
+                // Stopped, not cancelled mid-request: a cancelled `next` can strand a CIO pool permit for good (ADR-0066).
+                stopPolling = true
+                withContext(NonCancellable) { withTimeoutOrNull(POLLER_STOP_GRACE) { poller.join() } }
+                poller.cancel()
             }
         }
 
+    @Volatile
+    private var stopPolling = false
+
     private suspend fun pollLoop() {
         var lastOkAt = nowMs()
-        while (true) {
+        while (!stopPolling) {
             val startedAt = nowMs()
             try {
                 val op = api.next(claim.sessionId, null)
@@ -303,6 +310,7 @@ class SessionWorker(
         private val RETRY_DELAY = 1.seconds
         private val FAST_POLL_THRESHOLD = 1.seconds
         private val FAST_POLL_DELAY = 250.milliseconds
+        private val POLLER_STOP_GRACE = 5.seconds
     }
 }
 
