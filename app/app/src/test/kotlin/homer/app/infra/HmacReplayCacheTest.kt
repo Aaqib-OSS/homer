@@ -104,9 +104,11 @@ class HmacReplayCacheTest {
         val cache = HmacReplayCache(nowMs = { now }, maxEntries = 4)
         repeat(4) { i -> assertTrue(cache.firstUse("k:live$i", ttlMillis = 5_000)) }
 
-        assertFalse(cache.firstUse("k:retry", ttlMillis = 5_000))
+        // The rejection's ttl outlives the live markers': a recorded rejection would still be
+        // live after they expire, so the accept below proves it was never stored (ADR-0010).
+        assertFalse(cache.firstUse("k:retry", ttlMillis = 100_000))
 
-        now = 6_001L // past every expiry
+        now = 6_001L // past the live markers' expiry only
         assertTrue(cache.firstUse("k:retry", ttlMillis = 5_000))
     }
 }
