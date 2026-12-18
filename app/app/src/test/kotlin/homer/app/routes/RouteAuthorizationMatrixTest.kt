@@ -1,9 +1,6 @@
 package homer.app.routes
 
 import homer.app.ResetDrainingExtension
-import homer.app.auth.oidc.OidcAccessRule
-import homer.app.auth.oidc.OidcMapping
-import homer.app.auth.oidc.OidcSettings
 import homer.app.configureServer
 import homer.app.fixtures.send
 import homer.app.infra.PasswordVerifier
@@ -15,6 +12,8 @@ import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.McpServerConfig
 import homer.app.models.NewRunRecord
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
 import homer.app.models.RateLimitConfig
@@ -147,7 +146,7 @@ class RouteAuthorizationMatrixTest {
         return AppConfig(
             server =
                 Server(
-                    apiAuth = AuthConfig.Combined(listOf(operators, password)),
+                    apiAuth = AuthConfig.Combined(listOf(operators, password, oidcScheme())),
                     mcp = McpServerConfig(enabled = true),
                     corsAllowedOrigins = listOf("http://localhost:3000"),
                     rateLimit = roomy,
@@ -167,8 +166,8 @@ class RouteAuthorizationMatrixTest {
         )
     }
 
-    private fun oidcSettings(): OidcSettings =
-        OidcSettings(
+    private fun oidcScheme(): AuthConfig.Oidc =
+        AuthConfig.Oidc(
             issuer = "http://localhost:1",
             clientId = "matrix-oidc-client",
             clientSecret = "matrix-oidc-client-secret",
@@ -192,7 +191,7 @@ class RouteAuthorizationMatrixTest {
         writeAgent(VISIBLE_AGENT)
         lateinit var app: Application
         application {
-            configureServer(config(), oidc = oidcSettings())
+            configureServer(config())
             app = this
         }
         startApplication()
@@ -388,6 +387,24 @@ class RouteAuthorizationMatrixTest {
             }
 
             assertGapsExactly(failures, prefix = null)
+        }
+
+    @Test
+    fun `unsecured mode answers an admin route and the agent list 200 with no credential`() =
+        testApplication {
+            writeAgent(HIDDEN_AGENT)
+            writeAgent(VISIBLE_AGENT)
+            val cfg = config()
+            application { configureServer(cfg.copy(server = cfg.server.copy(apiAuth = AuthConfig.Unsecured))) }
+
+            // `!<unsecured>` disables the Authorizer entirely (ADR-0039): no credential and no grants,
+            // the admin-only costs route answers 200 and the agent list is not visibility-filtered.
+            val (costs, _) = send("GET", "/api/v1/costs", bearer = null)
+            assertEquals(200, costs)
+            val (agents, agentsBody) = send("GET", "/api/v1/agents", bearer = null, readBody = true)
+            assertEquals(200, agents)
+            assertTrue(agentsBody!!.contains(HIDDEN_AGENT))
+            assertTrue(agentsBody.contains(VISIBLE_AGENT))
         }
 
     private suspend fun ApplicationTestBuilder.rpc(

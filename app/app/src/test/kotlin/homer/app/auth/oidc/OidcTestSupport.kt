@@ -1,5 +1,9 @@
 package homer.app.auth.oidc
 
+import homer.app.models.AppConfig
+import homer.app.models.AuthConfig
+import homer.app.models.OidcSettings
+import homer.app.models.flattenAuthSchemes
 import kotlinx.coroutines.delay
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -98,4 +102,42 @@ internal object OidcTestSupport {
 
     private val KEYSTORE_PASSWORD = "homer-oidc-test".toCharArray()
     private const val IDP_CERTIFICATE_ALIAS = "oidc-test-idp"
+}
+
+/** The same OIDC settings as a config scheme, for tests that wire OIDC through the parsed config. */
+internal fun OidcSettings.toAuthConfig(): AuthConfig.Oidc =
+    AuthConfig.Oidc(
+        issuer = issuer,
+        clientId = clientId,
+        clientSecret = clientSecret,
+        redirectUri = redirectUri,
+        access = access,
+        mappings = mappings,
+        sessionSecret = sessionSecret,
+        sessionSecretPrevious = sessionSecretPrevious,
+        displayName = displayName,
+        scopes = scopes,
+        authParams = authParams,
+        principalClaim = principalClaim,
+        claimsFrom = claimsFrom,
+        cookieName = cookieName,
+        cookieSecure = cookieSecure,
+        cookieSameSite = cookieSameSite,
+        refreshIntervalSec = refreshIntervalSec,
+        refreshGraceSec = refreshGraceSec,
+        sessionMaxAgeMin = sessionMaxAgeMin,
+    )
+
+/** Adds [settings] to the config's auth schemes (or replaces an existing Oidc entry, or uses it alone). */
+internal fun AppConfig.withOidc(settings: OidcSettings): AppConfig {
+    val existing = flattenAuthSchemes(server.apiAuth)
+    val oidc = settings.toAuthConfig()
+    val next =
+        if (existing.any { it is AuthConfig.Oidc }) {
+            existing.map { if (it is AuthConfig.Oidc) oidc else it }
+        } else {
+            existing + oidc
+        }
+    val apiAuth = if (next.size == 1) next.single() else AuthConfig.Combined(next)
+    return copy(server = server.copy(apiAuth = apiAuth))
 }

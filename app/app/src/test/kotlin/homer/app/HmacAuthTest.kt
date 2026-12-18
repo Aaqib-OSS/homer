@@ -91,10 +91,11 @@ class HmacAuthTest {
                     }
 
                     is AuthConfig.Password,
+                    is AuthConfig.Oidc,
                     is AuthConfig.Combined,
                     is AuthConfig.Unsecured,
                     -> {
-                        error("unreachable: schemes does not contain Password, Combined, or Unsecured")
+                        error("unreachable: schemes does not contain Password, Oidc, Combined, or Unsecured")
                     }
                 }
             }

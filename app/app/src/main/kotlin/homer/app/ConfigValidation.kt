@@ -59,6 +59,14 @@ internal fun resolveAuth(
             )
         }
 
+        is AuthConfig.Oidc -> {
+            auth.copy(
+                clientSecret = sysEnvResolver.resolve(auth.clientSecret),
+                sessionSecret = sysEnvResolver.resolve(auth.sessionSecret),
+                sessionSecretPrevious = auth.sessionSecretPrevious?.let(sysEnvResolver::resolve),
+            )
+        }
+
         is AuthConfig.Combined -> {
             auth.copy(schemes = auth.schemes.map { resolveAuth(it, sysEnvResolver) })
         }
@@ -219,6 +227,7 @@ internal fun validateRunnerDomainTokens(config: AppConfig) {
                 is AuthConfig.Bearer -> scheme.tokens.values.map { it.token }
                 is AuthConfig.Hmac -> scheme.keys.values.map { it.secret }
                 is AuthConfig.Password -> listOfNotNull(scheme.sessionSecret, scheme.sessionSecretPrevious)
+                is AuthConfig.Oidc -> emptyList()
                 is AuthConfig.Combined, is AuthConfig.Unsecured -> emptyList()
             }
         }
@@ -230,14 +239,21 @@ internal fun validateRunnerDomainTokens(config: AppConfig) {
 }
 
 /**
- * Fail-fast when a cookie/session ([AuthConfig.Password]) scheme has no pinned CORS origins: cookie auth needs
- * credentialed CORS, which [configureCors] enables only for pinned origins. See ADR-0016.
+ * Fail-fast when a cookie/session (`AuthConfig.Password` or `AuthConfig.Oidc`) scheme has no pinned CORS origins:
+ * cookie auth needs credentialed CORS, which [configureCors] enables only for pinned origins. See ADR-0016.
  */
 internal fun validateCorsForCookieAuth(config: AppConfig) {
-    val hasPasswordAuth = flattenAuthSchemes(config.server.apiAuth).any { it is AuthConfig.Password }
-    if (hasPasswordAuth && config.server.corsAllowedOrigins.isEmpty()) {
+    val cookieSchemes =
+        flattenAuthSchemes(config.server.apiAuth).filter { it is AuthConfig.Password || it is AuthConfig.Oidc }
+    if (cookieSchemes.isNotEmpty() && config.server.corsAllowedOrigins.isEmpty()) {
+        val names =
+            cookieSchemes
+                .map { if (it is AuthConfig.Password) "AuthConfig.Password" else "AuthConfig.Oidc" }
+                .distinct()
+                .joinToString(" and ")
+        val verb = if (names.contains(" and ")) "are" else "is"
         throw ConfigurationException(
-            "AuthConfig.Password is configured but server.corsAllowedOrigins is empty. " +
+            "$names $verb configured but server.corsAllowedOrigins is empty. " +
                 "Credentialed CORS is only enabled for explicitly pinned origins, so set " +
                 "server.corsAllowedOrigins to the console origin(s) (e.g. \"https://console.example.com\"). " +
                 "See ADR-0016.",
@@ -273,26 +289,59 @@ internal fun validateHmacSignatureScope(config: AppConfig) {
 }
 
 /**
- * Fail-fast on a session signing secret (or `sessionSecretPrevious`) shorter than [MIN_SESSION_SECRET_LEN]: it is
- * the raw HMAC-SHA256 cookie key, so a short one is brute-forceable. Checked on the resolved config, so a short
- * `@SYSENV:VAR` placeholder naming a strong secret is fine.
+ * Fail-fast on a session signing secret (or `sessionSecretPrevious`) shorter than [MIN_SESSION_SECRET_LEN]: it is the cookie key
+ * material (raw HMAC-SHA256 for [AuthConfig.Password], HKDF-derived AES-256-GCM for [AuthConfig.Oidc]), so a short one is
+ * brute-forceable. Checked on the resolved config, so a short `@SYSENV:VAR` placeholder naming a strong secret is fine.
  */
 internal fun validateSessionSecretStrength(config: AppConfig) {
-    flattenAuthSchemes(config.server.apiAuth)
-        .filterIsInstance<AuthConfig.Password>()
-        .forEach { pw ->
-            listOfNotNull(
-                "sessionSecret" to pw.sessionSecret,
-                pw.sessionSecretPrevious?.let { "sessionSecretPrevious" to it },
-            ).forEach { (field, value) ->
-                if (value.length < MIN_SESSION_SECRET_LEN) {
-                    throw ConfigurationException(
-                        "AuthConfig.Password.$field must be at least $MIN_SESSION_SECRET_LEN characters " +
-                            "(it is the HMAC key for the session cookie); generate one with e.g. `openssl rand -hex 32`.",
-                    )
-                }
+    flattenAuthSchemes(config.server.apiAuth).forEach { scheme ->
+        when (scheme) {
+            is AuthConfig.Password -> {
+                validateSessionSecrets("AuthConfig.Password", scheme.sessionSecret, scheme.sessionSecretPrevious)
             }
+
+            is AuthConfig.Oidc -> {
+                validateSessionSecrets("AuthConfig.Oidc", scheme.sessionSecret, scheme.sessionSecretPrevious)
+            }
+
+            is AuthConfig.Bearer, is AuthConfig.Hmac, is AuthConfig.Combined, is AuthConfig.Unsecured -> {}
         }
+    }
+}
+
+private fun validateSessionSecrets(
+    who: String,
+    sessionSecret: String,
+    sessionSecretPrevious: String?,
+) {
+    listOfNotNull(
+        "sessionSecret" to sessionSecret,
+        sessionSecretPrevious?.let { "sessionSecretPrevious" to it },
+    ).forEach { (field, value) ->
+        if (value.length < MIN_SESSION_SECRET_LEN) {
+            throw ConfigurationException(
+                "$who.$field must be at least $MIN_SESSION_SECRET_LEN characters " +
+                    "(it is the key material for the session cookie); generate one with e.g. `openssl rand -hex 32`.",
+            )
+        }
+    }
+}
+
+/**
+ * Fail-fast when the OIDC and password schemes share a session cookie name: one cookie would overwrite the
+ * other and each scheme would read the other's session.
+ */
+internal fun validateOidcCookieName(config: AppConfig) {
+    val schemes = flattenAuthSchemes(config.server.apiAuth)
+    val passwordNames = schemes.filterIsInstance<AuthConfig.Password>().map { it.cookieName }.toSet()
+    schemes.filterIsInstance<AuthConfig.Oidc>().forEach { oidc ->
+        if (oidc.cookieName in passwordNames) {
+            throw ConfigurationException(
+                "AuthConfig.Oidc.cookieName '${oidc.cookieName}' must differ from AuthConfig.Password.cookieName; " +
+                    "the two session cookies would collide.",
+            )
+        }
+    }
 }
 
 internal const val MIN_SESSION_SECRET_LEN = 32

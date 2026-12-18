@@ -11,6 +11,9 @@ import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
+import homer.app.models.OidcSettings
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.RateLimitConfig
 import homer.app.models.SameSiteMode
@@ -117,7 +120,7 @@ class OidcLogoutTest {
             val server = idp()
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
             val cookie = sessionCookie(signIn(client, settings), settings)
             val refreshToken = decodeSession(settings, cookie).refreshToken
             drainIdpRequests(server)
@@ -140,7 +143,7 @@ class OidcLogoutTest {
                     followRedirects = false
                     install(HttpCookies) { storage = jar }
                 }
-            application { configureServer(config(), oidc = settings, clock = clock) }
+            application { configureServer(config().withOidc(settings), clock = clock) }
             val cookie = sessionCookie(signIn(client, settings), settings)
             jar.addCookie(LOCAL_URL, Cookie(settings.cookieName, cookie, path = "/"))
             assertEquals(HttpStatusCode.OK, browser.get("/api/v1/auth/me").status)
@@ -161,7 +164,7 @@ class OidcLogoutTest {
             val server = idp()
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
             val cookie = sessionCookie(signIn(client, settings), settings)
             val refreshToken = decodeSession(settings, cookie).refreshToken
             server.shutdown()
@@ -181,7 +184,7 @@ class OidcLogoutTest {
     fun `logout is mounted with only oidc settings and no password scheme`() =
         testApplication {
             val settings = settingsFor("http://localhost:1")
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
             val response = client.post("/api/v1/auth/logout")
             assertEquals(HttpStatusCode.NoContent, response.status)
             assertCleared(response, settings)
@@ -194,7 +197,7 @@ class OidcLogoutTest {
             val settings = liveSettings(server)
             val clock = MutableClock(NOW)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = clock) }
+            application { configureServer(config().withOidc(settings), clock = clock) }
             val cookie = sessionCookie(signIn(client, settings), settings)
             val refreshToken = decodeSession(settings, cookie).refreshToken
             clock.now = clock.now.plusSeconds(settings.refreshIntervalSec.toLong() + 1)
@@ -213,7 +216,7 @@ class OidcLogoutTest {
             val server = idp()
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
             awaitLoginReady(client)
             val inGrace = payload("grace-refresh", renewAt = NOW_SEC - 10, graceUntil = NOW_SEC + 60, sessionExp = NOW_SEC + 900)
             val expired = payload("expired-refresh", renewAt = NOW_SEC - 1200, graceUntil = null, sessionExp = NOW_SEC - 60)
@@ -235,7 +238,7 @@ class OidcLogoutTest {
             val settings = liveSettings(server)
             val clock = MutableClock(NOW)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = clock) }
+            application { configureServer(config().withOidc(settings), clock = clock) }
             val cookie = sessionCookie(signIn(client, settings), settings)
             clock.now = clock.now.plusSeconds(settings.refreshIntervalSec.toLong())
             val renewed = me(client, settings, cookie)
@@ -255,7 +258,7 @@ class OidcLogoutTest {
     fun `logout is never rate limited and always clears the cookie`() =
         testApplication {
             val settings = settingsFor("http://localhost:1")
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
 
             suspend fun assertLogoutClears() {
                 val response = client.post("/api/v1/auth/logout")
@@ -281,7 +284,7 @@ class OidcLogoutTest {
             val gated = GatedRevocationDispatcher(issuer).also { idp.dispatcher = it }
             val settings = settingsFor(issuer)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
             awaitLoginReady(client)
             val heldTokens = (1..MAX_CONCURRENT_REVOCATIONS).map { "held-refresh-$it" }
             coroutineScope {
@@ -313,7 +316,7 @@ class OidcLogoutTest {
             val server = idp()
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            application { configureServer(config().withOidc(settings), clock = MutableClock(NOW)) }
             val cookie = sessionCookie(signIn(client, settings), settings)
             val refreshToken = decodeSession(settings, cookie).refreshToken
             drainIdpRequests(server)

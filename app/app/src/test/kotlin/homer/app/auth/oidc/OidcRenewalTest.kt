@@ -16,6 +16,10 @@ import homer.app.models.ErrorResponse
 import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.MeResponse
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcClaimsSource
+import homer.app.models.OidcMapping
+import homer.app.models.OidcSettings
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
 import homer.app.models.RateLimitConfig
@@ -143,7 +147,7 @@ class OidcRenewalTest {
             val config = fullConfig()
             val client = createClient { followRedirects = false }
             application {
-                configureServer(config, oidc = settings, clock = clock)
+                configureServer(config.withOidc(settings), clock = clock)
             }
             val initial = sessionCookie(signIn(client, settings), settings)
             val original = decodeSession(settings, initial)
@@ -181,7 +185,7 @@ class OidcRenewalTest {
             val client = createClient { followRedirects = false }
             lateinit var directory: OidcAuthorityDirectory
             application {
-                configureServer(config, oidc = settings, clock = clock)
+                configureServer(config.withOidc(settings), clock = clock)
                 directory = this.get<OidcAuthorityDirectory>()
             }
             val initial = sessionCookie(signIn(client, settings), settings)
@@ -218,7 +222,7 @@ class OidcRenewalTest {
             val client = createClient { followRedirects = false }
             lateinit var directory: OidcAuthorityDirectory
             application {
-                configureServer(config, oidc = settings, clock = clock)
+                configureServer(config.withOidc(settings), clock = clock)
                 directory = this.get<OidcAuthorityDirectory>()
             }
             val initial = sessionCookie(signIn(client, settings), settings)
@@ -245,7 +249,7 @@ class OidcRenewalTest {
             val client = createClient { followRedirects = false }
             lateinit var directory: OidcAuthorityDirectory
             application {
-                configureServer(fullConfig(), oidc = settings, clock = clock)
+                configureServer(fullConfig().withOidc(settings), clock = clock)
                 directory = this.get<OidcAuthorityDirectory>()
             }
             startApplication()
@@ -274,7 +278,7 @@ class OidcRenewalTest {
             val client = createClient { followRedirects = false }
             lateinit var directory: OidcAuthorityDirectory
             application {
-                configureServer(config, oidc = settings, clock = clock)
+                configureServer(config.withOidc(settings), clock = clock)
                 directory = this.get<OidcAuthorityDirectory>()
             }
             startApplication()
@@ -696,7 +700,7 @@ class OidcRenewalTest {
             val settings = liveSettings(server)
             val clock = MutableClock(NOW)
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings, clock = clock) }
+            application { configureServer(fullConfig().withOidc(settings), clock = clock) }
             val initial = sessionCookie(signIn(client, settings), settings)
             val original = decodeSession(settings, initial)
             clock.now = clock.now.plusSeconds(settings.refreshIntervalSec.toLong())
@@ -757,7 +761,7 @@ class OidcRenewalTest {
             val clock = MutableClock(NOW)
             val password = passwordScheme()
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(apiAuth = password), oidc = settings, clock = clock) }
+            application { configureServer(fullConfig(apiAuth = password).withOidc(settings), clock = clock) }
             val initial = sessionCookie(signIn(client, settings), settings)
             revokeRefreshToken(server, decodeSession(settings, initial).refreshToken)
             val login =

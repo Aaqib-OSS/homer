@@ -3,7 +3,7 @@ status: accepted
 date: 2026-10-13
 deciders: Lukáš Vlk
 consulted: ADR-0082
-amended: 2026-11-15
+amended: 2026-11-15, 2026-12-18
 ---
 
 # ADR-0083: Backend layers are enforced through kernel types, ports and one package per layer
@@ -134,6 +134,14 @@ recorded here instead, so the guide keeps the diagram and this ADR the reasoning
 - `LlmSpanEmitter` → Services: it calls no service, but it is the span writer
   `LlmTelemetryService` was split into for size, built only by that service, so it
   stays beside it in `services/`.
+
+## Amendment (2026-12-18): the OIDC config types are kernel
+
+- `OidcSettings`, `OidcAccessRule`, `OidcMapping` and `OidcClaimsSource` → Kernel
+  (`models/`): the operator's config type `AuthConfig.Oidc` names them as field types
+  (and as its `toSettings()` return type), and the kernel imports nothing above itself,
+  so they could not stay in `auth/oidc/`. The IdP client and flow stay HTTP-layer-only
+  in `auth/oidc/` (ADR-0120).
 
 ## More Information
 

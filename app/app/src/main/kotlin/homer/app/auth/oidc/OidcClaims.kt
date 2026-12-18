@@ -1,45 +1,8 @@
 package homer.app.auth.oidc
 
 import homer.app.models.Grant
-import homer.app.models.requireValidPrincipalRole
-import kotlinx.serialization.Serializable
-
-/**
- * The access gate: the caller must carry at least one of [anyOf] in [claim].
- * A cap on the number of rules, if wanted, belongs to the config-loading step.
- */
-@Serializable
-data class OidcAccessRule(
-    val claim: String,
-    val anyOf: List<String>,
-) {
-    init {
-        requireClaimPath(claim, "OidcAccessRule")
-        require(anyOf.isNotEmpty()) { "OidcAccessRule.anyOf must not be empty." }
-        require(anyOf.all { it.isNotBlank() }) { "OidcAccessRule.anyOf must not contain a blank value." }
-    }
-}
-
-/**
- * One claim value mapped to Homer authority: [role] `admin` and/or [grants].
- * A cap on the number of mappings, if wanted, belongs to the config-loading step.
- */
-@Serializable
-data class OidcMapping(
-    val claim: String,
-    val value: String,
-    val role: String? = null,
-    val grants: List<Grant> = emptyList(),
-) {
-    init {
-        requireClaimPath(claim, "OidcMapping")
-        require(value.isNotBlank()) { "OidcMapping.value must not be blank." }
-        requireValidPrincipalRole(role, "OidcMapping")
-        require(role == "admin" || grants.isNotEmpty()) {
-            "OidcMapping must set role 'admin' or at least one grant."
-        }
-    }
-}
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 
 /** The result of the access gate and claim-to-authority mapping (ADR-0120). */
 internal sealed interface OidcAuthority {
@@ -118,12 +81,4 @@ internal fun evaluateAuthority(
         admin = matched.any { it.role == "admin" },
         grants = matched.flatMap { it.grants }.distinct(),
     )
-}
-
-private fun requireClaimPath(
-    path: String,
-    who: String,
-) {
-    require(path.isNotBlank()) { "$who.claim must not be blank." }
-    require(path.split('.').all { it.isNotBlank() }) { "$who.claim must not have a blank path segment." }
 }

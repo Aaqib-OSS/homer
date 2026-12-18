@@ -2,6 +2,8 @@ package homer.app.auth.oidc
 
 import homer.app.models.Action
 import homer.app.models.Grant
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

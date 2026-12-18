@@ -50,7 +50,7 @@ not behaviour. This paragraph is the recorded rationale for that rejection.
   the graph. It is a run of its own, state survives across segments in the checkpoint store, and
   each segment resolves exactly one unit — one interrupt, or one join group (ADR-0024, ADR-0026).
 - **principal / grant / owner** — a principal is an authenticated caller (a bearer token, an HMAC
-  key or a password user); a grant says what it may do — `{agents, actions}` with actions `run`,
+  key, a password user or an OIDC mapping); a grant says what it may do — `{agents, actions}` with actions `run`,
   `read`, `control`, `edit`, `debug`, or `role: admin` (ADR-0037). The owner is the principal
   stamped on a run when it was created, and a run is always visible to its owner (ADR-0038).
 

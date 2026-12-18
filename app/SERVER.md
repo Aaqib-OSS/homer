@@ -36,6 +36,7 @@ This document provides comprehensive documentation for configuring the Homer ser
   - [Bearer Authentication](#bearer-authentication)
   - [HMAC Authentication](#hmac-authentication)
   - [Password Authentication](#password-authentication)
+  - [OIDC Authentication](#oidc-authentication)
   - [Combined Authentication](#combined-authentication)
   - [Unsecured Authentication](#unsecured-authentication)
   - [Migrating from `endpoints`](#migrating-from-endpoints)
@@ -498,10 +499,10 @@ server:
 |-------|------|----------|---------|-------------|
 | `port` | `Int` | No | `8080` | HTTP server port |
 | `apiAuth` | `AuthConfig` | **Yes** | — | API authentication configuration. Omitting it is a **startup error** — running without auth requires the explicit `!<unsecured>` opt-in. See [ADR-0036](../docs/adr/0036-explicit-api-auth-opt-in.md). |
-| `rateLimit` | `RateLimitConfig` | No | `{limit=1000, refillPeriod=60}` | Global API rate limiting: a server-wide ceiling, one bucket shared by every request that presents no credential the limiter can verify — an HMAC request's credential verifies only with the request body, so HMAC traffic shares this bucket too; the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes)), `POST /api/v1/auth/login` and runner requests use their own buckets, and a request presenting a credential that verifies — an operator token, a signed-in session or a live run's callback token — gets a bucket of its own; `limit` sizes each of those buckets (see [Rate Limiting](#rate-limiting)) |
+| `rateLimit` | `RateLimitConfig` | No | `{limit=1000, refillPeriod=60}` | Global API rate limiting: a server-wide ceiling, one bucket shared by every request that presents no credential the limiter can verify — an HMAC request's credential verifies only with the request body, so HMAC traffic shares this bucket too; the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes)), `POST /api/v1/auth/login` and runner requests use their own buckets, and a request presenting a credential that verifies — an operator token, a password session or a live run's callback token — gets a bucket of its own (an OIDC session cookie cannot be verified by this limiter, so its traffic stays in this shared bucket); `limit` sizes each of those buckets (see [Rate Limiting](#rate-limiting)) |
 | `perCallerRateLimit` | `RateLimitConfig` | No | `{limit=300, refillPeriod=60}` | Per-caller rate limit on the secured `/api/v1` routes, keyed on the authenticated identity so each token/key/user gets its own bucket. Layered *under* `rateLimit` (both apply). Raise `limit` to effectively disable. See [Rate Limiting](#rate-limiting) and [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md). |
 | `loginRateLimit` | `RateLimitConfig` | No | `{limit=5, refillPeriod=60}` | Stricter per-IP cap on `POST /api/v1/auth/login` to slow brute-force guessing. Keyed on the direct TCP peer — behind a reverse proxy that peer is the proxy, so it becomes one shared bucket for all clients; raise `limit` for a busy multi-user or proxied deployment. See [Rate Limiting](#rate-limiting). |
-| `corsAllowedOrigins` | `List<String>` | No | `[]` | Allowed CORS origins, each `http(s)://host[:port]` with no path and a port of 1–65535 if any (e.g. `["http://console.example.com"]`). An entry may contain `@SYSENV:VAR` placeholders, resolved at startup like the auth secrets, so the console's port can come from the environment: `"http://localhost:@SYSENV:FRONTEND_PORT"`. An unset variable, or an entry that does not resolve to an origin, is a **startup error**. Unlike `globalEnv`, a placeholder here does not mark the value secret. Empty list = any host **without** credential reflection (development default; a `*` response can never carry cookies). Pinned origins enable credentialed CORS. Under a `Password` (cookie) auth scheme an empty list is a **startup error** — cookie auth needs credentialed CORS, so explicit origins are required. See [ADR-0016](../docs/adr/0016-cookie-auth-csrf-protection.md). |
+| `corsAllowedOrigins` | `List<String>` | No | `[]` | Allowed CORS origins, each `http(s)://host[:port]` with no path and a port of 1–65535 if any (e.g. `["http://console.example.com"]`). An entry may contain `@SYSENV:VAR` placeholders, resolved at startup like the auth secrets, so the console's port can come from the environment: `"http://localhost:@SYSENV:FRONTEND_PORT"`. An unset variable, or an entry that does not resolve to an origin, is a **startup error**. Unlike `globalEnv`, a placeholder here does not mark the value secret. Empty list = any host **without** credential reflection (development default; a `*` response can never carry cookies). Pinned origins enable credentialed CORS. Under a `Password` or `Oidc` (cookie) auth scheme an empty list is a **startup error** — cookie auth needs credentialed CORS, so explicit origins are required. See [ADR-0016](../docs/adr/0016-cookie-auth-csrf-protection.md). |
 | `maxProcesses` | `Int` | No | `10000` | Maximum number of process rows retained. At the cap a new run evicts the oldest **terminal** row (and deletes its workspace); if none can be evicted the run is refused with `503`. This is the hard ceiling on retention — raising an agent's `workspace.retain.recordFor` only keeps records until this cap forces them out, so raise both together if you want a long record history. |
 | `maxAgentInvocationDepth` | `Int` | No | `5` | Maximum allowed depth of nested `runAgent` invocations. A root run counts as depth 1; an agent that runs another makes that child depth 2, and so on. When a `runAgent` command would exceed the limit, the child run is refused and the command fails (exit 255). Cycles are also refused: if the target agent name already appears in the upstream chain, it is rejected even when depth is below the cap (so `A → B → A` does not waste retries on a guaranteed-loop). The chain is threaded from parent to child by `runAgent`'s in-process dispatch and exposed inside the called process as `HMR_INVOCATION_CHAIN`. Direct external API calls always start a fresh chain at depth 1. See [ADR-0008](../docs/adr/0008-recursion-guard-via-invocation-chain-header.md) and [ADR-0030](../docs/adr/0030-runagent-in-process-dispatch.md). |
 | `shutdownDrainSec` | `Int` | No | `30` | Seconds to wait for in-flight `ProcessExecutor` jobs (agent executions already running when SIGTERM arrives, plus the runs they start during the drain) and background LLM cost settlements to finish before the Ktor engine stops — see [`server.shutdownDrainSec`](#servershutdowndrainsec), and [LLM price](#llm-price) for the higher floor a configured `llmPrice.sessionSpend.callsPath` (or request-window keys) needs. |
@@ -918,9 +919,10 @@ health checking:
 Both probes are **exempt from every rate limiter** — the global
 [`rateLimit`](#rate-limiting) bucket and the per-caller one — and never answer
 `429`. The global bucket is reachable unauthenticated and shared by every request that
-presents no credential the limiter can verify (a bearer token, a signed-in session or a
+presents no credential the limiter can verify (a bearer token, a password session or a
 live run's callback token; an HMAC request's traffic shares it too, since its signature
-verifies only with the request body), so
+verifies only with the request body, and an OIDC session cookie cannot be verified by
+this limiter either), so
 without the exemption any client able to reach the port could drain it and turn
 `/livez` into a `429`, which the kubelet reads as a liveness failure and answers
 by restarting the pod and killing every in-flight run. With the exemption the
@@ -966,7 +968,7 @@ the moment a drain starts.
 
 ## Authentication Configuration
 
-Authentication is configured via the `apiAuth` field, which is a sealed class with four implementations (`bearer`, `hmac`, `password`, `unsecured`) plus `combined` for serving multiple schemes from a single deployment.
+Authentication is configured via the `apiAuth` field, which is a sealed class with five implementations (`bearer`, `hmac`, `password`, `oidc`, `unsecured`) plus `combined` for serving multiple schemes from a single deployment.
 
 `apiAuth` is **required**: a config that omits it fails startup instead of silently running unsecured. To run without authentication, opt in explicitly with `!<unsecured>`. See [ADR-0036](../docs/adr/0036-explicit-api-auth-opt-in.md).
 
@@ -980,7 +982,7 @@ it may do. Homer never parses request paths for authorization — every check
 is `hasAction(principal, action, agentName)` or the `admin` role. See
 [ADR-0037](../docs/adr/0037-grants-authorization.md).
 
-Every principal — a bearer token, an HMAC key, or a password user — declares
+Every principal — a bearer token, an HMAC key, a password user, or an OIDC mapping — declares
 either `role: admin` or a non-empty `grants` list (or both; `role` wins):
 
 ```yaml
@@ -1062,7 +1064,7 @@ answer `404`, exactly like an unknown agent (and `RunAgent`'s stderr reads
 Every run carries an `owner` — the principal that caused it, stamped at
 creation and inherited by sub-runs, dispatches, and completion
 continuations: the bearer token's config key verbatim, `hmac:{keyId}`,
-`session:{username}`, `system:cron` for cron-triggered runs, or `null` in
+`session:{username}`, `oidc:{principalClaim}`, `system:cron` for cron-triggered runs, or `null` in
 unsecured mode / before this field existed. Process-scoped reads (status,
 artifacts, questions, dispatches, continuations, the `/stream/processes` SSE)
 are filtered by the union rule `admin ∪ owner ∪ read grant on the agent`.
@@ -1462,7 +1464,7 @@ origin than an instance's API:
 - Set `server.corsAllowedOrigins` on **every** instance to the **single
   console origin** (e.g. `["https://console.example.com"]`) — identical across
   all instances. Wildcard/empty origins cannot carry credentials (and are a
-  startup error under `password` auth; see ADR-0016).
+  startup error under `password` or `oidc` auth; see ADR-0016).
 - For cookie-mode instances, run **HTTPS** and set `cookieSameSite: none` with
   `cookieSecure: true`. A `SameSite=Lax` cookie is not sent on a cross-origin
   `fetch`, so cookie auth silently fails without this. Moving off `Lax` does not
@@ -1474,6 +1476,181 @@ origin than an instance's API:
 - **Mixed content:** a console served over HTTPS cannot call an `http://`
   backend; the browser blocks it. All instances reachable from an HTTPS console
   must themselves be HTTPS.
+
+### OIDC Authentication
+
+Signs browser users in through any OpenID Connect provider and maps their
+claims to Homer roles and grants. Homer is a confidential client: the
+browser holds only an encrypted `HttpOnly` session cookie (`SameSite=Lax`
+by default), never a token readable by JavaScript. Login is Authorization
+Code + PKCE S256 with `state` and `nonce` carried in a 10-minute encrypted
+state cookie. Principals are named `oidc:<principalClaim>` (default `sub`);
+a user who passes the access gate but matches no mapping is refused, never
+admitted with zero rights. A login is refused when the IdP issues no
+refresh token. See [ADR-0120](../docs/adr/0120-oidc-browser-login.md).
+
+```yaml
+apiAuth: !<combined>
+  schemes:
+    - !<bearer>
+      tokens:
+        ci:
+          token: "@SYSENV:CI_TOKEN"
+          grants:
+            - agents: ["deploy-*"]
+              actions: [run, read]
+    - !<oidc>
+      issuer: "https://idp.example.com/realms/homer"
+      clientId: "homer-console"
+      clientSecret: "@SYSENV:OIDC_CLIENT_SECRET"
+      redirectUri: "https://homer.example.com/api/v1/auth/oidc/callback"
+      principalClaim: "sub"
+      access:
+        claim: "groups"
+        anyOf: ["homer-operators"]
+      mappings:
+        - claim: "groups"
+          value: "homer-operators"
+          grants:
+            - agents: ["deploy-*"]
+              actions: [run, read, control]
+        - claim: "groups"
+          value: "homer-admins"
+          role: "admin"
+      sessionSecret: "@SYSENV:HOMER_OIDC_SESSION_SECRET"
+      displayName: "Sign in with SSO"
+      sessionMaxAgeMin: 480
+```
+
+<details>
+<summary>JSON format</summary>
+
+```json
+{
+  "apiAuth": {
+    "type": "combined",
+    "schemes": [
+      {
+        "type": "bearer",
+        "tokens": {
+          "ci": {
+            "token": "@SYSENV:CI_TOKEN",
+            "grants": [{ "agents": ["deploy-*"], "actions": ["run", "read"] }]
+          }
+        }
+      },
+      {
+        "type": "oidc",
+        "issuer": "https://idp.example.com/realms/homer",
+        "clientId": "homer-console",
+        "clientSecret": "@SYSENV:OIDC_CLIENT_SECRET",
+        "redirectUri": "https://homer.example.com/api/v1/auth/oidc/callback",
+        "principalClaim": "sub",
+        "access": { "claim": "groups", "anyOf": ["homer-operators"] },
+        "mappings": [
+          {
+            "claim": "groups",
+            "value": "homer-operators",
+            "grants": [{ "agents": ["deploy-*"], "actions": ["run", "read", "control"] }]
+          },
+          { "claim": "groups", "value": "homer-admins", "role": "admin" }
+        ],
+        "sessionSecret": "@SYSENV:HOMER_OIDC_SESSION_SECRET",
+        "displayName": "Sign in with SSO",
+        "sessionMaxAgeMin": 480
+      }
+    ]
+  }
+}
+```
+</details>
+
+**Fields (`AuthConfig.Oidc`):**
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `issuer` | `String` | Yes | — | OIDC discovery issuer URL. Must be `https://` (or `http://` only for `localhost` / `127.0.0.1` local development). See CWE-319. |
+| `clientId` | `String` | Yes | — | Confidential client id registered at the IdP. |
+| `clientSecret` | `String` | Yes | — | Confidential client secret. `@SYSENV:VAR` supported; keep the value out of the config file. |
+| `redirectUri` | `String` | Yes | — | Absolute `http(s)` callback URL registered at the IdP, ending in `/api/v1/auth/oidc/callback`. Register exactly one redirect URI at the IdP. |
+| `access` | `OidcAccessRule` | Yes | — | The access gate: a caller must carry at least one allowed value in the gate claim. |
+| `mappings` | `List<OidcMapping>` | Yes | — | Claim-value to role/grant mappings; at least one. A caller passing the gate with no matching mapping is refused. |
+| `sessionSecret` | `String` | Yes | — | Key material for the AES-256-GCM session cookie (HKDF-derived). Must be at least 32 characters after `@SYSENV` resolution; startup fails otherwise. `@SYSENV:VAR` supported — generate with e.g. `openssl rand -hex 32`. |
+| `sessionSecretPrevious` | `String?` | No | `null` | Previous session secret accepted on read during rotation, never used to seal new cookies. Same 32-character minimum. Set during rotation, drop after `sessionMaxAgeMin` elapses. |
+| `displayName` | `String` | No | `Sign in with SSO` | Label shown on the console's SSO button and returned by `GET /api/v1/auth/methods`. |
+| `scopes` | `List<String>` | No | `["openid", "profile", "email"]` | OAuth scopes requested; must contain `openid`. Add `offline_access` where the provider requires it explicitly (e.g. Entra ID, Okta). |
+| `authParams` | `Map<String, String>` | No | `{}` | Extra authorization request parameters. Reserved OIDC parameters (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`) cannot be overridden. |
+| `principalClaim` | `String` | No | `sub` | Dot-separated claim path whose single value forms the `oidc:<principal>` name. Must name a claim users cannot change at the IdP — otherwise a user can claim another principal's authority; this is the operator's responsibility. |
+| `claimsFrom` | `idToken` \| `accessToken` | No | `idToken` | Which token carries the claims read for the access gate and mappings. Use `accessToken` only when the provider puts group/role claims in a JWT access token. |
+| `cookieName` | `String` | No | `homer_oidc_session` | Name of the OIDC session cookie. Must differ from a password scheme's `cookieName`; startup fails otherwise. |
+| `cookieSecure` | `Boolean` | No | `true` | Sets the cookie `Secure` flag. Set `false` only for non-localhost plain-HTTP dev. |
+| `cookieSameSite` | `lax` \| `none` \| `strict` | No | `lax` | `SameSite` attribute of the OIDC session cookie. `none` requires `cookieSecure: true` and HTTPS (ADR-0028). |
+| `refreshIntervalSec` | `Int` | No | `600` | Background renewal interval in seconds; minimum 60. |
+| `refreshGraceSec` | `Int` | No | `600` | How long a due session stays usable while the IdP is unreachable, in seconds; minimum 0. |
+| `sessionMaxAgeMin` | `Int` | No | `720` | Hard cap on a session's lifetime in minutes, regardless of renewal; must be positive. |
+
+**Fields (`OidcAccessRule`):**
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `claim` | `String` | Yes | — | Dot-separated claim path to read (e.g. `groups` or `realm_access.roles`). |
+| `anyOf` | `List<String>` | Yes | — | Accepted claim values; non-empty and none blank. |
+
+**Fields (`OidcMapping`):**
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `claim` | `String` | Yes | — | Dot-separated claim path to read. |
+| `value` | `String` | Yes | — | Claim value to match. |
+| `role` | `String?` | No | `null` | `"admin"` or unset. See [Grants and roles](#grants-and-roles). |
+| `grants` | `List<Grant>` | No | `[]` | At least one grant or `role: admin` is required. See [Grants and roles](#grants-and-roles). |
+
+**Sessions and renewal:** the session cookie is AES-256-GCM encrypted and
+carries the refresh token; no server-side session store is needed, so
+sessions survive restarts. A due session renews in the background every
+`refreshIntervalSec` (default 600 s), re-confirming the principal's claims
+and re-sealing the cookie. Revocation at the IdP therefore takes effect
+within one refresh interval. While the IdP is unreachable a due session is
+admitted within `refreshGraceSec` (default 600 s); an explicit refusal
+ends the session immediately. `sessionMaxAgeMin` (default 720) is a hard
+cap on session lifetime regardless of renewal. Last-confirmed authority is
+persisted and ignored after that cap, and grants are always re-mapped
+through the current config. Open SSE streams end at the session's next
+check (`renewAt`, or the end of grace, capped at the session expiry) and
+the console reconnects through renewal.
+
+**Logout semantics:** `POST /api/v1/auth/logout` clears the cookie and
+revokes the refresh token, but leaves the IdP browser session alone.
+Logout is never per-IP rate limited — a shared ingress IP must not block
+sign-out — and always answers `204`. Revocations run at most 4 of the 16
+shared concurrent IdP calls at a time; one beyond that is skipped with a
+WARN, and the session still ends and its cookie is cleared.
+
+**Endpoints added by this scheme:**
+
+| Method | Path | Auth required | Notes |
+|---|---|---|---|
+| `GET` | `/api/v1/auth/methods` | None | Public login-page discovery, always mounted: `{ "password": <bool>, "oidc": { "label": "<displayName>" } }`, with `"oidc": null` when OIDC is not configured. Never exposes issuer, client id or other provider details. |
+| `GET` | `/api/v1/auth/oidc/login` | None | Rate-limited per remote IP (60/min, shared with callback). Accepts `returnTo` only for an origin in `server.corsAllowedOrigins`; redirects to the IdP. |
+| `GET` | `/api/v1/auth/oidc/callback` | None | Rate-limited per remote IP (60/min). Validates state, exchanges the code, maps authority and sets the session cookie; redirects back to `returnTo`. |
+| `POST` | `/api/v1/auth/logout` | None (idempotent) | Clears the OIDC session cookie and revokes its refresh token; 204. Always mounted when a cookie scheme is configured. |
+| `GET` | `/api/v1/auth/me` | Valid OIDC cookie, password cookie, or bearer token | Returns `{ username, role, grants }`; an OIDC principal's grants come from the authority directory (re-mapped through the current config). A refused renewal answers `401`. |
+
+**Provider notes:**
+
+- **Keycloak:** use the `groups` or `realm_access.roles` mapper and enable
+  **Add to ID token** (or set `claimsFrom: accessToken` when the claim is
+  only in the access token). Choose the **Full group path** setting to
+  match your `anyOf` values: full path yields `/team`, plain names yield
+  `team`. Configure a confidential client with **PKCE S256 required** and
+  exactly one redirect URI matching `redirectUri`.
+- **Entra ID and Okta:** include `offline_access` in `scopes` (or the
+  provider's equivalent `authParams`) so a refresh token is issued; without
+  one, login is refused.
+- **Google:** set `authParams` to `{ access_type: offline, prompt: consent }`
+  so a refresh token is issued on every consent.
+- Any provider: prefer a claim whose value users cannot change at the IdP
+  for `principalClaim`; `sub` is the default for that reason.
 
 ### Combined Authentication
 
@@ -1543,7 +1720,7 @@ apiAuth: !<combined>
 ```
 </details>
 
-**Constraints:** at most one each of `bearer`, `hmac`, and `password`
+**Constraints:** at most one each of `bearer`, `hmac`, `password`, and `oidc`
 per `combined`; no nested `combined`; no `unsecured`. Each scheme
 authenticates its own principals; grants are per-principal (per
 token/key/user) regardless of which scheme authenticated the request —
@@ -1597,7 +1774,7 @@ silent best-effort translation. See
 
 The `AuthConfig` sealed class is represented differently in YAML and JSON:
 
-**YAML:** Uses type tags (`!<bearer>`, `!<hmac>`, `!<password>`, `!<combined>`, `!<unsecured>`)
+**YAML:** Uses type tags (`!<bearer>`, `!<hmac>`, `!<password>`, `!<oidc>`, `!<combined>`, `!<unsecured>`)
 ```yaml
 apiAuth: !<bearer>
   tokens: {...}
@@ -1652,9 +1829,9 @@ server:
   - the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes));
   - `POST /api/v1/auth/login`, when a `password` scheme mounts it, uses an aggregate login bucket of its own instead, the same size as `rateLimit` (see [Login rate limiting](#login-rate-limiting));
   - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting));
-  - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a signed-in session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own. When several credentials verify on one request, the run's token wins over the operator's token and the operator's token over the session — the same order the callback whoami route reads them in. An HMAC request's credential is *not* one the limiter can verify — checking the signature needs the request body, which the limiter does not read — so HMAC traffic stays in the shared bucket (see [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md)).
+  - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a password session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a password session cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own. An OIDC session cookie is not one the global limiter can verify, so an OIDC-signed-in caller stays in the shared bucket (its per-caller per-route bucket still keys on `oidc:<principal>`). When several credentials verify on one request, the run's token wins over the operator's token and the operator's token over the session — the same order the callback whoami route reads them in. An HMAC request's credential is *not* one the limiter can verify — checking the signature needs the request body, which the limiter does not read — so HMAC traffic stays in the shared bucket (see [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md)).
 
-  So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a signed-in operator or a live run; a runner-protocol flood without a valid token is shed from its own aggregate unverified-runner bucket and cannot drain the buckets operator and live-run traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
+  So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a password-signed-in operator or a live run — an OIDC-signed-in caller rides the shared bucket and is throttled with it; a runner-protocol flood without a valid token is shed from its own aggregate unverified-runner bucket and cannot drain the buckets operator and live-run traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
 - When the limit is exceeded, the server responds with **`429 Too Many Requests`** and no response body
 - The bucket refills fully after each `refillPeriod` interval
 
@@ -1693,12 +1870,14 @@ server:
   - Bearer → the token's config-map name.
   - HMAC → `hmac:<keyId>`.
   - Password/session → `session:<username>`.
+  - OIDC session → `oidc:<principalClaim>`.
 - **Distinct from the global limiter's identity buckets.** A verified operator
-  token, a signed-in session and a live run's callback token each get a bucket of
+  token, a password session and a live run's callback token each get a bucket of
   their own in the *global* limiter too, sized by `rateLimit` (see
-  [Behavior](#behavior)). For an operator token and a signed-in session this
+  [Behavior](#behavior)). For an operator token and a password session this
   per-caller ceiling is the second, narrower one the same secured routes are subject
-  to, keyed on the same identity; a live run's callback routes mount outside
+  to, keyed on the same identity; an OIDC session has no global bucket of its own
+  and only this per-caller ceiling; a live run's callback routes mount outside
   `authenticate(...)` and carry no per-caller ceiling, so the run's global bucket is
   the only bound on its polling. Raising one `limit` does not raise the other.
 - **Unsecured mode (`apiAuth: Unsecured`).** There is no principal, so the key
@@ -2073,7 +2252,7 @@ agent `env` may also name only the host variables the operator allows — see
 - the `external` runner's domain `token`
 - `databasePath`
 - `langfuse.publicKey` and `langfuse.secretKey` (not `langfuse.serverUrl`)
-- bearer token values, HMAC key `secret`s, password users' `passwordHash`, and `sessionSecret` / `sessionSecretPrevious`
+- bearer token values, HMAC key `secret`s, password users' `passwordHash`, the `sessionSecret` / `sessionSecretPrevious` of the password and OIDC schemes, and the OIDC `clientSecret`
 - `llmPrice.sessionSpend.headers` values
 - `server.corsAllowedOrigins` entries — each must still resolve to an `http(s)://host[:port]` origin, and is not treated as a secret
 
@@ -3600,7 +3779,8 @@ its own credential class: it works only on `/api/v1/runner/*` and is `401`
 anywhere else; an `apiAuth` credential is `401` on `/api/v1/runner/*`.
 Startup fails if a domain token is shorter than 32 characters or equals any
 `apiAuth` secret — a bearer token, an HMAC key secret, or a current or
-rotated-out session signing secret.
+rotated-out password session signing secret; the OIDC scheme's secrets are
+not compared.
 
 Tags are routing, not a security boundary: an instance may announce a tag it
 cannot honour and the run fails inside a domain the operator already trusted
@@ -3689,7 +3869,7 @@ register, so this entry has neither.
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `type` | const | Yes | - | Must be `external`. |
-| `token` | `String` | Yes | - | Shared secret instances send as `Authorization: Bearer`. Supports `@SYSENV:VAR`. Must be at least 32 characters (checked after `@SYSENV` resolution) and differ from every `apiAuth` credential — bearer token, HMAC key secret or session signing secret (current or rotated-out) — and from every other domain's token; startup fails otherwise. Generate with e.g. `openssl rand -hex 32`. Never logged. |
+| `token` | `String` | Yes | - | Shared secret instances send as `Authorization: Bearer`. Supports `@SYSENV:VAR`. Must be at least 32 characters (checked after `@SYSENV` resolution) and differ from every `apiAuth` credential — bearer token, HMAC key secret or password session signing secret (current or rotated-out; the OIDC secrets are not compared) — and from every other domain's token; startup fails otherwise. Generate with e.g. `openssl rand -hex 32`. Never logged. |
 | `homerApiUrl` | `String?` | No | `null` | Homer URL reachable from the instances; injected into runs as `HMR_API_URL`, like the ssh/kubernetes `homerApiUrl`. Must be `https://`, or `http://` to a loopback host, without embedded credentials, since runs send their callback token there; startup fails otherwise. |
 | `allowedTags` | `List<String>?` | No | `null` | Tags an instance may announce; `null` = any. Registration with a tag outside the list is `422`. A typo guard, not a security gate: an instance may still announce a tag it cannot honour. |
 | `heartbeatTimeoutSec` | `Long` | No | `60` | An instance whose claim/next polls stop for longer is dropped; each of its runs fails. Must be at least 35 (the 30 s long-poll window, `pollSec`, plus 5 s slack); startup fails otherwise. |

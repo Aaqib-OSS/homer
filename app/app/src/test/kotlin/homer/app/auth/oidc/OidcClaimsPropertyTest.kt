@@ -2,6 +2,8 @@ package homer.app.auth.oidc
 
 import homer.app.models.Action
 import homer.app.models.Grant
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.bind
 import io.kotest.property.arbitrary.boolean
