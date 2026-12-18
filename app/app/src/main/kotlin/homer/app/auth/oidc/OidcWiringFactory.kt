@@ -10,6 +10,7 @@ internal fun Application.buildOidcRouteWiring(
     settings: OidcSettings,
     applicationScope: CoroutineScope,
     directory: OidcAuthorityDirectory,
+    clock: Clock = Clock.systemUTC(),
 ): OidcRouteWiring {
     val client = OidcProviderClient(settings.toClientSettings())
     client.start(applicationScope)
@@ -19,6 +20,6 @@ internal fun Application.buildOidcRouteWiring(
         codec = OidcCookieCodec(settings.sessionSecret, settings.sessionSecretPrevious),
         client = client,
         directory = directory,
-        clock = Clock.systemUTC(),
+        clock = clock,
     )
 }

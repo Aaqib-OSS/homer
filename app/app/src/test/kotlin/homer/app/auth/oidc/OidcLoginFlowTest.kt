@@ -509,7 +509,7 @@ class OidcLoginFlowTest {
         }
 
     @Test
-    fun `provider refuses invalid renew-lapsed session-lapsed and state cookies and accepts a valid one`() =
+    fun `provider refuses invalid session-lapsed past-grace and state cookies and accepts a valid one`() =
         testApplication {
             val settings = unreachableSettings()
             val client = createClient { followRedirects = false }
@@ -537,7 +537,10 @@ class OidcLoginFlowTest {
                 HttpStatusCode.Unauthorized,
                 client
                     .get("/api/v1/agents") {
-                        header(HttpHeaders.Cookie, "${settings.cookieName}=${cookie(sessionPayload(now, renewAt = now - 1))}")
+                        header(
+                            HttpHeaders.Cookie,
+                            "${settings.cookieName}=${cookie(sessionPayload(now, renewAt = now - settings.refreshGraceSec - 1))}",
+                        )
                         header(CSRF_HEADER, "1")
                     }.status,
             )

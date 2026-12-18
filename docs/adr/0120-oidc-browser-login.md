@@ -151,12 +151,17 @@ secret values.
 > **Amendment (2026-12-17) —** The last-confirmed authority directory is
 > persisted in the SQLite table `oidc_principal_authority` and loaded
 > before routes serve, so it survives a restart without a request; the
-> startup load and the retention sweep are its lifecycle. A session cookie
-> authenticates only: it never rebuilds or refreshes an entry. One part of
-> the decision above stays interim until step 7: nothing deletes an entry
-> when a renewal is refused (renewal itself is not implemented yet — a
-> session past its renewal time is refused outright). Grants are always
-> re-mapped through the current config. The whole flow stays
+> startup load and the retention sweep are its lifecycle. A valid session
+> cookie authenticates only: it never rebuilds an entry. A due session
+> renews in the background: a successful refresh re-confirms the
+> principal's entry with the refreshed claim values and re-seals the
+> cookie, and a refusal deletes the entry. Refresh calls are single-flight
+> per refresh token, keyed by the token's SHA-256, in a map bounded at 256
+> entries (in-flight calls plus a short result tail); a full map answers
+> 503 and never evicts tail entries, because a late request replaying a
+> rotated token would fail. While the IdP is unreachable a due session is
+> admitted within its grace window, re-sealing that window. Grants are
+> always re-mapped through the current config. The whole flow stays
 > production-unreachable until the `!<oidc>` config type arrives.
 >
 > Read model, as an explicit exception to ADR-0020's "no in-memory cache of

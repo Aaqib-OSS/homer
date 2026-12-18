@@ -5,6 +5,13 @@ import homer.app.models.Action
 import homer.app.models.Grant
 import homer.app.services.persistence.DatabaseService
 import homer.app.services.persistence.OidcAuthorityRepository
+import io.kotest.property.Arb
+import io.kotest.property.arbitrary.Codepoint
+import io.kotest.property.arbitrary.long
+import io.kotest.property.arbitrary.orNull
+import io.kotest.property.arbitrary.printableAscii
+import io.kotest.property.arbitrary.string
+import io.kotest.property.checkAll
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -19,14 +26,18 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Base64
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -64,6 +75,7 @@ class OidcSessionAuthTest {
         principal: String = "alice",
         renewAt: Long = now.epochSecond + 600,
         sessionExp: Long = now.epochSecond + 3600,
+        graceUntil: Long? = null,
     ): String =
         codec.seal(
             OidcSessionPayload(
@@ -72,22 +84,98 @@ class OidcSessionAuthTest {
                 claimValues = mapOf("groups" to setOf("member")),
                 refreshToken = "refresh-token-value",
                 renewAt = renewAt,
+                graceUntil = graceUntil,
                 sessionExp = sessionExp,
             ),
             OidcSessionPayload.serializer(),
             OidcCookiePurpose.SESSION,
         )
 
+    private fun wiring(directory: OidcAuthorityDirectory): OidcRouteWiring =
+        OidcRouteWiring(settings, codec, mockk<OidcProviderClient>(), directory, clock)
+
+    private fun check(cookie: String?): OidcSessionCheck = openOidcSession(cookie, codec, clock, settings.refreshGraceSec)
+
     @Test
-    fun `openOidcSession accepts only a valid unexpired cookie before renewAt`() {
-        assertNull(openOidcSession(null, codec, clock))
-        assertNull(openOidcSession("", codec, clock))
-        assertNull(openOidcSession("not-a-cookie", codec, clock))
-        assertNotNull(openOidcSession(seal(), codec, clock))
-        assertNotNull(openOidcSession(seal(renewAt = now.epochSecond + 1, sessionExp = now.epochSecond + 2), codec, clock))
-        assertNull(openOidcSession(seal(renewAt = now.epochSecond), codec, clock))
-        assertNull(openOidcSession(seal(sessionExp = now.epochSecond), codec, clock))
+    fun `openOidcSession splits valid due for renewal and invalid cookies`() {
+        assertFalse((check(null) as OidcSessionCheck.Invalid).clearCookie)
+        assertFalse((check("") as OidcSessionCheck.Invalid).clearCookie)
+        assertFalse((check("not-a-cookie") as OidcSessionCheck.Invalid).clearCookie)
+        assertIs<OidcSessionCheck.Valid>(check(seal()))
+        assertIs<OidcSessionCheck.Valid>(check(seal(renewAt = now.epochSecond + 1, sessionExp = now.epochSecond + 2)))
+        assertIs<OidcSessionCheck.DueForRenewal>(check(seal(renewAt = now.epochSecond)))
+        assertIs<OidcSessionCheck.DueForRenewal>(check(seal(renewAt = now.epochSecond - 1)))
+        assertFalse((check(seal(sessionExp = now.epochSecond)) as OidcSessionCheck.Invalid).clearCookie)
+        assertFalse(
+            (check(seal(renewAt = now.epochSecond - 10, sessionExp = now.epochSecond)) as OidcSessionCheck.Invalid).clearCookie,
+        )
     }
+
+    @Test
+    fun `openOidcSession bounds graceUntil and rejects past grace`() {
+        val grace = settings.refreshGraceSec.toLong()
+        val renewAt = now.epochSecond - 10
+        assertIs<OidcSessionCheck.DueForRenewal>(check(seal(renewAt = renewAt, graceUntil = renewAt + grace)))
+        assertFalse(
+            (check(seal(renewAt = renewAt, graceUntil = renewAt + grace + 1)) as OidcSessionCheck.Invalid).clearCookie,
+        )
+        val expiredGrace = check(seal(renewAt = now.epochSecond - grace, graceUntil = now.epochSecond))
+        assertTrue((expiredGrace as OidcSessionCheck.Invalid).clearCookie)
+        val pastGrace = check(seal(renewAt = now.epochSecond - 20, graceUntil = now.epochSecond - 1))
+        assertTrue((pastGrace as OidcSessionCheck.Invalid).clearCookie)
+        assertIs<OidcSessionCheck.Valid>(check(seal(renewAt = now.epochSecond + 10, graceUntil = now.epochSecond - 1)))
+    }
+
+    @Test
+    fun `openOidcSession refuses arbitrary malformed cookie strings as Invalid without clear`() =
+        runTest {
+            checkAll(Arb.string(0..100, Codepoint.printableAscii())) { raw ->
+                assertEquals(OidcSessionCheck.Invalid(), check(raw))
+            }
+        }
+
+    @Test
+    fun `openOidcSession classifies an untampered payload by the same bounds it seals`() =
+        runTest {
+            val grace = settings.refreshGraceSec.toLong()
+            checkAll(
+                Arb.long(-1_000L..1_000L),
+                Arb.long(-1_000L..1_000L),
+                Arb.long(-1_000L..1_000L),
+                Arb.long(-1_000L..grace + 1_000L).orNull(0.3),
+            ) { renewDelta, sessionDelta, nowDelta, graceDelta ->
+                val baseSec = now.epochSecond
+                val currentSec = baseSec + nowDelta
+                val currentClock = Clock.fixed(Instant.ofEpochSecond(currentSec), ZoneOffset.UTC)
+                val renewAt = baseSec + renewDelta
+                val sessionExp = baseSec + sessionDelta
+                val graceUntil = graceDelta?.let { renewAt + it }
+                val payload =
+                    OidcSessionPayload(
+                        principal = "alice",
+                        sub = "sub-1",
+                        claimValues = mapOf("groups" to setOf("member")),
+                        refreshToken = "refresh-token-value",
+                        renewAt = renewAt,
+                        graceUntil = graceUntil,
+                        sessionExp = sessionExp,
+                    )
+                val cookie = codec.seal(payload, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
+                val expected =
+                    when {
+                        currentSec >= sessionExp -> OidcSessionCheck.Invalid(payload)
+                        graceUntil != null && graceUntil > renewAt + grace -> OidcSessionCheck.Invalid(payload)
+                        currentSec < renewAt -> OidcSessionCheck.Valid(payload)
+                        graceUntil != null && currentSec >= graceUntil -> OidcSessionCheck.Invalid(payload, clearCookie = true)
+                        else -> OidcSessionCheck.DueForRenewal(payload)
+                    }
+                val verdict = openOidcSession(cookie, codec, currentClock, settings.refreshGraceSec)
+                assertEquals(expected, verdict)
+                if (verdict is OidcSessionCheck.Invalid && verdict.clearCookie) {
+                    assertTrue(graceUntil != null && currentSec >= graceUntil && currentSec < sessionExp)
+                }
+            }
+        }
 
     @Test
     fun `provider authenticates a valid session cookie but creates no authority row`() =
@@ -95,7 +183,7 @@ class OidcSessionAuthTest {
             val directory = OidcAuthorityDirectory({ settings }, clock, repository)
             application {
                 install(Authentication) {
-                    oidcSessionProvider(settings, codec, clock)
+                    oidcSessionProvider(wiring(directory))
                 }
                 routing {
                     authenticate("auth-oidc") {
@@ -122,7 +210,7 @@ class OidcSessionAuthTest {
             assertNull(directory.grantsFor("alice"))
             application {
                 install(Authentication) {
-                    oidcSessionProvider(settings, codec, clock)
+                    oidcSessionProvider(wiring(directory))
                 }
                 routing {
                     authenticate("auth-oidc") {
@@ -145,12 +233,12 @@ class OidcSessionAuthTest {
         }
 
     @Test
-    fun `provider refuses missing invalid and renew-lapsed cookies with 401`() =
+    fun `provider refuses missing invalid and expired cookies with 401`() =
         testApplication {
             val directory = OidcAuthorityDirectory({ settings }, clock, repository)
             application {
                 install(Authentication) {
-                    oidcSessionProvider(settings, codec, clock)
+                    oidcSessionProvider(wiring(directory))
                 }
                 routing {
                     authenticate("auth-oidc") {
@@ -167,14 +255,17 @@ class OidcSessionAuthTest {
                 HttpStatusCode.Unauthorized,
                 client
                     .get("/protected") {
-                        header(HttpHeaders.Cookie, "${settings.cookieName}=${seal(renewAt = now.epochSecond)}")
+                        val raw = Base64.getUrlDecoder().decode(seal())
+                        raw[raw.size - 1] = (raw[raw.size - 1].toInt() xor 1).toByte()
+                        val tampered = Base64.getUrlEncoder().withoutPadding().encodeToString(raw)
+                        header(HttpHeaders.Cookie, "${settings.cookieName}=$tampered")
                     }.status,
             )
             assertEquals(
                 HttpStatusCode.Unauthorized,
                 client
                     .get("/protected") {
-                        header(HttpHeaders.Cookie, "${settings.cookieName}=${seal(sessionExp = now.epochSecond)}")
+                        header(HttpHeaders.Cookie, "${settings.cookieName}=${seal(sessionExp = now.epochSecond - 1)}")
                     }.status,
             )
             assertNull(directory.grantsFor("alice"))

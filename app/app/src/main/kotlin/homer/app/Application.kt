@@ -236,6 +236,7 @@ private fun Application.configureRouting(
 internal fun Application.configureServer(
     config: AppConfig,
     oidc: OidcSettings? = null,
+    clock: java.time.Clock = java.time.Clock.systemUTC(),
 ) {
     // `isDraining` is JVM-global and never cleared on exit, so reset it here: a second application in the same
     // JVM would otherwise start draining (`/readyz` 503, runs refused). See ADR-0102.
@@ -250,10 +251,9 @@ internal fun Application.configureServer(
     // Non-fatal: warn on HMAC keys that can run query-reading agents without binding
     // {{query}} (needs the loaded agent definitions, hence after AgentsService init).
     warnOnUnsignedQueryInputs(config, get<AgentsService>().agents.values)
-
     val drainTimeout = config.server.shutdownDrainSec.seconds
     val background = BackgroundServices(this)
-    val oidcWiring = oidc?.let { buildOidcRouteWiring(it, background.applicationScope, get<OidcAuthorityDirectory>()) }
+    val oidcWiring = oidc?.let { buildOidcRouteWiring(it, background.applicationScope, get<OidcAuthorityDirectory>(), clock) }
     subscribeShutdownDrain(databaseService, background, drainTimeout)
     startBackgroundWork(databaseService, background)
 
