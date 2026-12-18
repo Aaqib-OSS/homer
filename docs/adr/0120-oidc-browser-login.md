@@ -191,6 +191,13 @@ secret values.
 > session's next check — `renewAt`, or `graceUntil` in grace, capped at
 > `sessionExp` — and the client reconnects through renewal, so a revocation
 > the IdP reports ends an open stream within one refresh interval.
+> Re-validating the cookie at the stream's 15 s heartbeat, and ending the
+> stream only when a check is refused, was considered and rejected: a
+> renewal rotates the refresh token, but an open SSE response can no
+> longer set a cookie, so the browser would keep a cookie whose token the
+> IdP rotated away and its next request would be refused; it would also
+> put an IdP call into every open stream's heartbeat. The cost of the
+> chosen rule is one reconnect per stream per `refreshIntervalSec`.
 
 > **Amendment (2026-12-18) —** Logout spends no per-IP limiter: a shared
 > ingress IP must never block sign-out, so it always clears the cookie.
