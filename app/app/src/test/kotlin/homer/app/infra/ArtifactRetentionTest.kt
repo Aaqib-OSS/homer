@@ -155,6 +155,90 @@ class ArtifactRetentionTest {
     }
 
     @Test
+    fun `prune at exactly the walk cap retains the kept set`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildLayout(root)
+
+        // artifacts/, decision.json, summary.md, cmd_0.out, sub/, sub/report.md: exactly the cap.
+        val result =
+            ArtifactRetention.prune(
+                workspaceRoot = root,
+                artifactsDir = layout.artifactsDir,
+                policy = RetentionPolicy(listOf("*.json", "sub/*.md"), Long.MAX_VALUE, maxWalkEntries = 6),
+            )
+
+        assertEquals(ArtifactRetention.PruneResult(keptFiles = 2, truncated = false), result)
+        assertTrue(Files.exists(layout.decisionJson), "decision.json should remain at its original path")
+        assertTrue(Files.exists(layout.reportMd), "sub/report.md should remain at its original path")
+        assertFalse(Files.exists(layout.summaryMd), "summary.md should be gone (unmatched)")
+        assertFalse(Files.exists(layout.cmdOut), "cmd_0.out should be gone (unmatched)")
+        assertFalse(Files.exists(layout.workdir), "workdir should be gone")
+        assertFalse(Files.exists(layout.homerDir), ".homer should be gone")
+    }
+
+    @Test
+    fun `prune one entry over the walk cap retains nothing and flags truncated`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildLayout(root)
+        Files.writeString(layout.artifactsDir.resolve("extra.txt"), "extra")
+
+        val result =
+            ArtifactRetention.prune(
+                workspaceRoot = root,
+                artifactsDir = layout.artifactsDir,
+                policy = RetentionPolicy(listOf("*.json", "sub/*.md"), Long.MAX_VALUE, maxWalkEntries = 6),
+            )
+
+        assertEquals(ArtifactRetention.PruneResult(keptFiles = 0, truncated = true), result)
+        assertFalse(Files.exists(layout.projectRoot), "whole project dir should be gone")
+    }
+
+    @Test
+    fun `deleteUnkept keeps kept files and their ancestor dirs and deletes their siblings`(
+        @TempDir root: Path,
+    ) {
+        val layout = buildLayout(root)
+        val deepDir = layout.artifactsDir.resolve("sub/deep")
+        Files.createDirectories(deepDir)
+        Files.writeString(deepDir.resolve("x.txt"), "x")
+
+        val deleted = ArtifactRetention.deleteUnkept(layout.artifactsDir, setOf(layout.reportMd), maxWalkEntries = 16)
+
+        assertTrue(deleted)
+        assertTrue(Files.exists(layout.reportMd), "the kept file should remain")
+        assertTrue(Files.exists(layout.reportMd.parent), "sub/ holds the kept file and should remain")
+        assertTrue(Files.exists(layout.artifactsDir), "the artifacts dir holds the kept file and should remain")
+        assertFalse(Files.exists(layout.decisionJson), "the kept file's sibling should be gone")
+        assertFalse(Files.exists(layout.summaryMd), "the kept file's sibling should be gone")
+        assertFalse(Files.exists(layout.cmdOut), "the kept file's sibling should be gone")
+        assertFalse(Files.exists(deepDir), "unkept nested dirs should be gone")
+        assertTrue(Files.exists(layout.workdir.resolve("scratch.txt")), "paths outside the artifacts dir are untouched")
+        assertTrue(Files.exists(layout.homerDir.resolve("homer-ask")), "paths outside the artifacts dir are untouched")
+        assertTrue(Files.exists(layout.projectRoot), "the project root is untouched")
+    }
+
+    @Test
+    fun `deleteUnkept deletes a symlinked dir inside the artifacts dir without touching its outside target`(
+        @TempDir root: Path,
+        @TempDir outside: Path,
+    ) {
+        val layout = buildLayout(root)
+        val outsideFile = outside.resolve("host.txt")
+        Files.writeString(outsideFile, "host")
+        val link = layout.artifactsDir.resolve("escape")
+        Files.createSymbolicLink(link, outside)
+
+        val deleted = ArtifactRetention.deleteUnkept(layout.artifactsDir, setOf(layout.decisionJson), maxWalkEntries = 16)
+
+        assertTrue(deleted)
+        assertFalse(Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS), "the symlink itself should be deleted")
+        assertTrue(Files.exists(outside), "the symlink's target outside the workspace must be untouched")
+        assertTrue(Files.exists(outsideFile), "the symlink target's file outside the workspace must be untouched")
+    }
+
+    @Test
     fun `the delete walk over a tree grown past the walk cap deletes nothing and reports it`(
         @TempDir root: Path,
     ) {

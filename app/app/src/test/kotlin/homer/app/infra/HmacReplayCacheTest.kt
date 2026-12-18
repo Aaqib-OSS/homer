@@ -65,4 +65,50 @@ class HmacReplayCacheTest {
         now = 6_001L
         assertTrue(cache.firstUse("k:new", ttlMillis = 5_000))
     }
+
+    @Test
+    fun `a new marker that brings the cache to exactly the cap is accepted without reclaiming`() {
+        var now = 1_000L
+        val cache = HmacReplayCache(nowMs = { now }, maxEntries = 4)
+        assertTrue(cache.firstUse("k:expired", ttlMillis = 1_000))
+        assertTrue(cache.firstUse("k:liveA", ttlMillis = 10_000))
+        assertTrue(cache.firstUse("k:liveB", ttlMillis = 10_000))
+        now = 2_001L // k:expired lapsed; the cache holds 3 entries
+        // The 4th marker reaches the cap without reclaiming; the 5th is one over and reclaims k:expired.
+        assertTrue(cache.firstUse("k:at-cap", ttlMillis = 10_000))
+        assertTrue(cache.firstUse("k:over-cap", ttlMillis = 10_000))
+        // With nothing left expired, a further marker fails closed (ADR-0010).
+        assertFalse(cache.firstUse("k:rejected", ttlMillis = 10_000))
+    }
+
+    @Test
+    fun `one over the cap reclaims only expired markers and every live marker is still a replay`() {
+        var now = 1_000L
+        val cache = HmacReplayCache(nowMs = { now }, maxEntries = 4)
+        assertTrue(cache.firstUse("k:expired0", ttlMillis = 1_000))
+        assertTrue(cache.firstUse("k:expired1", ttlMillis = 1_000))
+        assertTrue(cache.firstUse("k:live0", ttlMillis = 10_000))
+        assertTrue(cache.firstUse("k:live1", ttlMillis = 10_000))
+        now = 2_001L
+
+        assertTrue(cache.firstUse("k:new", ttlMillis = 10_000))
+
+        assertFalse(cache.firstUse("k:live0", ttlMillis = 10_000), "a live marker must not be evicted (ADR-0010)")
+        assertFalse(cache.firstUse("k:live1", ttlMillis = 10_000), "a live marker must not be evicted (ADR-0010)")
+        assertFalse(cache.firstUse("k:new", ttlMillis = 10_000), "the admitted marker is live")
+    }
+
+    @Test
+    fun `a marker rejected by a full cache is not recorded`() {
+        var now = 1_000L
+        val cache = HmacReplayCache(nowMs = { now }, maxEntries = 4)
+        repeat(4) { i -> assertTrue(cache.firstUse("k:live$i", ttlMillis = 5_000)) }
+
+        // The rejection's ttl outlives the live markers': a recorded rejection would still be
+        // live after they expire, so the accept below proves it was never stored (ADR-0010).
+        assertFalse(cache.firstUse("k:retry", ttlMillis = 100_000))
+
+        now = 6_001L // past the live markers' expiry only
+        assertTrue(cache.firstUse("k:retry", ttlMillis = 5_000))
+    }
 }
