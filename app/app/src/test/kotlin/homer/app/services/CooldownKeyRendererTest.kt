@@ -33,6 +33,17 @@ class CooldownKeyRendererTest {
     }
 
     @Test
+    fun `an agent without a cooldown renders nothing`() {
+        val agent =
+            Agent(
+                name = "reviewer",
+                commands = listOf(Command.Cmd(cmd = listOf("true"))),
+            )
+
+        assertEquals(null, agent.renderCooldownKey(mapOf("MR" to "1")))
+    }
+
+    @Test
     fun `a placeholder resolves from the run's resolved inputs`() {
         assertEquals("mr-1", agent("mr-{{MR}}").renderCooldownKey(mapOf("MR" to "1")))
     }

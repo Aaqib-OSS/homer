@@ -122,6 +122,22 @@ class ContinuationResultReaderTest {
     }
 
     @Test
+    fun `extractResult maps a result of exactly the inline cap`(
+        @TempDir dir: Path,
+    ) = runTest {
+        val json = """{"answer":"yes"}"""
+        val pad = " ".repeat((ContinuationResultReader.MAX_RESULT_BYTES - json.length).toInt())
+        dir.resolve("cmd_0.out").writeText(json + pad)
+        watched(dir = dir)
+
+        val extracted = reader().extractResult(42, answerTransformer, "h")
+
+        assertEquals("yes", extracted.result)
+        assertNull(extracted.ref)
+        assertTrue(!extracted.tooLarge)
+    }
+
+    @Test
     fun `extractResult resumes an over-cap result by reference with a minted token`(
         @TempDir dir: Path,
     ) = runTest {
