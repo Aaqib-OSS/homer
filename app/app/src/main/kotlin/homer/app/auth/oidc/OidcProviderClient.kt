@@ -31,6 +31,7 @@ import homer.app.models.redactSecret
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.Semaphore
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.net.URI
@@ -79,6 +80,8 @@ internal sealed class OidcFailure(
 
 internal const val MAX_CONCURRENT_IDP_CALLS = 16
 
+internal const val MAX_CONCURRENT_REVOCATIONS = 4
+
 internal val oidcClientLogger: Logger = LoggerFactory.getLogger(OidcProviderClient::class.java)
 
 /**
@@ -95,6 +98,7 @@ internal class OidcProviderClient(
     private val sender = IdpHttpSender(httpTimeoutMs, httpClientEngine)
     private val discovery = OidcDiscovery(settings, sender, { timing }, oidcClientLogger)
     private val validationLock = Any()
+    private val revocations = Semaphore(MAX_CONCURRENT_REVOCATIONS)
 
     @Volatile
     private var validation: OidcTokenValidation? = null
@@ -153,8 +157,21 @@ internal class OidcProviderClient(
         coRunCatching { refreshInternal(refreshToken, expectedSub) }
             .getOrElse { throw mapOidcFailure(it) }
 
+    /**
+     * Revokes [refreshToken] at the IdP, skipped while [MAX_CONCURRENT_REVOCATIONS] are in flight; a skip or failure
+     * is logged at WARN with its reason, never the token, and not thrown (ADR-0120, ADR-0047 rule 5).
+     */
     suspend fun revoke(refreshToken: String) {
-        coRunCatching { revokeInternal(refreshToken) }
+        if (!revocations.tryAcquire()) {
+            oidcClientLogger.warn("OIDC refresh-token revocation skipped: revocation limit reached")
+            return
+        }
+        try {
+            coRunCatching { revokeInternal(refreshToken) }
+                .onFailure { oidcClientLogger.warn("OIDC refresh-token revocation failed: {}", mapOidcFailure(it).message) }
+        } finally {
+            revocations.release()
+        }
     }
 
     private suspend fun exchangeCodeInternal(
@@ -293,10 +310,10 @@ internal class OidcProviderClient(
 
     private suspend fun revokeInternal(refreshToken: String) {
         if (!isValidOpaque(refreshToken, MAX_REFRESH_TOKEN_LENGTH)) return
-        val metadata = discovery.metadata() ?: return
-        val endpoint = metadata.getRevocationEndpointURI() ?: return
+        val endpoint = requireMetadata().getRevocationEndpointURI() ?: return
         val request = TokenRevocationRequest(endpoint, clientAuth(), RefreshToken(refreshToken)).toHTTPRequest()
-        sender.sendSuspend(request)
+        val status = sender.sendSuspend(request).statusCode
+        if (status != HTTPResponse.SC_OK) throw IdpRejectedException("revocation answered HTTP $status")
     }
 
     private fun clientAuth(): ClientSecretBasic = ClientSecretBasic(ClientID(settings.clientId), Secret(settings.clientSecret))

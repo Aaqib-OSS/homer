@@ -1,5 +1,6 @@
 package homer.app.routes
 
+import homer.app.auth.oidc.OIDC_SESSION_TIME_LEFT
 import homer.app.callerKey
 import homer.app.exceptions.BodylessBadRequestException
 import homer.app.infra.SseConnectionLimiter
@@ -41,6 +42,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
 
 private const val HEARTBEAT_MS = 15_000L
 
@@ -372,9 +375,9 @@ private suspend fun ApplicationCall.respondStreamNotFound() {
 }
 
 /**
- * Takes a stream slot, opens the SSE response and releases the slot when the stream ends (client
- * disconnect / cancellation). A caller at its per-caller cap, or the server at its server-wide cap,
- * gets a bodiless uncached `429` naming no caller and no count (ADR-0002, ADR-0047 rule 5).
+ * Takes a stream slot, opens the SSE response, ends it at an OIDC session's next check (ADR-0120) and frees the
+ * slot when it ends. A caller at its per-caller cap, or the server at its server-wide cap, gets a bodiless
+ * uncached `429` naming no caller and no count (ADR-0002, ADR-0047 rule 5).
  */
 private suspend fun ApplicationCall.withSseSlot(
     limiter: SseConnectionLimiter,
@@ -386,8 +389,9 @@ private suspend fun ApplicationCall.withSseSlot(
         respondNoStore(HttpStatusCode.TooManyRequests)
         return
     }
+    val timeLeft = attributes.getOrNull(OIDC_SESSION_TIME_LEFT) ?: Duration.INFINITE
     try {
-        respondBytesWriter(contentType = ContentType.Text.EventStream) { body() }
+        respondBytesWriter(contentType = ContentType.Text.EventStream) { withTimeoutOrNull(timeLeft) { body() } }
     } finally {
         limiter.release(key)
     }

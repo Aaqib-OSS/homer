@@ -62,6 +62,13 @@ internal class OidcRenewalSingleFlight<T>(
         }
     }
 
+    /** Drops [key]'s entry: callers already waiting on it keep their result, later callers start a new call. */
+    fun forget(key: String) {
+        synchronized(lock) {
+            entries.remove(key)
+        }
+    }
+
     internal fun size(): Int =
         synchronized(lock) {
             pruneExpiredLocked()
@@ -82,14 +89,14 @@ internal class OidcRenewalSingleFlight<T>(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            abandon(key)
+            abandon(key, entry)
             entry.result.completeExceptionally(e)
             throw e
         } finally {
             // A leader that died mid-call (its cancellation included) must not hand its waiters that
             // cancellation: they get the retryable shed answer instead (ADR-0047 rule 5).
             if (!entry.result.isCompleted) {
-                abandon(key)
+                abandon(key, entry)
                 entry.result.complete(RenewalFlightResult.Busy)
             }
         }
@@ -116,14 +123,17 @@ internal class OidcRenewalSingleFlight<T>(
                 entry.inFlight = false
                 entry.expiresAtMillis = nowMillis() + tailMillis
             } else {
-                entries.remove(key)
+                entries.remove(key, entry)
             }
         }
     }
 
-    private fun abandon(key: String) {
+    private fun abandon(
+        key: String,
+        entry: Entry<T>,
+    ) {
         synchronized(lock) {
-            entries.remove(key)
+            entries.remove(key, entry)
         }
     }
 

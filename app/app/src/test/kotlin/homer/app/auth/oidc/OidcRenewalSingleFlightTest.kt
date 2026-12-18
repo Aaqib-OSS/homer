@@ -208,4 +208,79 @@ class OidcRenewalSingleFlightTest {
             assertEquals(0, flight.size())
             assertEquals(RenewalFlightResult.Completed(5), flight.run("key") { 5 })
         }
+
+    @Test
+    fun `forget drops a kept result so the next call runs afresh`() =
+        runTest {
+            val flight = OidcRenewalSingleFlight<Int>(nowMillis = { 1_000L })
+            assertEquals(RenewalFlightResult.Completed(1), flight.run("key") { 1 })
+            assertEquals(RenewalFlightResult.Completed(1), flight.run("other") { 1 })
+            flight.forget("key")
+            assertEquals(1, flight.size())
+            assertEquals(RenewalFlightResult.Completed(2), flight.run("key") { 2 })
+            assertEquals(RenewalFlightResult.Completed(1), flight.run("other") { error("must not run") })
+        }
+
+    @Test
+    fun `forget during a call keeps its waiters and lets the next call run`() =
+        runTest {
+            val flight = OidcRenewalSingleFlight<Int>(nowMillis = { 1_000L })
+            val started = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val leader =
+                async {
+                    flight.run("key") {
+                        started.complete(Unit)
+                        gate.await()
+                        1
+                    }
+                }
+            started.await()
+            val waiter = async { flight.run("key") { error("a waiter never runs the operation") } }
+            runCurrent()
+            flight.forget("key")
+            val nextStarted = CompletableDeferred<Unit>()
+            val nextGate = CompletableDeferred<Unit>()
+            val next =
+                async {
+                    flight.run("key") {
+                        nextStarted.complete(Unit)
+                        nextGate.await()
+                        2
+                    }
+                }
+            nextStarted.await()
+            gate.complete(Unit)
+            assertEquals(RenewalFlightResult.Completed(1), leader.await())
+            assertEquals(RenewalFlightResult.Completed(1), waiter.await())
+            val joiner = async { flight.run("key") { error("the newer call is still in flight") } }
+            runCurrent()
+            nextGate.complete(Unit)
+            assertEquals(RenewalFlightResult.Completed(2), next.await())
+            assertEquals(RenewalFlightResult.Completed(2), joiner.await())
+        }
+
+    @Test
+    fun `a forgotten call that fails leaves the newer entry in place`() =
+        runTest {
+            val flight = OidcRenewalSingleFlight<Int>(nowMillis = { 1_000L })
+            val started = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val leader =
+                async {
+                    runCatching {
+                        flight.run("key") {
+                            started.complete(Unit)
+                            gate.await()
+                            error("boom")
+                        }
+                    }
+                }
+            started.await()
+            flight.forget("key")
+            assertEquals(RenewalFlightResult.Completed(2), flight.run("key") { 2 })
+            gate.complete(Unit)
+            assertTrue(leader.await().isFailure)
+            assertEquals(RenewalFlightResult.Completed(2), flight.run("key") { error("must not run") })
+        }
 }

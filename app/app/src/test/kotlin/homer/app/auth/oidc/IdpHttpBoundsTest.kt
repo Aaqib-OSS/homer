@@ -1,5 +1,8 @@
 package homer.app.auth.oidc
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.nimbusds.oauth2.sdk.http.HTTPRequest
 import com.nimbusds.oauth2.sdk.http.HTTPResponse
 import kotlinx.coroutines.CancellationException
@@ -28,6 +31,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 class IdpHttpBoundsTest {
     private val server = MockWebServer()
@@ -96,6 +100,23 @@ class IdpHttpBoundsTest {
             assertEquals(before + 16, server.requestCount)
             jobs.forEach { it.cancel() }
             jobs.forEach { job -> runCatching { job.await() } }
+        }
+
+    @Test
+    fun `a revocation beyond the revocation cap sends no request and a finished one frees its permit`() =
+        runBlocking<Unit> {
+            val gated = GatedRevocationDispatcher(server.url("/issuer").toString().trimEnd('/'))
+            server.dispatcher = gated
+            val client = launchClient(server, httpTimeoutMs = 10_000)
+            OidcTestSupport.awaitReady(client)
+            val held = (1..MAX_CONCURRENT_REVOCATIONS).map { "held-$it" }
+            val jobs = held.map { token -> async(Dispatchers.Default) { client.revoke(token) } }
+            gated.awaitRevocations(MAX_CONCURRENT_REVOCATIONS)
+            client.revoke("over-cap")
+            gated.release()
+            jobs.awaitAll()
+            client.revoke("after-release")
+            assertEquals((held + "after-release").toSet(), gated.revokedTokens.toSet())
         }
 
     @Test
@@ -267,21 +288,26 @@ class IdpHttpBoundsTest {
             client.revoke("")
             Thread.sleep(100)
             assertEquals(before, server.requestCount)
+        }
 
-            val withRevocation = MockWebServer()
-            withRevocation.start()
+    @Test
+    fun `a non-200 revocation warns with its status and never the token`() =
+        runBlocking<Unit> {
+            server.enqueue(respond(200, metadata(revocation = true)))
+            val client = launchClient(server, httpTimeoutMs = 1_000)
+            OidcTestSupport.awaitReady(client)
+            server.enqueue(respond(500, "server error"))
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            val logger = oidcClientLogger as LogbackLogger
+            logger.addAppender(appender)
             try {
-                withRevocation.enqueue(
-                    respond(200, metadata(issuer = withRevocation.url("/issuer").toString().trimEnd('/'), revocation = true)),
-                )
-                val revokingClient = launchClient(withRevocation, httpTimeoutMs = 1_000)
-                OidcTestSupport.awaitReady(revokingClient)
-                withRevocation.enqueue(respond(500, "server error"))
-                revokingClient.revoke("refresh-token")
-                OidcTestSupport.awaitCondition { withRevocation.requestCount >= 2 }
+                client.revoke(REVOKED_TOKEN)
             } finally {
-                withRevocation.close()
+                logger.detachAppender(appender)
             }
+            val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            assertTrue(warnings.any { it.contains("revocation answered HTTP 500") }, warnings.toString())
+            assertTrue(appender.list.none { it.formattedMessage.contains(REVOKED_TOKEN) }, "log leaked the refresh token")
         }
 
     @Test
@@ -419,5 +445,6 @@ class IdpHttpBoundsTest {
         const val CLIENT_ID = "homer-client"
         const val CLIENT_SECRET = "client-secret"
         const val VERIFIER = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
+        const val REVOKED_TOKEN = "revoked-refresh-token-value"
     }
 }

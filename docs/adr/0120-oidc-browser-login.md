@@ -187,6 +187,31 @@ secret values.
 > IdP would stay signed in on their password session, and whether a request
 > reached the renewer would decide which identity answers.
 
+> **Amendment (2026-12-18) —** A live stream of an OIDC session ends at the
+> session's next check — `renewAt`, or `graceUntil` in grace, capped at
+> `sessionExp` — and the client reconnects through renewal, so a revocation
+> the IdP reports ends an open stream within one refresh interval.
+> Re-validating the cookie at the stream's 15 s heartbeat, and ending the
+> stream only when a check is refused, was considered and rejected: a
+> renewal rotates the refresh token, but an open SSE response can no
+> longer set a cookie, so the browser would keep a cookie whose token the
+> IdP rotated away and its next request would be refused; it would also
+> put an IdP call into every open stream's heartbeat. The cost of the
+> chosen rule is one reconnect per stream per `refreshIntervalSec`.
+
+> **Amendment (2026-12-18) —** Logout spends no per-IP limiter: a shared
+> ingress IP must never block sign-out, so it always clears the cookie.
+> Revocations instead run at most 4 of the 16 shared IdP calls at a time;
+> one beyond that is skipped with a WARN, and the session still ends and
+> its cookie is cleared. Logout remembers the ended refresh token's
+> SHA-256 until the cookie's `sessionExp`, and at least 60 s so a refresh
+> in flight still sees it, in a set bounded at 4096 that drops expired
+> entries first and then the one that expires soonest. A replayed cookie
+> therefore makes no second revocation call and no renewal, and a renewal
+> a logout overtook is refused, revokes the refresh token it was issued
+> and keeps the directory row: the IdP's rejection of a revoked token
+> never deletes the row, however late the cookie is replayed.
+
 ## Pros and Cons of the Options
 
 ### Console as public client holding tokens

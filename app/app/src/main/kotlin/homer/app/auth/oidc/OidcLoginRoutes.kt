@@ -329,6 +329,24 @@ private fun clearStateCookie(
     )
 }
 
+/**
+ * Ends the OIDC session on logout: whenever the cookie opens, past `renewAt` or `sessionExp` included, marks it ended
+ * and revokes its refresh token without renewing, once per token while remembered; then clears the cookie (ADR-0120).
+ */
+internal suspend fun endOidcSession(
+    call: ApplicationCall,
+    wiring: OidcRouteWiring,
+) {
+    val payload =
+        call.request.cookies[wiring.settings.cookieName]?.let {
+            wiring.codec.open(it, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
+        }
+    if (payload != null && wiring.renewer.end(payload.refreshToken, untilEpochSec = payload.sessionExp)) {
+        wiring.client.revoke(payload.refreshToken)
+    }
+    clearSessionCookie(call, wiring.settings)
+}
+
 internal fun writeSessionCookie(
     call: ApplicationCall,
     settings: OidcSettings,
