@@ -189,8 +189,8 @@ sealed class AuthConfig {
         val tokens: Map<String, TokenConfig>,
     ) : AuthConfig() {
         init {
-            // A token's map key is its UserIdPrincipal name verbatim: `session:` (cookie), `hmac:` (HMAC keys)
-            // and `system:` (internal owners) are reserved principal namespaces. See ADR-0038, ADR-0016.
+            // A token's map key is its UserIdPrincipal name verbatim: `session:`, `hmac:`, `system:` and `oidc:`
+            // are reserved principal namespaces; see ADR-0038, ADR-0016, ADR-0120.
             tokens.keys.forEach { key ->
                 require(!key.startsWith("session:")) {
                     "AuthConfig.Bearer token key '$key' must not start with the reserved 'session:' prefix " +
@@ -203,6 +203,10 @@ sealed class AuthConfig {
                 require(!key.startsWith("system:")) {
                     "AuthConfig.Bearer token key '$key' must not start with the reserved 'system:' prefix " +
                         "(claimed by internal synthetic owners such as 'system:cron'; see ADR-0016)."
+                }
+                require(!key.startsWith("oidc:")) {
+                    "AuthConfig.Bearer token key '$key' must not start with the reserved 'oidc:' prefix " +
+                        "(claimed by OIDC login principals; see ADR-0120)."
                 }
             }
         }
@@ -250,6 +254,71 @@ sealed class AuthConfig {
                 "cookieName=$cookieName, cookieSecure=$cookieSecure, cookieSameSite=$cookieSameSite, bcryptCost=$bcryptCost)"
     }
 
+    /**
+     * OIDC browser login against one configured issuer. Every field mirrors [OidcSettings]; the validation
+     * rules live there so the config model and the auth layer share one rule set (ADR-0120).
+     */
+    @Serializable
+    @SerialName("oidc")
+    data class Oidc(
+        val issuer: String,
+        val clientId: String,
+        val clientSecret: String,
+        val redirectUri: String,
+        val sessionSecret: String,
+        val sessionSecretPrevious: String? = null,
+        val access: OidcAccessRule,
+        val mappings: List<OidcMapping>,
+        val principalClaim: String = "sub",
+        val claimsFrom: OidcClaimsSource = OidcClaimsSource.ID_TOKEN,
+        val displayName: String = "Sign in with SSO",
+        val scopes: List<String> = listOf("openid", "profile", "email"),
+        val authParams: Map<String, String> = emptyMap(),
+        val cookieName: String = "homer_oidc_session",
+        val cookieSecure: Boolean = true,
+        val cookieSameSite: SameSiteMode = SameSiteMode.LAX,
+        val sessionMaxAgeMin: Int = 720,
+        val refreshIntervalSec: Int = 600,
+        val refreshGraceSec: Int = 600,
+    ) : AuthConfig() {
+        init {
+            toSettings()
+        }
+
+        internal fun toSettings(): OidcSettings =
+            OidcSettings(
+                issuer = issuer,
+                clientId = clientId,
+                clientSecret = clientSecret,
+                redirectUri = redirectUri,
+                access = access,
+                mappings = mappings,
+                sessionSecret = sessionSecret,
+                sessionSecretPrevious = sessionSecretPrevious,
+                displayName = displayName,
+                scopes = scopes,
+                authParams = authParams,
+                principalClaim = principalClaim,
+                claimsFrom = claimsFrom,
+                cookieName = cookieName,
+                cookieSecure = cookieSecure,
+                cookieSameSite = cookieSameSite,
+                refreshIntervalSec = refreshIntervalSec,
+                refreshGraceSec = refreshGraceSec,
+                sessionMaxAgeMin = sessionMaxAgeMin,
+            )
+
+        override fun toString(): String =
+            "Oidc(issuer=$issuer, clientId=$clientId, clientSecret=${redactSecret(clientSecret)}, " +
+                "redirectUri=$redirectUri, access=$access, mappings=$mappings, " +
+                "sessionSecret=${redactSecret(sessionSecret)}, " +
+                "sessionSecretPrevious=${redactSecret(sessionSecretPrevious)}, displayName=$displayName, " +
+                "scopes=$scopes, authParams=$authParams, principalClaim=$principalClaim, claimsFrom=$claimsFrom, " +
+                "cookieName=$cookieName, cookieSecure=$cookieSecure, cookieSameSite=$cookieSameSite, " +
+                "refreshIntervalSec=$refreshIntervalSec, refreshGraceSec=$refreshGraceSec, " +
+                "sessionMaxAgeMin=$sessionMaxAgeMin)"
+    }
+
     @Serializable
     @SerialName("combined")
     data class Combined(
@@ -268,9 +337,10 @@ sealed class AuthConfig {
             require(
                 schemes.count { it is Bearer } <= 1 &&
                     schemes.count { it is Hmac } <= 1 &&
-                    schemes.count { it is Password } <= 1,
+                    schemes.count { it is Password } <= 1 &&
+                    schemes.count { it is Oidc } <= 1,
             ) {
-                "AuthConfig.Combined.schemes may contain at most one Bearer, one Hmac, and one Password entry."
+                "AuthConfig.Combined.schemes may contain at most one Bearer, one Hmac, one Password, and one Oidc entry."
             }
         }
     }
@@ -290,7 +360,7 @@ internal fun flattenAuthSchemes(auth: AuthConfig?): List<AuthConfig> =
         null -> emptyList()
         is AuthConfig.Combined -> auth.schemes
         is AuthConfig.Unsecured -> emptyList()
-        else -> listOf(auth)
+        is AuthConfig.Bearer, is AuthConfig.Hmac, is AuthConfig.Password, is AuthConfig.Oidc -> listOf(auth)
     }
 
 @Serializable
@@ -377,9 +447,9 @@ enum class HmacAlgorithm {
 }
 
 /**
- * `SameSite` attribute of the session cookie issued by [AuthConfig.Password]; `LAX` is the default. `NONE` is
- * for a console on a different origin than the API and requires `cookieSecure = true`. CSRF defense is the
- * `X-Homer-CSRF` header guard plus pinned credentialed CORS (ADR-0016), not SameSite. See ADR-0028.
+ * `SameSite` attribute of a session cookie issued by a cookie scheme ([AuthConfig.Password] or [AuthConfig.Oidc]); `LAX` is the default.
+ * `NONE` is for a console on a different origin than the API and requires `cookieSecure = true`. CSRF defense is the `X-Homer-CSRF` header
+ * guard plus pinned credentialed CORS (ADR-0016), not SameSite. See ADR-0028.
  */
 @Serializable
 enum class SameSiteMode {

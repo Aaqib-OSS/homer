@@ -3,9 +3,7 @@ package homer.app.routes
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.ResetDrainingExtension
-import homer.app.auth.oidc.OidcAccessRule
-import homer.app.auth.oidc.OidcMapping
-import homer.app.auth.oidc.OidcSettings
+import homer.app.auth.oidc.withOidc
 import homer.app.configureServer
 import homer.app.fixtures.eventually
 import homer.app.fixtures.send
@@ -23,6 +21,9 @@ import homer.app.models.LangfuseConfig
 import homer.app.models.LockStrategy
 import homer.app.models.McpServerConfig
 import homer.app.models.NewRunRecord
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
+import homer.app.models.OidcSettings
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
 import homer.app.models.ProcessStatus
@@ -422,7 +423,7 @@ class SecretRedactionCanaryTest {
         writeAgent(phaseOne = true)
         writeLoadErrorAgents()
         application {
-            configureServer(config(), oidc = oidcSettings())
+            configureServer(config().withOidc(oidcSettings()))
             app = this
         }
         startApplication()

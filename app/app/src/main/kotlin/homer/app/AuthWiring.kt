@@ -240,6 +240,10 @@ private fun Application.installAuthProviders(
                         authNames += "auth-session"
                     }
 
+                    is AuthConfig.Oidc -> {
+                        // Provider installed from oidc below; settings are wired from this scheme.
+                    }
+
                     is AuthConfig.Combined,
                     is AuthConfig.Unsecured,
                     -> {

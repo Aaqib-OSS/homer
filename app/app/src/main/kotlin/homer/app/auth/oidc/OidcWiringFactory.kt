@@ -1,5 +1,6 @@
 package homer.app.auth.oidc
 
+import homer.app.models.OidcSettings
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopping
 import kotlinx.coroutines.CoroutineScope

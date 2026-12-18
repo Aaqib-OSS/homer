@@ -91,6 +91,7 @@ internal object DtoContract {
     val routeBodiesNotMirrored: Map<String, String> =
         mapOf(
             "AskQuestionResponse" to "callback body: POST /api/v1/callback/questions, read by homer-ask",
+            "AuthMethodsResponse" to "auth discovery GET /api/v1/auth/methods: public login-page probe",
             "ClaimResponse" to "runner protocol: POST /instances/{id}/claim, read by the external runner instance",
             "CreateDispatchGroupResponse" to "callback body: POST /api/v1/callback/dispatch-groups",
             "CreateDispatchResponse" to "callback body: POST /api/v1/callback/dispatches",

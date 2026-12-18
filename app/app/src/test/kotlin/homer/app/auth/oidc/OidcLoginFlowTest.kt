@@ -16,6 +16,9 @@ import homer.app.models.ExecuteResponse
 import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.MeResponse
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
+import homer.app.models.OidcSettings
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
 import homer.app.models.ProcessInfoResponse
@@ -116,7 +119,7 @@ class OidcLoginFlowTest {
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
             LogCapture().use { logs ->
-                application { configureServer(fullConfig(), oidc = settings) }
+                application { configureServer(fullConfig().withOidc(settings)) }
                 val login = awaitLoginReady(client, RETURN_TO)
                 assertEquals(HttpStatusCode.Found, login.status)
                 val location = assertNotNull(login.headers[HttpHeaders.Location])
@@ -206,7 +209,7 @@ class OidcLoginFlowTest {
             enqueue(server, "root", listOf("admin"))
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings) }
+            application { configureServer(fullConfig().withOidc(settings)) }
             val callback = signIn(client, settings)
             assertEquals(resultRedirect(RETURN_TO, "login", "ok"), callback.headers[HttpHeaders.Location])
             val session = setCookieNamed(callback, settings.cookieName)
@@ -246,7 +249,7 @@ class OidcLoginFlowTest {
                     cookieSecure = false,
                     bcryptCost = 4,
                 )
-            application { configureServer(fullConfig(apiAuth = password), oidc = settings) }
+            application { configureServer(fullConfig(apiAuth = password).withOidc(settings)) }
             val deadCookie = "${settings.cookieName}=dead-oidc-cookie"
             // Without a password session a dead OIDC cookie authenticates nothing.
             assertEquals(
@@ -289,7 +292,7 @@ class OidcLoginFlowTest {
                 )
             lateinit var directory: OidcAuthorityDirectory
             application {
-                configureServer(fullConfig(apiAuth = password), oidc = settings)
+                configureServer(fullConfig(apiAuth = password).withOidc(settings))
                 directory = this.get<OidcAuthorityDirectory>()
             }
             val login =
@@ -327,7 +330,7 @@ class OidcLoginFlowTest {
             enqueue(server, "outsider", listOf("other"))
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings) }
+            application { configureServer(fullConfig().withOidc(settings)) }
             val callback = signIn(client, settings)
             assertEquals(HttpStatusCode.Found, callback.status)
             assertEquals(resultRedirect(RETURN_TO, "error", "access_denied"), callback.headers[HttpHeaders.Location])
@@ -341,7 +344,7 @@ class OidcLoginFlowTest {
             val server = idp()
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(allowedOrigin = "https://example.com:443"), oidc = settings) }
+            application { configureServer(fullConfig(allowedOrigin = "https://example.com:443").withOidc(settings)) }
             listOf("https://example.com/agents", "https://example.com:443/agents").forEach { returnTo ->
                 val login = awaitLoginReady(client, returnTo)
                 assertEquals(HttpStatusCode.Found, login.status)
@@ -360,7 +363,7 @@ class OidcLoginFlowTest {
             enqueue(server, "alice", listOf("member"))
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings) }
+            application { configureServer(fullConfig().withOidc(settings)) }
             val callback = signIn(client, settings)
             val session = setCookieNamed(callback, settings.cookieName)
             val resp = client.get("/api/v1/agents") { header(HttpHeaders.Cookie, "${settings.cookieName}=${session.value}") }
@@ -372,7 +375,7 @@ class OidcLoginFlowTest {
         testApplication {
             val settings = unreachableSettings()
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings) }
+            application { configureServer(fullConfig().withOidc(settings)) }
             val login = client.get("/api/v1/auth/oidc/login") { parameter("returnTo", RETURN_TO) }
             assertEquals(HttpStatusCode.ServiceUnavailable, login.status)
             assertTrue(login.bodyAsText().contains("OIDC provider is not ready"))
@@ -388,7 +391,7 @@ class OidcLoginFlowTest {
         testApplication {
             val settings = unreachableSettings()
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings) }
+            application { configureServer(fullConfig().withOidc(settings)) }
             val statuses = mutableListOf<HttpStatusCode>()
             repeat(30) {
                 statuses += client.get("/api/v1/auth/oidc/login") { parameter("returnTo", RETURN_TO) }.status
@@ -432,13 +435,13 @@ class OidcLoginFlowTest {
         }
 
     @Test
-    fun `oidc as the only auth scheme mounts the provider and routes and authorizes as unsecured mode`() =
+    fun `oidc as the only auth scheme mounts the provider and routes and enforces mapped authority`() =
         testApplication {
             val server = idp()
             enqueue(server, "alice", listOf("member"))
             val settings = liveSettings(server)
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(apiAuth = AuthConfig.Unsecured), oidc = settings) }
+            application { configureServer(fullConfig(apiAuth = settings.toAuthConfig())) }
             val callback = signIn(client, settings)
             assertEquals(resultRedirect(RETURN_TO, "login", "ok"), callback.headers[HttpHeaders.Location])
             val session = setCookieNamed(callback, settings.cookieName)
@@ -451,14 +454,13 @@ class OidcLoginFlowTest {
             assertEquals("alice", me.username)
             assertNull(me.role)
             assertEquals(listOf(Grant(listOf("alpha"), listOf(Action.READ))), me.grants)
-            // `!<unsecured>` disables the Authorizer entirely (ADR-0039), so the member-only principal
-            // reaches an admin route and reads every agent, not the directory's filter.
+            // The Oidc scheme enables the Authorizer: the member principal is not admin and sees only alpha.
             val costs =
                 client.get("/api/v1/costs") {
                     header(HttpHeaders.Cookie, authCookie)
                     header(CSRF_HEADER, "1")
                 }
-            assertEquals(HttpStatusCode.OK, costs.status)
+            assertEquals(HttpStatusCode.Forbidden, costs.status)
             val agents =
                 client.get("/api/v1/agents") {
                     header(HttpHeaders.Cookie, authCookie)
@@ -466,7 +468,7 @@ class OidcLoginFlowTest {
                 }
             assertEquals(HttpStatusCode.OK, agents.status)
             assertTrue(agents.bodyAsText().contains("alpha"))
-            assertTrue(agents.bodyAsText().contains("beta"))
+            assertFalse(agents.bodyAsText().contains("beta"))
         }
 
     @Test
@@ -478,7 +480,7 @@ class OidcLoginFlowTest {
             val client = createClient { followRedirects = false }
             lateinit var directory: OidcAuthorityDirectory
             application {
-                configureServer(fullConfig(), oidc = settings)
+                configureServer(fullConfig().withOidc(settings))
                 directory = this.get<OidcAuthorityDirectory>()
             }
             val callback = signIn(client, settings)
@@ -513,7 +515,7 @@ class OidcLoginFlowTest {
         testApplication {
             val settings = unreachableSettings()
             val client = createClient { followRedirects = false }
-            application { configureServer(fullConfig(), oidc = settings) }
+            application { configureServer(fullConfig().withOidc(settings)) }
             val now = Instant.now().epochSecond
             val c = codec(settings)
 
@@ -976,14 +978,14 @@ class OidcLoginFlowTest {
         val config = fullConfig()
         var authCookie = ""
         testApplication {
-            application { configureServer(config, oidc = settings) }
+            application { configureServer(config.withOidc(settings)) }
             val client = createClient { followRedirects = false }
             val callback = signIn(client, settings)
             val session = setCookieNamed(callback, settings.cookieName)
             authCookie = "${settings.cookieName}=${session.value}"
         }
         testApplication {
-            application { configureServer(config, oidc = settings) }
+            application { configureServer(config.withOidc(settings)) }
             val client = createClient { followRedirects = false }
             val start =
                 client.post("/api/v1/agent/alpha") {
@@ -1019,7 +1021,7 @@ class OidcLoginFlowTest {
         var childId = 0
         testApplication {
             application {
-                configureServer(config, oidc = settings)
+                configureServer(config.withOidc(settings))
                 directory = this.get<OidcAuthorityDirectory>()
             }
             val client = createClient { followRedirects = false }
@@ -1049,7 +1051,7 @@ class OidcLoginFlowTest {
             )
         }
         testApplication {
-            application { configureServer(config, oidc = settings) }
+            application { configureServer(config.withOidc(settings)) }
             val client = createClient { followRedirects = false }
             assertEquals(
                 HttpStatusCode.NotFound,

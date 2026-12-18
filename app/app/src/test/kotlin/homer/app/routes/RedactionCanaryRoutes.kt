@@ -94,6 +94,7 @@ internal val CANARY_ROUTES: List<CanaryRoute> =
         exempt("POST /api/v1/auth/logout", "auth: no run data"),
         exempt("GET /api/v1/auth/oidc/login", "auth handshake: no run data"),
         exempt("GET /api/v1/auth/oidc/callback", "auth handshake: no run data"),
+        exempt("GET /api/v1/auth/methods", "auth discovery: no run data"),
         exempt("GET /api/v1/auth/me", "caller identity: no run data"),
         exempt("POST /api/v1/callback/questions", CALLBACK_CREDENTIAL),
         served(

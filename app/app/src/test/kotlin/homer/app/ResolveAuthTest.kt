@@ -5,6 +5,8 @@ import homer.app.models.AuthConfig
 import homer.app.models.HmacAlgorithm
 import homer.app.models.HmacEncoding
 import homer.app.models.HmacKeyConfig
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import homer.app.models.PasswordUserConfig
 import homer.app.models.TokenConfig
 import io.mockk.every
@@ -12,6 +14,7 @@ import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /**
  * Pins [resolveAuth]'s coverage of every secret-bearing field on every [AuthConfig] variant, e.g.
@@ -153,6 +156,62 @@ class ResolveAuthTest {
                 ),
                 resolver,
             ) as AuthConfig.Password
+        assertEquals(null, resolved.sessionSecretPrevious)
+    }
+
+    private fun oidcScheme(
+        clientSecret: String,
+        sessionSecret: String,
+        previous: String? = null,
+    ) = AuthConfig.Oidc(
+        issuer = "https://idp.example.com",
+        clientId = "homer-client",
+        clientSecret = clientSecret,
+        redirectUri = "http://localhost/api/v1/auth/oidc/callback",
+        access = OidcAccessRule("groups", listOf("member")),
+        mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+        sessionSecret = sessionSecret,
+        sessionSecretPrevious = previous,
+    )
+
+    @Test
+    fun `Oidc resolves clientSecret, sessionSecret, and sessionSecretPrevious`() {
+        val varName = "PATH"
+        val expected = System.getenv(varName) ?: error("$varName must be set for this test")
+        val resolved =
+            resolveAuth(
+                oidcScheme(
+                    clientSecret = "@SYSENV:$varName",
+                    sessionSecret = "@SYSENV:$varName",
+                    previous = "@SYSENV:$varName",
+                ),
+                resolver,
+            ) as AuthConfig.Oidc
+        assertEquals(expected, resolved.clientSecret, "clientSecret must be resolved")
+        assertEquals(expected, resolved.sessionSecret, "sessionSecret must be resolved")
+        assertEquals(expected, resolved.sessionSecretPrevious, "sessionSecretPrevious must be resolved")
+    }
+
+    @Test
+    fun `Oidc fails when a referenced SYSENV variable is missing`() {
+        val failing = SysEnvResolver { null }
+        val ex =
+            assertFailsWith<IllegalStateException> {
+                resolveAuth(
+                    oidcScheme("@SYSENV:MISSING_OIDC_CLIENT_SECRET", "a".repeat(32)),
+                    failing,
+                )
+            }
+        assertTrue("MISSING_OIDC_CLIENT_SECRET" in (ex.message ?: ""), ex.message)
+    }
+
+    @Test
+    fun `Oidc sessionSecretPrevious null stays null`() {
+        val resolved =
+            resolveAuth(
+                oidcScheme("@SYSENV:PATH", "@SYSENV:PATH", previous = null),
+                resolver,
+            ) as AuthConfig.Oidc
         assertEquals(null, resolved.sessionSecretPrevious)
     }
 }

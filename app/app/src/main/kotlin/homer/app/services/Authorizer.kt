@@ -140,7 +140,13 @@ class Authorizer(
                         s.users.forEach { (n, c) -> add("session:$n", c) }
                     }
 
-                    else -> {}
+                    is AuthConfig.Oidc -> {
+                        // OIDC principals resolve only through oidcGrants (ADR-0120).
+                    }
+
+                    is AuthConfig.Combined, is AuthConfig.Unsecured -> {
+                        // flattenAuthSchemes never yields these to from().
+                    }
                 }
             }
             return Authorizer(map, config.server.agentGrants, enabled, oidcGrants)

@@ -1,8 +1,6 @@
-package homer.app.auth.oidc
+package homer.app.models
 
-import homer.app.models.Action
-import homer.app.models.Grant
-import homer.app.models.SameSiteMode
+import homer.app.auth.oidc.toClientSettings
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

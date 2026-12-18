@@ -5,6 +5,9 @@ import homer.app.infra.SseConnectionLimiter
 import homer.app.models.Action
 import homer.app.models.AuthConfig
 import homer.app.models.Grant
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
+import homer.app.models.OidcSettings
 import homer.app.models.TokenConfig
 import homer.app.routes.StreamGate
 import homer.app.routes.streamingRoute

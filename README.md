@@ -170,7 +170,7 @@ run yourself after the [Quick start](#next-a-durable-langgraph-workflow):
   run through its per-run inbox (`homer-inbox`, Claude hooks, the `check_messages`
   MCP tool).
 - **MCP server** — expose opted-in agents as MCP tools.
-- **Auth and grants** — bearer, HMAC, and password auth, with per-agent
+- **Auth and grants** — bearer, HMAC, password, and OIDC auth, with per-agent
   `run` / `read` / `control` / `edit` / `debug` grants.
 - **Observability** — OpenTelemetry traces, Langfuse integration, and
   Langfuse-managed prompts.
@@ -423,7 +423,7 @@ Install the YAML extension (Red Hat) and add to `.vscode/settings.json`:
     "!<opencode> mapping", "!<langgraph> mapping", "!<runnerCmd> mapping", "!<agent> mapping",
     "!<pass>", "!<pass> mapping", "!<jsonPath> mapping", "!<regex> mapping",
     "!<prompt> mapping", "!<langfuse> mapping",
-    "!<bearer> mapping", "!<hmac> mapping", "!<password> mapping", "!<combined> mapping",
+    "!<bearer> mapping", "!<hmac> mapping", "!<password> mapping", "!<oidc> mapping", "!<combined> mapping",
     "!<unsecured>", "!<unsecured> mapping", "!<kubernetes> mapping", "!<ssh> mapping", "!<external> mapping", "!<key> mapping",
     "!<hostPath> mapping", "!<configMap> mapping", "!<secret> mapping", "!<pvc> mapping",
     "!<emptyDir>", "!<emptyDir> mapping"

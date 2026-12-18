@@ -12,6 +12,8 @@ import homer.app.models.ExtraUploadSpec
 import homer.app.models.Grant
 import homer.app.models.HmacKeyConfig
 import homer.app.models.LangfuseConfig
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
 import homer.app.models.RunnerConfig
@@ -384,4 +386,53 @@ class StartupValidationWiringTest {
 
             assertEquals(HttpStatusCode.OK, client.get("/api/v1/agents").status)
         }
+
+    private fun oidc(
+        cookieName: String,
+        sessionSecret: String = "oidc-session-secret-fixture-0123456789",
+    ) = AuthConfig.Oidc(
+        issuer = "http://localhost:1",
+        clientId = "homer-client",
+        clientSecret = "oidc-client-secret-fixture",
+        redirectUri = "http://localhost/api/v1/auth/oidc/callback",
+        access = OidcAccessRule("groups", listOf("member")),
+        mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+        sessionSecret = sessionSecret,
+        cookieName = cookieName,
+        cookieSecure = false,
+    )
+
+    private fun password(cookieName: String) =
+        AuthConfig.Password(
+            users = mapOf("alice" to PasswordUserConfig(passwordHash = "bcrypt-hash-fixture", role = "admin")),
+            sessionSecret = "session-secret-fixture-0123456789abcdef",
+            cookieName = cookieName,
+            cookieSecure = false,
+        )
+
+    @Test
+    fun `oidc and password sharing a session cookie name are refused at startup`() {
+        val cfg =
+            config(
+                apiAuth = AuthConfig.Combined(schemes = listOf(password("shared_session"), oidc("shared_session"))),
+                corsAllowedOrigins = listOf("http://console.example.com"),
+            )
+        val ex = assertBootRefused<ConfigurationException>(cfg)
+        assertTrue(ex.message!!.contains("AuthConfig.Oidc.cookieName"), "got: ${ex.message}")
+        assertTrue(ex.message!!.contains("AuthConfig.Password.cookieName"), "got: ${ex.message}")
+    }
+
+    @Test
+    fun `oidc and password with different cookie names pass startup validation`() {
+        validateOidcCookieName(
+            config(
+                apiAuth = AuthConfig.Combined(schemes = listOf(password("homer_session"), oidc("homer_oidc_session"))),
+            ),
+        )
+    }
+
+    @Test
+    fun `oidc without a password scheme passes startup validation`() {
+        validateOidcCookieName(config(apiAuth = oidc("homer_oidc_session")))
+    }
 }

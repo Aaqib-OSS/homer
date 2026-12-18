@@ -27,6 +27,9 @@ import com.nimbusds.openid.connect.sdk.claims.UserInfo
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata
 import com.nimbusds.openid.connect.sdk.token.OIDCTokens
 import homer.app.infra.coRunCatching
+import homer.app.models.OidcClaimsSource
+import homer.app.models.OidcSettings
+import homer.app.models.isLoopbackHttpIssuer
 import homer.app.models.redactSecret
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.cio.CIO
@@ -36,7 +39,18 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.net.URI
 
-internal enum class OidcClaimsSource { ID_TOKEN, ACCESS_TOKEN }
+/** Client settings; cleartext HTTP is allowed only for a loopback issuer (CWE-319). */
+internal fun OidcSettings.toClientSettings(): OidcClientSettings =
+    OidcClientSettings(
+        issuer = issuer,
+        clientId = clientId,
+        clientSecret = clientSecret,
+        redirectUri = redirectUri,
+        scopes = scopes,
+        authParams = authParams,
+        claimsFrom = claimsFrom,
+        allowInsecureHttp = isLoopbackHttpIssuer(issuer),
+    )
 
 internal data class OidcClientSettings(
     val issuer: String,

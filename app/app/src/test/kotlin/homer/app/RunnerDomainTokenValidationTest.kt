@@ -4,6 +4,8 @@ import homer.app.exceptions.ConfigurationException
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.HmacKeyConfig
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import homer.app.models.PasswordUserConfig
 import homer.app.models.RunnerConfig
 import homer.app.models.Server
@@ -82,5 +84,40 @@ class RunnerDomainTokenValidationTest {
     @Test
     fun `a 32-character domain token passes the strength check`() {
         validateRunnerDomainTokenStrength(config(bearer("ops-token"), domain = "a".repeat(32)))
+    }
+
+    private fun oidc(
+        clientSecret: String,
+        sessionSecret: String,
+    ) = AuthConfig.Oidc(
+        issuer = "https://idp.example.com",
+        clientId = "homer-client",
+        clientSecret = clientSecret,
+        redirectUri = "https://homer.example.com/api/v1/auth/oidc/callback",
+        access = OidcAccessRule("groups", listOf("member")),
+        mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+        sessionSecret = sessionSecret,
+    )
+
+    @Test
+    fun `a combined bearer and oidc config refuses a domain token matching the bearer token`() =
+        assertRefused(
+            AuthConfig.Combined(schemes = listOf(bearer("ops-token"), oidc("client-secret", "session-secret"))),
+            domain = "ops-token",
+        )
+
+    @Test
+    fun `a combined bearer and oidc config passes with distinct credential values`() {
+        validateRunnerDomainTokens(
+            config(
+                AuthConfig.Combined(schemes = listOf(bearer("ops-token"), oidc("client-secret", "session-secret"))),
+                domain = "domain-token",
+            ),
+        )
+    }
+
+    @Test
+    fun `oidc alone contributes no runner-domain collision`() {
+        validateRunnerDomainTokens(config(oidc("client-secret", "shared"), domain = "shared"))
     }
 }

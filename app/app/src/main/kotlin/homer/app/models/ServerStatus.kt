@@ -322,6 +322,19 @@ data class MeResponse(
     val grants: List<Grant>,
 )
 
+/** `GET /api/v1/auth/methods`: which interactive login methods this instance offers. */
+@Serializable
+data class AuthMethodsResponse(
+    val password: Boolean,
+    val oidc: AuthMethodsOidc? = null,
+)
+
+/** The OIDC login button's label; no issuer or client details are exposed (ADR-0120). */
+@Serializable
+data class AuthMethodsOidc(
+    val label: String,
+)
+
 @Serializable
 data class CostsResponse(
     val globalUsdLast60s: Double,

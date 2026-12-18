@@ -15,6 +15,8 @@ import homer.app.auth.oidc.writeSessionCookie
 import homer.app.auth.principalFor
 import homer.app.infra.PasswordVerifier
 import homer.app.models.AuthConfig
+import homer.app.models.AuthMethodsOidc
+import homer.app.models.AuthMethodsResponse
 import homer.app.models.ErrorResponse
 import homer.app.models.LivenessResponse
 import homer.app.models.LoginRequest
@@ -54,12 +56,25 @@ internal fun Route.apiV1UnsecuredRoutes(deps: ApiDeps) {
     }
     val bearerScheme = deps.bearerScheme
     val oidc = deps.oidc
+    authMethodsRoute(
+        AuthMethodsResponse(
+            password = passwordScheme != null,
+            oidc = oidc?.let { AuthMethodsOidc(label = it.settings.displayName) },
+        ),
+    )
     if (oidc != null) {
         oidcAuthRoutes(deps.unsecuredDeps(), oidc)
     }
     logoutRoute(passwordScheme, oidc)
     if (passwordScheme != null || bearerScheme != null || oidc != null) {
         meRoute(deps.authorizer, passwordScheme, bearerScheme, oidc)
+    }
+}
+
+/** `GET /api/v1/auth/methods`: the public login-page discovery of enabled interactive methods. */
+private fun Route.authMethodsRoute(methods: AuthMethodsResponse) {
+    get("/api/v1/auth/methods") {
+        call.respond(methods)
     }
 }
 
