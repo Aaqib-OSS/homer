@@ -165,6 +165,8 @@ class OidcSettingsTest {
         assertTrue(text.contains("clientSecret=***"))
         assertTrue(text.contains("sessionSecret=***"))
         assertTrue(text.contains("sessionSecretPrevious=***"))
+        val plain = settings(sessionSecretPrevious = null).toString()
+        assertTrue(plain.contains("sessionSecretPrevious=,"))
     }
 
     @Test

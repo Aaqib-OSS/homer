@@ -221,6 +221,17 @@ class AuthConfigOidcTest {
         assertTrue("***" in text, text)
         assertTrue("issuer=https://idp.example.com" in text, text)
         assertTrue("clientId=homer-client" in text, text)
+        val plain =
+            AuthConfig.Oidc(
+                issuer = "https://idp.example.com",
+                clientId = "homer-client",
+                clientSecret = "client-secret-canary",
+                redirectUri = "https://homer.example.com/api/v1/auth/oidc/callback",
+                access = OidcAccessRule("groups", listOf("member")),
+                mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+                sessionSecret = "session-secret-canary",
+            )
+        assertTrue("sessionSecretPrevious=," in plain.toString())
     }
 
     @Test
