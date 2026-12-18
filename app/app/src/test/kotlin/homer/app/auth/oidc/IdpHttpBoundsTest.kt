@@ -1,5 +1,8 @@
 package homer.app.auth.oidc
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.nimbusds.oauth2.sdk.http.HTTPRequest
 import com.nimbusds.oauth2.sdk.http.HTTPResponse
 import kotlinx.coroutines.CancellationException
@@ -28,6 +31,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 class IdpHttpBoundsTest {
     private val server = MockWebServer()
@@ -284,21 +288,26 @@ class IdpHttpBoundsTest {
             client.revoke("")
             Thread.sleep(100)
             assertEquals(before, server.requestCount)
+        }
 
-            val withRevocation = MockWebServer()
-            withRevocation.start()
+    @Test
+    fun `a non-200 revocation warns with its status and never the token`() =
+        runBlocking<Unit> {
+            server.enqueue(respond(200, metadata(revocation = true)))
+            val client = launchClient(server, httpTimeoutMs = 1_000)
+            OidcTestSupport.awaitReady(client)
+            server.enqueue(respond(500, "server error"))
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            val logger = oidcClientLogger as LogbackLogger
+            logger.addAppender(appender)
             try {
-                withRevocation.enqueue(
-                    respond(200, metadata(issuer = withRevocation.url("/issuer").toString().trimEnd('/'), revocation = true)),
-                )
-                val revokingClient = launchClient(withRevocation, httpTimeoutMs = 1_000)
-                OidcTestSupport.awaitReady(revokingClient)
-                withRevocation.enqueue(respond(500, "server error"))
-                revokingClient.revoke("refresh-token")
-                OidcTestSupport.awaitCondition { withRevocation.requestCount >= 2 }
+                client.revoke(REVOKED_TOKEN)
             } finally {
-                withRevocation.close()
+                logger.detachAppender(appender)
             }
+            val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            assertTrue(warnings.any { it.contains("revocation answered HTTP 500") }, warnings.toString())
+            assertTrue(appender.list.none { it.formattedMessage.contains(REVOKED_TOKEN) }, "log leaked the refresh token")
         }
 
     @Test
@@ -436,5 +445,6 @@ class IdpHttpBoundsTest {
         const val CLIENT_ID = "homer-client"
         const val CLIENT_SECRET = "client-secret"
         const val VERIFIER = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
+        const val REVOKED_TOKEN = "revoked-refresh-token-value"
     }
 }

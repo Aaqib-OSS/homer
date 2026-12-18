@@ -329,21 +329,17 @@ class OidcLogoutTest {
     fun `a renewal in flight at logout is refused and its new refresh token revoked`() =
         testApplication {
             val refresh = HeldRefresh { tokenResult(refreshToken = "rotated-refresh") }
-            val directory = confirmingDirectory()
-            val settings = settingsFor("http://localhost:1")
-            mountLogoutHarness(OidcRouteWiring(settings, codec(settings), refresh.client, directory, MutableClock(NOW)))
-            val cookie = sealSession(settings, duePayload())
-            coroutineScope {
-                val renewal = async(Dispatchers.Default) { client.get("/protected") { sessionHeader(settings, cookie) } }
-                refresh.started.await()
-                assertEquals(HttpStatusCode.NoContent, client.post("/logout") { sessionHeader(settings, cookie) }.status)
-                refresh.release.complete(Unit)
-                val response = renewal.await()
-                assertEquals(HttpStatusCode.Unauthorized, response.status)
-                assertCleared(response, settings)
-            }
+            logoutDuringRenewal(refresh, confirmingDirectory())
             coVerify(exactly = 1) { refresh.client.revoke(OLD_REFRESH) }
             coVerify(exactly = 1) { refresh.client.revoke("rotated-refresh") }
+        }
+
+    @Test
+    fun `a renewal in flight at logout that keeps the refresh token revokes it only once`() =
+        testApplication {
+            val refresh = HeldRefresh { tokenResult(refreshToken = OLD_REFRESH) }
+            logoutDuringRenewal(refresh, confirmingDirectory())
+            coVerify(exactly = 1) { refresh.client.revoke(any()) }
         }
 
     @Test
@@ -351,17 +347,27 @@ class OidcLogoutTest {
         testApplication {
             val refresh = HeldRefresh { throw OidcFailure.Rejected("invalid_grant") }
             val directory = confirmingDirectory()
-            val settings = settingsFor("http://localhost:1")
-            mountLogoutHarness(OidcRouteWiring(settings, codec(settings), refresh.client, directory, MutableClock(NOW)))
-            val cookie = sealSession(settings, duePayload())
-            coroutineScope {
-                val renewal = async(Dispatchers.Default) { client.get("/protected") { sessionHeader(settings, cookie) } }
-                refresh.started.await()
-                assertEquals(HttpStatusCode.NoContent, client.post("/logout") { sessionHeader(settings, cookie) }.status)
-                refresh.release.complete(Unit)
-                assertEquals(HttpStatusCode.Unauthorized, renewal.await().status)
-            }
+            logoutDuringRenewal(refresh, directory)
             coVerify(exactly = 0) { directory.remove(any()) }
+        }
+
+    @Test
+    fun `logout with a cookie sealed under another secret clears it without revoking or ending`() =
+        testApplication {
+            val idp: OidcProviderClient = mockk { coEvery { revoke(any()) } just Runs }
+            val settings = settingsFor("http://localhost:1")
+            val wiring = OidcRouteWiring(settings, codec(settings), idp, confirmingDirectory(), MutableClock(NOW))
+            mountLogoutHarness(wiring)
+            val foreign =
+                OidcCookieCodec(
+                    "f".repeat(40),
+                    null,
+                ).seal(revocable(OLD_REFRESH), OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
+            val response = client.post("/logout") { sessionHeader(settings, foreign) }
+            assertEquals(HttpStatusCode.NoContent, response.status)
+            assertCleared(response, settings)
+            coVerify(exactly = 0) { idp.revoke(any()) }
+            assertTrue(wiring.renewer.end(OLD_REFRESH, SESSION_EXP_SEC), "an unopened cookie must leave no ended mark")
         }
 
     @Test
@@ -461,6 +467,25 @@ class OidcLogoutTest {
 
     private fun tokenResult(refreshToken: String): OidcTokenResult =
         OidcTokenResult(sub = "alice", claims = mapOf("sub" to "alice", "groups" to listOf("member")), refreshToken = refreshToken)
+
+    /** Logs out while [refresh] holds the cookie's renewal, then asserts the renewal answers 401 and clears it. */
+    private suspend fun ApplicationTestBuilder.logoutDuringRenewal(
+        refresh: HeldRefresh,
+        directory: OidcAuthorityDirectory,
+    ) {
+        val settings = settingsFor("http://localhost:1")
+        mountLogoutHarness(OidcRouteWiring(settings, codec(settings), refresh.client, directory, MutableClock(NOW)))
+        val cookie = sealSession(settings, duePayload())
+        coroutineScope {
+            val renewal = async(Dispatchers.Default) { client.get("/protected") { sessionHeader(settings, cookie) } }
+            refresh.started.await()
+            assertEquals(HttpStatusCode.NoContent, client.post("/logout") { sessionHeader(settings, cookie) }.status)
+            refresh.release.complete(Unit)
+            val response = renewal.await()
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+            assertCleared(response, settings)
+        }
+    }
 
     private fun ApplicationTestBuilder.mountLogoutHarness(wiring: OidcRouteWiring) {
         application {
