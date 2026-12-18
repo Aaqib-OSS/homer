@@ -25,9 +25,11 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.Koin
+import org.koin.core.KoinApplication
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import java.nio.file.Files
@@ -43,6 +45,14 @@ import kotlin.test.assertTrue
  * graph's `DefaultTextCompiler` and `AppConfig` (ADR-0083).
  */
 class ServicesWiringTest {
+    private val applications = mutableListOf<KoinApplication>()
+
+    @AfterEach
+    fun closeApplications() {
+        // `servicesModule` is the boot's own module object: an open application keeps its singletons for the next boot.
+        applications.forEach { it.close() }
+    }
+
     /** The module under test over the definitions the boot's own graph supplies for these bindings. */
     private fun koin(
         agentsService: AgentsService = mockk(),
@@ -75,7 +85,7 @@ class ServicesWiringTest {
                     single { DefaultTextCompiler() }
                 },
             )
-        }.koin
+        }.also { applications += it }.koin
 
     @Test
     fun `AgentFilesService reads through the graph's file operations`(
