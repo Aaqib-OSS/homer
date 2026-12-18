@@ -284,6 +284,12 @@ class AppConfigSerializerTest {
         assertFalse("fake-sess-secret" in s)
         assertFalse("fake-old-secret" in s)
         assertFalse("fake-hash" in s)
+        val plain =
+            AuthConfig.Password(
+                users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                sessionSecret = "fake-sess-secret",
+            )
+        assertTrue("sessionSecretPrevious=," in plain.toString())
         // A blank secret must not render as a fake value.
         assertTrue("***" !in LangfuseConfig().toString())
     }
