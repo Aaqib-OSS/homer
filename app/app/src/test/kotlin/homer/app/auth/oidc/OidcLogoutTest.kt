@@ -5,6 +5,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.ResetDrainingExtension
 import homer.app.configureServer
+import homer.app.configureStatusPages
 import homer.app.models.Action
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
@@ -18,6 +19,7 @@ import homer.app.models.TokenConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -28,9 +30,29 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.setCookie
+import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.authenticate
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import io.mockk.Runs
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.just
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import no.nav.security.mock.oauth2.MockOAuth2Server
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.http.MockWebServerWrapper
@@ -51,6 +73,7 @@ import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -222,6 +245,169 @@ class OidcLogoutTest {
             assertEquals(HttpStatusCode.Unauthorized, afterLogout.status)
             assertCleared(afterLogout, settings)
         }
+
+    @Test
+    fun `logout is rate limited per caller with the oidc login limiter`() =
+        testApplication {
+            val settings = settingsFor("http://localhost:1")
+            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            repeat(OIDC_LOGIN_LIMIT) { assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/auth/logout").status) }
+            assertEquals(HttpStatusCode.TooManyRequests, client.post("/api/v1/auth/logout").status)
+            val login = client.get("/api/v1/auth/oidc/login") { parameter("returnTo", RETURN_TO) }
+            assertEquals(HttpStatusCode.TooManyRequests, login.status, "logout spends the login and callback bucket")
+        }
+
+    @Test
+    fun `a replayed cookie at logout makes no second revocation call`() =
+        testApplication {
+            val server = idp()
+            val settings = liveSettings(server)
+            val client = createClient { followRedirects = false }
+            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            val cookie = sessionCookie(signIn(client, settings), settings)
+            val refreshToken = decodeSession(settings, cookie).refreshToken
+            drainIdpRequests(server)
+            repeat(3) {
+                val response = logout(client, settings, cookie)
+                assertEquals(HttpStatusCode.NoContent, response.status)
+                assertCleared(response, settings)
+            }
+            assertEquals(listOf(refreshToken), revokedTokens(server, drainIdpRequests(server)))
+        }
+
+    @Test
+    fun `a renewal in flight at logout is refused and its new refresh token revoked`() =
+        testApplication {
+            val refresh = HeldRefresh { tokenResult(refreshToken = "rotated-refresh") }
+            val directory = confirmingDirectory()
+            val settings = settingsFor("http://localhost:1")
+            mountLogoutHarness(OidcRouteWiring(settings, codec(settings), refresh.client, directory, MutableClock(NOW)))
+            val cookie = sealSession(settings, duePayload())
+            coroutineScope {
+                val renewal = async(Dispatchers.Default) { client.get("/protected") { sessionHeader(settings, cookie) } }
+                refresh.started.await()
+                assertEquals(HttpStatusCode.NoContent, client.post("/logout") { sessionHeader(settings, cookie) }.status)
+                refresh.release.complete(Unit)
+                val response = renewal.await()
+                assertEquals(HttpStatusCode.Unauthorized, response.status)
+                assertCleared(response, settings)
+            }
+            coVerify(exactly = 1) { refresh.client.revoke(OLD_REFRESH) }
+            coVerify(exactly = 1) { refresh.client.revoke("rotated-refresh") }
+        }
+
+    @Test
+    fun `a renewal refused because of logout keeps the directory row`() =
+        testApplication {
+            val refresh = HeldRefresh { throw OidcFailure.Rejected("invalid_grant") }
+            val directory = confirmingDirectory()
+            val settings = settingsFor("http://localhost:1")
+            mountLogoutHarness(OidcRouteWiring(settings, codec(settings), refresh.client, directory, MutableClock(NOW)))
+            val cookie = sealSession(settings, duePayload())
+            coroutineScope {
+                val renewal = async(Dispatchers.Default) { client.get("/protected") { sessionHeader(settings, cookie) } }
+                refresh.started.await()
+                assertEquals(HttpStatusCode.NoContent, client.post("/logout") { sessionHeader(settings, cookie) }.status)
+                refresh.release.complete(Unit)
+                assertEquals(HttpStatusCode.Unauthorized, renewal.await().status)
+            }
+            coVerify(exactly = 0) { directory.remove(any()) }
+        }
+
+    @Test
+    fun `waiters of a renewal in flight at logout are refused too`() =
+        runTest {
+            val refresh = HeldRefresh { tokenResult(refreshToken = "rotated-refresh") }
+            val renewer = renewerFor(refresh.client)
+            val leader = async { renewer.renew(duePayload()) }
+            val waiter = async { renewer.renew(duePayload()) }
+            runCurrent()
+            assertTrue(renewer.end(OLD_REFRESH))
+            refresh.release.complete(Unit)
+            assertEquals(OidcRenewalOutcome.Refused, leader.await())
+            assertEquals(OidcRenewalOutcome.Refused, waiter.await())
+            coVerify(exactly = 1) { refresh.client.refresh(any(), any()) }
+            coVerify(exactly = 1) { refresh.client.revoke("rotated-refresh") }
+        }
+
+    @Test
+    fun `a waiter resuming after a logout that followed its shared renewal is refused`() =
+        runTest {
+            val refresh = HeldRefresh { tokenResult(refreshToken = "rotated-refresh") }
+            val renewer = renewerFor(refresh.client)
+            val leader = async { renewer.renew(duePayload()) }
+            val waiter = async { renewer.renew(duePayload()) }
+            runCurrent()
+            refresh.release.complete(Unit)
+            launch { renewer.end(OLD_REFRESH) }
+            assertIs<OidcRenewalOutcome.Admitted>(leader.await(), "the leader finished before the logout")
+            assertEquals(OidcRenewalOutcome.Refused, waiter.await())
+        }
+
+    @Test
+    fun `a logged out session is refused at renewal without an IdP call`() =
+        runTest {
+            val refresh = HeldRefresh { error("must not refresh") }
+            val renewer = renewerFor(refresh.client)
+            assertTrue(renewer.end(OLD_REFRESH))
+            assertFalse(renewer.end(OLD_REFRESH))
+            assertEquals(OidcRenewalOutcome.Refused, renewer.renew(duePayload()))
+            coVerify(exactly = 0) { refresh.client.refresh(any(), any()) }
+        }
+
+    /** A mocked IdP client whose refresh signals [started] and then waits for [release] before [answer]. */
+    private class HeldRefresh(
+        answer: () -> OidcTokenResult,
+    ) {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val client: OidcProviderClient =
+            mockk {
+                coEvery { refresh(any(), any()) } coAnswers {
+                    started.complete(Unit)
+                    release.await()
+                    answer()
+                }
+                coEvery { revoke(any()) } just Runs
+            }
+    }
+
+    private fun confirmingDirectory(): OidcAuthorityDirectory =
+        mockk {
+            coEvery { confirm(any(), any()) } returns true
+            coEvery { remove(any()) } returns true
+        }
+
+    private fun renewerFor(client: OidcProviderClient): OidcSessionRenewer {
+        val settings = settingsFor("http://localhost:1")
+        return OidcSessionRenewer(OidcRouteWiring(settings, codec(settings), client, confirmingDirectory(), MutableClock(NOW)))
+    }
+
+    private fun duePayload(): OidcSessionPayload = payload(OLD_REFRESH, renewAt = NOW_SEC, graceUntil = null, sessionExp = NOW_SEC + 1800)
+
+    private fun tokenResult(refreshToken: String): OidcTokenResult =
+        OidcTokenResult(sub = "alice", claims = mapOf("sub" to "alice", "groups" to listOf("member")), refreshToken = refreshToken)
+
+    private fun ApplicationTestBuilder.mountLogoutHarness(wiring: OidcRouteWiring) {
+        application {
+            configureStatusPages()
+            install(Authentication) { oidcSessionProvider(wiring) }
+            routing {
+                authenticate(OIDC_PROVIDER_NAME) { get("/protected") { call.respondText("ok") } }
+                post("/logout") {
+                    endOidcSession(call, wiring)
+                    call.respond(HttpStatusCode.NoContent)
+                }
+            }
+        }
+    }
+
+    private fun HttpRequestBuilder.sessionHeader(
+        settings: OidcSettings,
+        cookie: String,
+    ) {
+        header(HttpHeaders.Cookie, "${settings.cookieName}=$cookie")
+    }
 
     private fun idp(): MockOAuth2Server =
         idpServer ?: MockOAuth2Server(OAuth2Config(rotateRefreshToken = true)).also {
@@ -438,6 +624,8 @@ class OidcLogoutTest {
         const val ALLOWED_ORIGIN = "http://localhost:5173"
         const val RETURN_TO = "$ALLOWED_ORIGIN/agents"
         const val NOW_SEC = 1767225600L
+        const val OIDC_LOGIN_LIMIT = 60
+        const val OLD_REFRESH = "old-refresh"
         val NOW: Instant = Instant.ofEpochSecond(NOW_SEC)
         val LOCAL_URL = Url("http://localhost/")
     }

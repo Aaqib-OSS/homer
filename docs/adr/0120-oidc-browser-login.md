@@ -192,6 +192,13 @@ secret values.
 > `sessionExp` — and the client reconnects through renewal, so a revocation
 > the IdP reports ends an open stream within one refresh interval.
 
+> **Amendment (2026-12-18) —** Logout spends the per-IP `oidc-login`
+> limiter and remembers the ended refresh token's SHA-256 for 60 s, in a set
+> bounded at 256 that evicts its oldest entry. A replayed cookie therefore
+> makes no second revocation call, and a renewal a logout overtook is
+> refused, revokes the refresh token it was issued and keeps the directory
+> row.
+
 ## Pros and Cons of the Options
 
 ### Console as public client holding tokens

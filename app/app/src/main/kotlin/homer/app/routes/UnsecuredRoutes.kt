@@ -143,7 +143,18 @@ private fun Route.logoutRoute(
     passwordScheme: AuthConfig.Password?,
     oidc: OidcRouteWiring?,
 ) {
-    if (passwordScheme == null && oidc == null) return
+    when {
+        // With OIDC, logout can cost one IdP revocation call: the OIDC login limiter bounds it per caller (ADR-0120).
+        oidc != null -> rateLimit(RateLimitName("oidc-login")) { logoutPost(passwordScheme, oidc) }
+
+        passwordScheme != null -> logoutPost(passwordScheme, oidc = null)
+    }
+}
+
+private fun Route.logoutPost(
+    passwordScheme: AuthConfig.Password?,
+    oidc: OidcRouteWiring?,
+) {
     post("/api/v1/auth/logout") {
         oidc?.let { endOidcSession(call, it) }
         if (passwordScheme != null) call.sessions.clear<HomerSession>()

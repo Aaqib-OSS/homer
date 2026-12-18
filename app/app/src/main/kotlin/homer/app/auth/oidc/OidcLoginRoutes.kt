@@ -330,8 +330,8 @@ private fun clearStateCookie(
 }
 
 /**
- * Ends the OIDC session on logout: whenever the cookie opens, past `renewAt` or `sessionExp` included, revokes its
- * refresh token without renewing and drops its kept renewal result; then clears the cookie (ADR-0120).
+ * Ends the OIDC session on logout: whenever the cookie opens, past `renewAt` or `sessionExp` included, marks it ended
+ * and revokes its refresh token without renewing, once per token while remembered; then clears the cookie (ADR-0120).
  */
 internal suspend fun endOidcSession(
     call: ApplicationCall,
@@ -341,9 +341,8 @@ internal suspend fun endOidcSession(
         call.request.cookies[wiring.settings.cookieName]?.let {
             wiring.codec.open(it, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
         }
-    if (payload != null) {
+    if (payload != null && wiring.renewer.end(payload.refreshToken)) {
         wiring.client.revoke(payload.refreshToken)
-        wiring.renewer.forget(payload.refreshToken)
     }
     clearSessionCookie(call, wiring.settings)
 }

@@ -23,6 +23,7 @@ private val logger = LoggerFactory.getLogger("homer.app.auth.oidc.OidcSessionRen
 internal class OidcSessionRenewer(
     private val wiring: OidcRouteWiring,
     singleFlight: OidcRenewalSingleFlight<OidcRenewalOutcome>? = null,
+    private val ended: OidcEndedSessions = OidcEndedSessions(nowMillis = { wiring.clock.millis() }),
 ) {
     private val singleFlight: OidcRenewalSingleFlight<OidcRenewalOutcome> =
         singleFlight
@@ -31,27 +32,42 @@ internal class OidcSessionRenewer(
                 shouldCache = { it !is OidcRenewalOutcome.Busy },
             )
 
-    suspend fun renew(payload: OidcSessionPayload): OidcRenewalOutcome =
-        when (val result = singleFlight.run(refreshTokenKey(payload.refreshToken)) { renewOnce(payload) }) {
-            is RenewalFlightResult.Completed -> result.value
-            RenewalFlightResult.Busy -> OidcRenewalOutcome.Busy
-        }
-
-    /** Drops the renewal result kept for [refreshToken], so no request after a logout receives it. */
-    fun forget(refreshToken: String) {
-        singleFlight.forget(refreshTokenKey(refreshToken))
+    /** Renews [payload]; a session a logout ended is refused, also when the logout overtook a shared call. */
+    suspend fun renew(payload: OidcSessionPayload): OidcRenewalOutcome {
+        val key = refreshTokenKey(payload.refreshToken)
+        if (ended.isEnded(key)) return OidcRenewalOutcome.Refused
+        val outcome =
+            when (val result = singleFlight.run(key) { renewOnce(payload, key) }) {
+                is RenewalFlightResult.Completed -> result.value
+                RenewalFlightResult.Busy -> OidcRenewalOutcome.Busy
+            }
+        return if (outcome is OidcRenewalOutcome.Admitted && ended.isEnded(key)) OidcRenewalOutcome.Refused else outcome
     }
 
-    private suspend fun renewOnce(payload: OidcSessionPayload): OidcRenewalOutcome =
+    /**
+     * Ends the session of [refreshToken] at logout and drops its kept renewal result; false when a logout already
+     * ended it, so its token needs no second revocation.
+     */
+    fun end(refreshToken: String): Boolean {
+        val key = refreshTokenKey(refreshToken)
+        val first = ended.end(key)
+        singleFlight.forget(key)
+        return first
+    }
+
+    private suspend fun renewOnce(
+        payload: OidcSessionPayload,
+        key: String,
+    ): OidcRenewalOutcome =
         try {
             val refreshed = wiring.client.refresh(payload.refreshToken, payload.sub)
             if (refreshed.sub != payload.sub) {
                 denyAndRemove(payload.principal, "subject mismatch")
             } else {
-                renewAuthority(payload, refreshed)
+                renewAuthority(payload, refreshed, key)
             }
         } catch (e: OidcFailure.Rejected) {
-            denyAndRemove(payload.principal, e.message ?: "refresh rejected")
+            refuseRejected(payload.principal, key, e)
         } catch (_: OidcFailure.Unavailable) {
             graceOrRefuse(payload)
         } catch (_: OidcFailure.Busy) {
@@ -61,13 +77,14 @@ internal class OidcSessionRenewer(
     private suspend fun renewAuthority(
         payload: OidcSessionPayload,
         refreshed: OidcTokenResult,
+        key: String,
     ): OidcRenewalOutcome {
         val settings = wiring.settings
         val claimValues = referencedClaimValues(refreshed.claims, settings.access, settings.mappings)
         return when (evaluateAuthority(claimValues, settings.access, settings.mappings)) {
             OidcAuthority.NotAllowed -> denyAndRemove(payload.principal, "access rule not satisfied")
             OidcAuthority.NoMapping -> denyAndRemove(payload.principal, "no mapping matched")
-            is OidcAuthority.Granted -> confirmAndSeal(payload, refreshed, claimValues)
+            is OidcAuthority.Granted -> confirmAndSeal(payload, refreshed, claimValues, key)
         }
     }
 
@@ -75,6 +92,7 @@ internal class OidcSessionRenewer(
         payload: OidcSessionPayload,
         refreshed: OidcTokenResult,
         claimValues: Map<String, Set<String>>,
+        key: String,
     ): OidcRenewalOutcome {
         if (!wiring.directory.confirm(payload.principal, claimValues)) {
             logger.warn(
@@ -91,7 +109,24 @@ internal class OidcSessionRenewer(
                 renewAt = now + wiring.settings.refreshIntervalSec.toLong(),
                 graceUntil = null,
             )
+        if (ended.isEnded(key)) {
+            if (renewed.refreshToken != payload.refreshToken) wiring.client.revoke(renewed.refreshToken)
+            return refuseEnded(payload.principal)
+        }
         return sealRenewal(renewed)
+    }
+
+    // Logout's own revocation can be what the IdP rejects: that refusal keeps the directory row (ADR-0120).
+    private suspend fun refuseRejected(
+        principal: String,
+        key: String,
+        rejection: OidcFailure.Rejected,
+    ): OidcRenewalOutcome =
+        if (ended.isEnded(key)) refuseEnded(principal) else denyAndRemove(principal, rejection.message ?: "refresh rejected")
+
+    private fun refuseEnded(principal: String): OidcRenewalOutcome {
+        logger.info("OIDC session renewal for principal {} refused: the session was logged out", principal)
+        return OidcRenewalOutcome.Refused
     }
 
     private suspend fun denyAndRemove(
