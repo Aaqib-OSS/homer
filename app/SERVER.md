@@ -1827,7 +1827,7 @@ server:
   - the `/livez` and `/readyz` probes are exempt and never answer `429` (see [Liveness & readiness probes](#liveness--readiness-probes));
   - `POST /api/v1/auth/login`, when a `password` scheme mounts it, uses an aggregate login bucket of its own instead, the same size as `rateLimit` (see [Login rate limiting](#login-rate-limiting));
   - a request under `/api/v1/runner/` whose domain token verifies uses its domain's own bucket instead, and one with a missing or invalid token an aggregate unverified-runner bucket, the same size as `rateLimit` (see [Runner rate limiting](#runner-rate-limiting));
-  - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a signed-in session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own. When several credentials verify on one request, the run's token wins over the operator's token and the operator's token over the session — the same order the callback whoami route reads them in. An HMAC request's credential is *not* one the limiter can verify — checking the signature needs the request body, which the limiter does not read — so HMAC traffic stays in the shared bucket (see [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md)).
+  - a request presenting a credential that verifies — an operator's `Authorization: Bearer` token, a password session cookie, or a live run's callback token (the `X-Homer-Callback-Token` header, or the bearer form of it) — uses a bucket of its own, the same size as `rateLimit`, keyed on the principal's configured name (`session:<username>` for a password session cookie) or on the run's id. The credential is verified before any key is chosen, so a near-miss, a forged or expired cookie, and the token of a run that has ended all fall back to the shared bucket rather than naming a bucket they do not own. An OIDC session cookie is not one the global limiter can verify, so an OIDC-signed-in caller stays in the shared bucket (its per-caller per-route bucket still keys on `oidc:<principal>`). When several credentials verify on one request, the run's token wins over the operator's token and the operator's token over the session — the same order the callback whoami route reads them in. An HMAC request's credential is *not* one the limiter can verify — checking the signature needs the request body, which the limiter does not read — so HMAC traffic stays in the shared bucket (see [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md)).
 
   So a client draining the shared bucket cannot stall run pickup, lock operators out of login, or throttle a signed-in operator or a live run; a runner-protocol flood without a valid token is shed from its own aggregate unverified-runner bucket and cannot drain the buckets operator and live-run traffic rides. See [ADR-0014](../docs/adr/0014-per-caller-rate-limiting.md).
 - When the limit is exceeded, the server responds with **`429 Too Many Requests`** and no response body
@@ -1868,12 +1868,14 @@ server:
   - Bearer → the token's config-map name.
   - HMAC → `hmac:<keyId>`.
   - Password/session → `session:<username>`.
+  - OIDC session → `oidc:<principalClaim>`.
 - **Distinct from the global limiter's identity buckets.** A verified operator
-  token, a signed-in session and a live run's callback token each get a bucket of
+  token, a password session and a live run's callback token each get a bucket of
   their own in the *global* limiter too, sized by `rateLimit` (see
-  [Behavior](#behavior)). For an operator token and a signed-in session this
+  [Behavior](#behavior)). For an operator token and a password session this
   per-caller ceiling is the second, narrower one the same secured routes are subject
-  to, keyed on the same identity; a live run's callback routes mount outside
+  to, keyed on the same identity; an OIDC session has no global bucket of its own
+  and only this per-caller ceiling; a live run's callback routes mount outside
   `authenticate(...)` and carry no per-caller ceiling, so the run's global bucket is
   the only bound on its polling. Raising one `limit` does not raise the other.
 - **Unsecured mode (`apiAuth: Unsecured`).** There is no principal, so the key
