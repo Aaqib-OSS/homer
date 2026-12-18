@@ -269,16 +269,92 @@ class AppConfigSerializerTest {
 
         val password =
             AuthConfig.Password(
-                users = mapOf("alice" to PasswordUserConfig(passwordHash = "hash-123")),
-                sessionSecret = "sess-secret",
-                sessionSecretPrevious = "old-secret",
+                users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                sessionSecret = "fake-sess-secret",
+                sessionSecretPrevious = "fake-old-secret",
             )
         val s = password.toString()
-        assertFalse("sess-secret" in s)
-        assertFalse("old-secret" in s)
-        assertFalse("hash-123" in s)
+        assertTrue(s.isNotEmpty())
+        assertTrue("sessionSecret=***" in s)
+        assertTrue("sessionSecretPrevious=***" in s)
+        assertTrue("cookieName=homer_session" in s)
+        assertTrue("cookieSecure=true" in s)
+        assertTrue("sessionTtlMin=720" in s)
+        assertTrue("bcryptCost=12" in s)
+        assertFalse("fake-sess-secret" in s)
+        assertFalse("fake-old-secret" in s)
+        assertFalse("fake-hash" in s)
         // A blank secret must not render as a fake value.
         assertTrue("***" !in LangfuseConfig().toString())
+    }
+
+    @Test
+    fun `AuthConfig Password rejects empty users`() {
+        val ex =
+            assertFailsWith<IllegalArgumentException> {
+                AuthConfig.Password(users = emptyMap(), sessionSecret = "fake-sess-secret")
+            }
+        assertEquals("AuthConfig.Password.users must not be empty.", ex.message)
+    }
+
+    @Test
+    fun `AuthConfig Password accepts a one-user scheme`() {
+        val password =
+            AuthConfig.Password(
+                users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                sessionSecret = "fake-sess-secret",
+            )
+        assertEquals(setOf("alice"), password.users.keys)
+    }
+
+    @Test
+    fun `AuthConfig Password rejects blank sessionSecret`() {
+        listOf("", "  ").forEach { secret ->
+            val ex =
+                assertFailsWith<IllegalArgumentException> {
+                    AuthConfig.Password(
+                        users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                        sessionSecret = secret,
+                    )
+                }
+            assertEquals("AuthConfig.Password.sessionSecret must not be blank.", ex.message)
+        }
+    }
+
+    @Test
+    fun `AuthConfig Password accepts a non-blank sessionSecret`() {
+        val password =
+            AuthConfig.Password(
+                users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                sessionSecret = "s",
+            )
+        assertEquals("s", password.sessionSecret)
+    }
+
+    @Test
+    fun `AuthConfig Password rejects blank cookieName`() {
+        listOf("", " ").forEach { cookieName ->
+            val ex =
+                assertFailsWith<IllegalArgumentException> {
+                    AuthConfig.Password(
+                        users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                        sessionSecret = "fake-sess-secret",
+                        cookieName = cookieName,
+                    )
+                }
+            assertEquals("AuthConfig.Password.cookieName must not be blank.", ex.message)
+        }
+    }
+
+    @Test
+    fun `AuthConfig Password accepts a non-blank cookieName`() {
+        val password =
+            AuthConfig.Password(
+                users = mapOf("alice" to PasswordUserConfig(passwordHash = "fake-hash")),
+                sessionSecret = "fake-sess-secret",
+                cookieName = "custom_session",
+            )
+        assertEquals("custom_session", password.cookieName)
     }
 
     @Test
