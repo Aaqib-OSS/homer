@@ -6,6 +6,7 @@ import homer.app.auth.oidc.OidcFailure
 import homer.app.auth.oidc.OidcRouteWiring
 import homer.app.auth.oidc.OidcSessionResolution
 import homer.app.auth.oidc.clearSessionCookie
+import homer.app.auth.oidc.endOidcSession
 import homer.app.auth.oidc.handleOidcCallback
 import homer.app.auth.oidc.handleOidcLogin
 import homer.app.auth.oidc.normalizedReturnOrigins
@@ -56,6 +57,7 @@ internal fun Route.apiV1UnsecuredRoutes(deps: ApiDeps) {
     if (oidc != null) {
         oidcAuthRoutes(deps.unsecuredDeps(), oidc)
     }
+    logoutRoute(passwordScheme, oidc)
     if (passwordScheme != null || bearerScheme != null || oidc != null) {
         meRoute(deps.authorizer, passwordScheme, bearerScheme, oidc)
     }
@@ -102,7 +104,7 @@ private fun Route.probeRoutes(deps: UnsecuredDeps) {
     }
 }
 
-/** `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`: the session-cookie handshake. */
+/** `POST /api/v1/auth/login`: the password session-cookie handshake. */
 private fun Route.sessionAuthRoutes(
     deps: UnsecuredDeps,
     passwordScheme: AuthConfig.Password,
@@ -129,11 +131,23 @@ private fun Route.sessionAuthRoutes(
                     call.respond(LoginResponse(username = req.username))
                 }
             }
-            post("/logout") {
-                call.sessions.clear<HomerSession>()
-                call.respond(HttpStatusCode.NoContent)
-            }
         }
+    }
+}
+
+/**
+ * `POST /api/v1/auth/logout`, mounted when a cookie session can exist: always `204`. Ends the OIDC session
+ * ([endOidcSession]) and clears the password session; `Sessions` is installed only with a password scheme.
+ */
+private fun Route.logoutRoute(
+    passwordScheme: AuthConfig.Password?,
+    oidc: OidcRouteWiring?,
+) {
+    if (passwordScheme == null && oidc == null) return
+    post("/api/v1/auth/logout") {
+        oidc?.let { endOidcSession(call, it) }
+        if (passwordScheme != null) call.sessions.clear<HomerSession>()
+        call.respond(HttpStatusCode.NoContent)
     }
 }
 

@@ -35,6 +35,11 @@ internal class OidcSessionRenewer(
             RenewalFlightResult.Busy -> OidcRenewalOutcome.Busy
         }
 
+    /** Drops the renewal result kept for [refreshToken], so no request after a logout receives it. */
+    fun forget(refreshToken: String) {
+        singleFlight.forget(refreshTokenKey(refreshToken))
+    }
+
     private suspend fun renewOnce(payload: OidcSessionPayload): OidcRenewalOutcome =
         try {
             val refreshed = wiring.client.refresh(payload.refreshToken, payload.sub)

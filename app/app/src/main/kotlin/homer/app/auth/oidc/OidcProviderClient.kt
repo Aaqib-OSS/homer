@@ -153,8 +153,10 @@ internal class OidcProviderClient(
         coRunCatching { refreshInternal(refreshToken, expectedSub) }
             .getOrElse { throw mapOidcFailure(it) }
 
+    /** Revokes [refreshToken] at the IdP; a failure is logged at WARN with its reason, never the token, and not thrown (ADR-0120). */
     suspend fun revoke(refreshToken: String) {
         coRunCatching { revokeInternal(refreshToken) }
+            .onFailure { oidcClientLogger.warn("OIDC refresh-token revocation failed: {}", mapOidcFailure(it).message) }
     }
 
     private suspend fun exchangeCodeInternal(
@@ -293,10 +295,10 @@ internal class OidcProviderClient(
 
     private suspend fun revokeInternal(refreshToken: String) {
         if (!isValidOpaque(refreshToken, MAX_REFRESH_TOKEN_LENGTH)) return
-        val metadata = discovery.metadata() ?: return
-        val endpoint = metadata.getRevocationEndpointURI() ?: return
+        val endpoint = requireMetadata().getRevocationEndpointURI() ?: return
         val request = TokenRevocationRequest(endpoint, clientAuth(), RefreshToken(refreshToken)).toHTTPRequest()
-        sender.sendSuspend(request)
+        val status = sender.sendSuspend(request).statusCode
+        if (status != HTTPResponse.SC_OK) throw IdpRejectedException("revocation answered HTTP $status")
     }
 
     private fun clientAuth(): ClientSecretBasic = ClientSecretBasic(ClientID(settings.clientId), Secret(settings.clientSecret))
