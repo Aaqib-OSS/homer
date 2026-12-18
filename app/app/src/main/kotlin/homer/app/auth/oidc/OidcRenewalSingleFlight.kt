@@ -86,9 +86,11 @@ internal class OidcRenewalSingleFlight<T>(
             entry.result.completeExceptionally(e)
             throw e
         } finally {
+            // A leader that died mid-call (its cancellation included) must not hand its waiters that
+            // cancellation: they get the retryable shed answer instead (ADR-0047 rule 5).
             if (!entry.result.isCompleted) {
                 abandon(key)
-                entry.result.cancel()
+                entry.result.complete(RenewalFlightResult.Busy)
             }
         }
     }

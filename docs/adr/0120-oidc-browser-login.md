@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-15
-amended: 2026-12-17
+amended: 2026-12-17, 2026-12-18
 deciders: Homer maintainers
 ---
 # ADR-0120: OIDC browser login — Homer as confidential client, Nimbus, encrypted refresh cookie
@@ -151,17 +151,12 @@ secret values.
 > **Amendment (2026-12-17) —** The last-confirmed authority directory is
 > persisted in the SQLite table `oidc_principal_authority` and loaded
 > before routes serve, so it survives a restart without a request; the
-> startup load and the retention sweep are its lifecycle. A valid session
-> cookie authenticates only: it never rebuilds an entry. A due session
-> renews in the background: a successful refresh re-confirms the
-> principal's entry with the refreshed claim values and re-seals the
-> cookie, and a refusal deletes the entry. Refresh calls are single-flight
-> per refresh token, keyed by the token's SHA-256, in a map bounded at 256
-> entries (in-flight calls plus a short result tail); a full map answers
-> 503 and never evicts tail entries, because a late request replaying a
-> rotated token would fail. While the IdP is unreachable a due session is
-> admitted within its grace window, re-sealing that window. Grants are
-> always re-mapped through the current config. The whole flow stays
+> startup load and the retention sweep are its lifecycle. A session cookie
+> authenticates only: it never rebuilds or refreshes an entry. One part of
+> the decision above stays interim until step 7: nothing deletes an entry
+> when a renewal is refused (renewal itself is not implemented yet — a
+> session past its renewal time is refused outright). Grants are always
+> re-mapped through the current config. The whole flow stays
 > production-unreachable until the `!<oidc>` config type arrives.
 >
 > Read model, as an explicit exception to ADR-0020's "no in-memory cache of
@@ -170,6 +165,27 @@ secret values.
 > serves every read, the way `maintenance_mode`'s live read is served by
 > its in-memory flag. A revoke therefore deletes the row itself and reports
 > a failed delete to its caller instead of trusting a later read to notice.
+
+> **Amendment (2026-12-18) —** Renewal is now implemented, which supersedes
+> the 2026-12-17 interim statement above and narrows the decision table's
+> "deleted when a renewal is refused". A due session renews in the
+> background: a successful refresh re-confirms the principal's entry with
+> the refreshed claim values and re-seals the cookie. A refusal that denies
+> authority — a rejected refresh, a refreshed subject that does not match
+> the cookie's, a failed access rule or a claim set no mapping matches —
+> deletes the entry. A refusal that does not deny authority keeps it: the
+> grace window expiring, a failed directory confirmation and a renewed
+> cookie over the size cap leave the row to lapse on its own. Refresh calls
+> are single-flight per refresh token, keyed by the token's SHA-256, in a
+> map bounded at 256 entries (in-flight calls plus a short result tail); a
+> full map answers 503 and never evicts tail entries, because a late
+> request replaying a rotated token would fail. While the IdP is
+> unreachable a due session is admitted within its grace window, re-sealing
+> that window. A refused renewal ends the session: it answers 401 and never
+> falls through to a configured password session. The fall-through was
+> considered and rejected — a user whose authority was just revoked at the
+> IdP would stay signed in on their password session, and whether a request
+> reached the renewer would decide which identity answers.
 
 ## Pros and Cons of the Options
 

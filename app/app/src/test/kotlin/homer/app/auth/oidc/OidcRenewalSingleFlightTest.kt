@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -184,6 +185,27 @@ class OidcRenewalSingleFlightTest {
             assertEquals(2, flight.size())
             job.cancelAndJoin()
             assertEquals(1, flight.size())
+            assertEquals(RenewalFlightResult.Completed(5), flight.run("key") { 5 })
+        }
+
+    @Test
+    fun `a cancelled leader answers its waiters with the shed result instead of its cancellation`() =
+        runTest {
+            val flight = OidcRenewalSingleFlight<Int>(nowMillis = { 1_000L })
+            val started = CompletableDeferred<Unit>()
+            val leader =
+                launch {
+                    flight.run("key") {
+                        started.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            started.await()
+            val waiter = async { flight.run("key") { error("a waiter never runs the operation") } }
+            runCurrent()
+            leader.cancelAndJoin()
+            assertEquals(RenewalFlightResult.Busy, waiter.await())
+            assertEquals(0, flight.size())
             assertEquals(RenewalFlightResult.Completed(5), flight.run("key") { 5 })
         }
 }

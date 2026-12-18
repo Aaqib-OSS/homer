@@ -8,6 +8,7 @@ import homer.app.auth.CSRF_HEADER
 import homer.app.configureServer
 import homer.app.configureStatusPages
 import homer.app.fixtures.PersistenceTestSupport
+import homer.app.infra.PasswordVerifier
 import homer.app.models.Action
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
@@ -16,21 +17,29 @@ import homer.app.models.Grant
 import homer.app.models.LangfuseConfig
 import homer.app.models.MeResponse
 import homer.app.models.OpenTelemetryExport
+import homer.app.models.PasswordUserConfig
 import homer.app.models.RateLimitConfig
 import homer.app.models.SameSiteMode
 import homer.app.models.Server
 import homer.app.models.TokenConfig
+import homer.app.routes.ApiDeps
+import homer.app.routes.apiV1UnsecuredRoutes
+import homer.app.services.Authorizer
 import homer.app.services.persistence.DatabaseService
 import homer.app.services.persistence.OidcAuthorityRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.Cookie
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.setCookie
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
@@ -38,6 +47,8 @@ import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.principal
+import io.ktor.server.plugins.ratelimit.RateLimit
+import io.ktor.server.plugins.ratelimit.RateLimitName
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -45,6 +56,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +91,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -86,6 +99,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import ch.qos.logback.classic.Logger as LogbackLogger
 import java.net.http.HttpClient as JavaHttpClient
 import java.net.http.HttpRequest as JavaHttpRequest
@@ -609,6 +623,72 @@ class OidcRenewalTest {
         }
 
     @Test
+    fun `a renewal whose claims match no mapping is refused and removes authority`() =
+        testApplication {
+            val settings =
+                settingsFor(
+                    "https://idp.example.com",
+                    access = OidcAccessRule("groups", listOf("member")),
+                    mappings = listOf(OidcMapping("groups", "admin", role = "admin")),
+                )
+            val clock = MutableClock(NOW)
+            val directory = directoryFor(settings, clock)
+            assertTrue(directory.confirm("alice", mapOf("groups" to setOf("member"))))
+            val provider = mockClient { _, _ -> tokenResult(sub = "alice-sub", refreshToken = "rotated") }
+            val wiring = wiring(settings, provider, directory, clock)
+            application { installRenewalHarness(wiring) }
+            val now = clock.instant().epochSecond
+            val initial = sealSession(settings, sessionPayload(now, renewAt = now, sessionExp = now + 1800))
+            LogCapture().use { logs ->
+                val response = protectedGet(settings, initial)
+                assertEquals(HttpStatusCode.Unauthorized, response.status)
+                val cleared = setCookieNamed(response, settings.cookieName)
+                assertEquals("", cleared.value)
+                assertEquals(0, cleared.maxAge)
+                assertNull(directory.grantsFor("alice"))
+                assertTrue(
+                    logs.messages.any { it.contains("alice") && it.contains("no mapping matched") },
+                    logs.messages.toString(),
+                )
+            }
+        }
+
+    @Test
+    fun `a refresh that returns no new refresh token re-seals the original one and renews again with it`() =
+        testApplication {
+            val settings = directSettings()
+            val clock = MutableClock(NOW)
+            val directory = directoryFor(settings, clock)
+            assertTrue(directory.confirm("alice", mapOf("groups" to setOf("member"))))
+            val requested = mutableListOf<String>()
+            val provider =
+                mockClient { token, _ ->
+                    requested.add(token)
+                    tokenResult(sub = "alice-sub", refreshToken = null)
+                }
+            val wiring = wiring(settings, provider, directory, clock)
+            application { installRenewalHarness(wiring) }
+            val now = clock.instant().epochSecond
+            val initial =
+                sealSession(
+                    settings,
+                    sessionPayload(now, refreshToken = "original-refresh-token", renewAt = now, sessionExp = now + 1800),
+                )
+            val renewedResponse = protectedGet(settings, initial)
+            assertEquals(HttpStatusCode.OK, renewedResponse.status)
+            val renewed = decodeSession(settings, sessionCookie(renewedResponse, settings))
+            assertEquals("original-refresh-token", renewed.refreshToken)
+            assertEquals(now + settings.refreshIntervalSec, renewed.renewAt)
+            assertNull(renewed.graceUntil)
+            assertNotNull(directory.grantsFor("alice"))
+            clock.now = clock.now.plusSeconds(settings.refreshIntervalSec.toLong())
+            val next = protectedGet(settings, sessionCookie(renewedResponse, settings))
+            assertEquals(HttpStatusCode.OK, next.status)
+            assertEquals("original-refresh-token", decodeSession(settings, sessionCookie(next, settings)).refreshToken)
+            assertEquals(listOf("original-refresh-token", "original-refresh-token"), requested)
+        }
+
+    @Test
     fun `me renews a due session and sets the renewed cookie`() =
         testApplication {
             val server = idp()
@@ -629,6 +709,74 @@ class OidcRenewalTest {
             assertEquals(clock.instant().epochSecond + settings.refreshIntervalSec, renewed.renewAt)
             assertEquals(original.sessionExp, renewed.sessionExp)
             assertNotEquals(original.refreshToken, renewed.refreshToken)
+        }
+
+    @Test
+    fun `me answers a busy renewal with 503 and no-store`() =
+        testApplication {
+            val settings = directSettings()
+            val clock = MutableClock(NOW)
+            val directory = directoryFor(settings, clock)
+            assertTrue(directory.confirm("alice", mapOf("groups" to setOf("member"))))
+            val provider = mockClient { _, _ -> throw OidcFailure.Busy() }
+            val wiring = wiring(settings, provider, directory, clock)
+            val config = fullConfig()
+            val deps =
+                mockk<ApiDeps>(relaxed = true) {
+                    every { this@mockk.config } returns config
+                    every { authorizer } returns Authorizer.from(config)
+                    every { passwordScheme } returns null
+                    every { bearerScheme } returns null
+                    every { passwordVerifier } returns PasswordVerifier()
+                    every { isDraining } returns AtomicBoolean(false)
+                    every { oidc } returns wiring
+                }
+            application {
+                configureStatusPages()
+                install(RateLimit) {
+                    register(RateLimitName("login")) { rateLimiter(limit = 1000, refillPeriod = 60.seconds) }
+                    register(RateLimitName("oidc-login")) { rateLimiter(limit = 1000, refillPeriod = 60.seconds) }
+                }
+                routing { apiV1UnsecuredRoutes(deps) }
+            }
+            val now = clock.instant().epochSecond
+            val initial = sealSession(settings, sessionPayload(now, renewAt = now, sessionExp = now + 1800))
+            val me = client.get("/api/v1/auth/me") { header(HttpHeaders.Cookie, "${settings.cookieName}=$initial") }
+            assertEquals(HttpStatusCode.ServiceUnavailable, me.status)
+            assertEquals("no-store", me.headers[HttpHeaders.CacheControl])
+            assertEquals("Identity provider busy", apiJson.decodeFromString(ErrorResponse.serializer(), me.bodyAsText()).msg)
+            coVerify(exactly = 1) { provider.refresh(any(), any()) }
+        }
+
+    @Test
+    fun `a refused renewal on me answers 401 clears the oidc cookie and never falls through to the password session`() =
+        testApplication {
+            val server = idp()
+            enqueue(server, "alice", listOf("member"))
+            val settings = liveSettings(server)
+            val clock = MutableClock(NOW)
+            val password = passwordScheme()
+            val client = createClient { followRedirects = false }
+            application { configureServer(fullConfig(apiAuth = password), oidc = settings, clock = clock) }
+            val initial = sessionCookie(signIn(client, settings), settings)
+            revokeRefreshToken(server, decodeSession(settings, initial).refreshToken)
+            val login =
+                client.post("/api/v1/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"username":"bob","password":"pw"}""")
+                }
+            assertEquals(HttpStatusCode.OK, login.status)
+            val passwordSession = setCookieNamed(login, password.cookieName)
+            clock.now = clock.now.plusSeconds(settings.refreshIntervalSec.toLong())
+            val me =
+                client.get("/api/v1/auth/me") {
+                    header(HttpHeaders.Cookie, "${settings.cookieName}=$initial; ${password.cookieName}=${passwordSession.value}")
+                }
+            assertEquals(HttpStatusCode.Unauthorized, me.status)
+            assertEquals("Not authenticated", apiJson.decodeFromString(ErrorResponse.serializer(), me.bodyAsText()).msg)
+            val cleared = setCookieNamed(me, settings.cookieName)
+            assertEquals("", cleared.value)
+            assertEquals(0, cleared.maxAge)
         }
 
     @Test
@@ -778,6 +926,21 @@ class OidcRenewalTest {
                             grants = listOf(Grant(listOf("beta"), listOf(Action.READ))),
                         ),
                 ),
+        )
+
+    private fun passwordScheme(): AuthConfig.Password =
+        AuthConfig.Password(
+            users =
+                mapOf(
+                    "bob" to
+                        PasswordUserConfig(
+                            passwordHash = PasswordVerifier().hash("pw", cost = 4),
+                            grants = listOf(Grant(listOf("beta"), listOf(Action.READ))),
+                        ),
+                ),
+            sessionSecret = SESSION_SECRET,
+            cookieSecure = false,
+            bcryptCost = 4,
         )
 
     private fun liveSettings(server: MockOAuth2Server): OidcSettings = settingsFor(server.issuerUrl(ISSUER_ID).toString())
