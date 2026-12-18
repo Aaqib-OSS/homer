@@ -45,12 +45,15 @@ internal class OidcSessionRenewer(
     }
 
     /**
-     * Ends the session of [refreshToken] at logout and drops its kept renewal result; false when a logout already
-     * ended it, so its token needs no second revocation.
+     * Ends the session of [refreshToken] at logout until [untilEpochSec], its cookie's `sessionExp`, and drops its
+     * kept renewal result; false when a logout already ended it, so its token needs no second revocation.
      */
-    fun end(refreshToken: String): Boolean {
+    fun end(
+        refreshToken: String,
+        untilEpochSec: Long,
+    ): Boolean {
         val key = refreshTokenKey(refreshToken)
-        val first = ended.end(key)
+        val first = ended.end(key, untilEpochSec * 1_000)
         singleFlight.forget(key)
         return first
     }

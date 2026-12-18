@@ -341,7 +341,7 @@ internal suspend fun endOidcSession(
         call.request.cookies[wiring.settings.cookieName]?.let {
             wiring.codec.open(it, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
         }
-    if (payload != null && wiring.renewer.end(payload.refreshToken)) {
+    if (payload != null && wiring.renewer.end(payload.refreshToken, untilEpochSec = payload.sessionExp)) {
         wiring.client.revoke(payload.refreshToken)
     }
     clearSessionCookie(call, wiring.settings)

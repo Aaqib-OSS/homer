@@ -365,6 +365,27 @@ class OidcLogoutTest {
         }
 
     @Test
+    fun `a cookie replayed after logout past the old ttl keeps the directory row`() =
+        testApplication {
+            val idp: OidcProviderClient =
+                mockk {
+                    coEvery { refresh(any(), any()) } throws OidcFailure.Rejected("invalid_grant")
+                    coEvery { revoke(any()) } just Runs
+                }
+            val directory = confirmingDirectory()
+            val settings = settingsFor("http://localhost:1")
+            val clock = MutableClock(NOW)
+            mountLogoutHarness(OidcRouteWiring(settings, codec(settings), idp, directory, clock))
+            val cookie = sealSession(settings, revocable(OLD_REFRESH))
+            assertEquals(HttpStatusCode.NoContent, client.post("/logout") { sessionHeader(settings, cookie) }.status)
+            clock.now = NOW.plusMillis(ENDED_SESSION_FLOOR_MILLIS).plusSeconds(settings.refreshIntervalSec.toLong())
+            val replayed = client.get("/protected") { sessionHeader(settings, cookie) }
+            assertEquals(HttpStatusCode.Unauthorized, replayed.status)
+            assertCleared(replayed, settings)
+            coVerify(exactly = 0) { directory.remove(any()) }
+        }
+
+    @Test
     fun `waiters of a renewal in flight at logout are refused too`() =
         runTest {
             val refresh = HeldRefresh { tokenResult(refreshToken = "rotated-refresh") }
@@ -372,7 +393,7 @@ class OidcLogoutTest {
             val leader = async { renewer.renew(duePayload()) }
             val waiter = async { renewer.renew(duePayload()) }
             runCurrent()
-            assertTrue(renewer.end(OLD_REFRESH))
+            assertTrue(renewer.end(OLD_REFRESH, SESSION_EXP_SEC))
             refresh.release.complete(Unit)
             assertEquals(OidcRenewalOutcome.Refused, leader.await())
             assertEquals(OidcRenewalOutcome.Refused, waiter.await())
@@ -389,7 +410,7 @@ class OidcLogoutTest {
             val waiter = async { renewer.renew(duePayload()) }
             runCurrent()
             refresh.release.complete(Unit)
-            launch { renewer.end(OLD_REFRESH) }
+            launch { renewer.end(OLD_REFRESH, SESSION_EXP_SEC) }
             assertIs<OidcRenewalOutcome.Admitted>(leader.await(), "the leader finished before the logout")
             assertEquals(OidcRenewalOutcome.Refused, waiter.await())
         }
@@ -399,8 +420,8 @@ class OidcLogoutTest {
         runTest {
             val refresh = HeldRefresh { error("must not refresh") }
             val renewer = renewerFor(refresh.client)
-            assertTrue(renewer.end(OLD_REFRESH))
-            assertFalse(renewer.end(OLD_REFRESH))
+            assertTrue(renewer.end(OLD_REFRESH, SESSION_EXP_SEC))
+            assertFalse(renewer.end(OLD_REFRESH, SESSION_EXP_SEC))
             assertEquals(OidcRenewalOutcome.Refused, renewer.renew(duePayload()))
             coVerify(exactly = 0) { refresh.client.refresh(any(), any()) }
         }
@@ -433,10 +454,10 @@ class OidcLogoutTest {
         return OidcSessionRenewer(OidcRouteWiring(settings, codec(settings), client, confirmingDirectory(), MutableClock(NOW)))
     }
 
-    private fun duePayload(): OidcSessionPayload = payload(OLD_REFRESH, renewAt = NOW_SEC, graceUntil = null, sessionExp = NOW_SEC + 1800)
+    private fun duePayload(): OidcSessionPayload = payload(OLD_REFRESH, renewAt = NOW_SEC, graceUntil = null, sessionExp = SESSION_EXP_SEC)
 
     private fun revocable(refreshToken: String): OidcSessionPayload =
-        payload(refreshToken, renewAt = NOW_SEC + 600, graceUntil = null, sessionExp = NOW_SEC + 1800)
+        payload(refreshToken, renewAt = NOW_SEC + 600, graceUntil = null, sessionExp = SESSION_EXP_SEC)
 
     private fun tokenResult(refreshToken: String): OidcTokenResult =
         OidcTokenResult(sub = "alice", claims = mapOf("sub" to "alice", "groups" to listOf("member")), refreshToken = refreshToken)
@@ -677,6 +698,7 @@ class OidcLogoutTest {
         const val ALLOWED_ORIGIN = "http://localhost:5173"
         const val RETURN_TO = "$ALLOWED_ORIGIN/agents"
         const val NOW_SEC = 1767225600L
+        const val SESSION_EXP_SEC = NOW_SEC + 1800
         const val OIDC_LOGIN_LIMIT = 60
         const val LOGOUT_BURST = 100
         const val OLD_REFRESH = "old-refresh"

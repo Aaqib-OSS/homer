@@ -197,10 +197,13 @@ secret values.
 > Revocations instead run at most 4 of the 16 shared IdP calls at a time;
 > one beyond that is skipped with a WARN, and the session still ends and
 > its cookie is cleared. Logout remembers the ended refresh token's
-> SHA-256 for 60 s, in a set bounded at 256 that evicts its oldest entry.
-> A replayed cookie therefore makes no second revocation call, and a
-> renewal a logout overtook is refused, revokes the refresh token it was
-> issued and keeps the directory row.
+> SHA-256 until the cookie's `sessionExp`, and at least 60 s so a refresh
+> in flight still sees it, in a set bounded at 4096 that drops expired
+> entries first and then the one that expires soonest. A replayed cookie
+> therefore makes no second revocation call and no renewal, and a renewal
+> a logout overtook is refused, revokes the refresh token it was issued
+> and keeps the directory row: the IdP's rejection of a revoked token
+> never deletes the row, however late the cookie is replayed.
 
 ## Pros and Cons of the Options
 
