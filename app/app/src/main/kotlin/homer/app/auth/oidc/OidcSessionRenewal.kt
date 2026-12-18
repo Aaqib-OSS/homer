@@ -3,8 +3,10 @@ package homer.app.auth.oidc
 import org.slf4j.LoggerFactory
 
 internal sealed interface OidcRenewalOutcome {
+    /** A re-sealed session [cookie], with the epoch second of its next check, [oidcSessionDeadline]. */
     data class Admitted(
         val cookie: String,
+        val deadline: Long,
     ) : OidcRenewalOutcome
 
     data object Refused : OidcRenewalOutcome
@@ -116,6 +118,6 @@ internal class OidcSessionRenewer(
             logger.warn("OIDC session renewal for principal {} refused: session cookie too large", payload.principal)
             return OidcRenewalOutcome.Refused
         }
-        return OidcRenewalOutcome.Admitted(sealed)
+        return OidcRenewalOutcome.Admitted(sealed, oidcSessionDeadline(payload))
     }
 }

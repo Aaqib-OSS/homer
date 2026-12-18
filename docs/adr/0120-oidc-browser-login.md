@@ -187,6 +187,11 @@ secret values.
 > IdP would stay signed in on their password session, and whether a request
 > reached the renewer would decide which identity answers.
 
+> **Amendment (2026-12-18) —** A live stream of an OIDC session ends at the
+> session's next check — `renewAt`, or `graceUntil` in grace, capped at
+> `sessionExp` — and the client reconnects through renewal, so a revocation
+> the IdP reports ends an open stream within one refresh interval.
+
 ## Pros and Cons of the Options
 
 ### Console as public client holding tokens

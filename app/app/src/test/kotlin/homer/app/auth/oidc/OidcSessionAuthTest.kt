@@ -26,6 +26,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
@@ -95,6 +96,32 @@ class OidcSessionAuthTest {
         OidcRouteWiring(settings, codec, mockk<OidcProviderClient>(), directory, clock)
 
     private fun check(cookie: String?): OidcSessionCheck = openOidcSession(cookie, codec, clock, settings.refreshGraceSec)
+
+    private fun payload(
+        renewAt: Long,
+        sessionExp: Long,
+        graceUntil: Long? = null,
+    ): OidcSessionPayload =
+        OidcSessionPayload(
+            principal = "alice",
+            sub = "sub-1",
+            claimValues = mapOf("groups" to setOf("member")),
+            refreshToken = "refresh-token-value",
+            renewAt = renewAt,
+            graceUntil = graceUntil,
+            sessionExp = sessionExp,
+        )
+
+    private suspend fun admittedDeadline(
+        cookie: String,
+        refresh: () -> OidcTokenResult = { throw OidcFailure.Unavailable("IdP unreachable") },
+    ): Long {
+        val idp = mockk<OidcProviderClient>()
+        coEvery { idp.refresh(any(), any()) } answers { refresh() }
+        val directory = OidcAuthorityDirectory({ settings }, clock, repository)
+        val wiring = OidcRouteWiring(settings, codec, idp, directory, clock)
+        return assertIs<OidcSessionResolution.Admitted>(resolveOidcSession(wiring, cookie)).deadline
+    }
 
     @Test
     fun `openOidcSession splits valid due for renewal and invalid cookies`() {
@@ -175,6 +202,28 @@ class OidcSessionAuthTest {
                     assertTrue(graceUntil != null && currentSec >= graceUntil && currentSec < sessionExp)
                 }
             }
+        }
+
+    @Test
+    fun `the session deadline is renewAt, graceUntil in grace, and never past sessionExp`() {
+        val t = now.epochSecond
+        assertEquals(t + 600, oidcSessionDeadline(payload(renewAt = t + 600, sessionExp = t + 3600)))
+        assertEquals(t + 590, oidcSessionDeadline(payload(renewAt = t - 10, sessionExp = t + 3600, graceUntil = t + 590)))
+        assertEquals(t + 100, oidcSessionDeadline(payload(renewAt = t + 600, sessionExp = t + 100)))
+        assertEquals(t + 100, oidcSessionDeadline(payload(renewAt = t - 10, sessionExp = t + 100, graceUntil = t + 590)))
+    }
+
+    @Test
+    fun `resolveOidcSession admits with the deadline of the valid renewed or graced session`() =
+        runTest {
+            val t = now.epochSecond
+            val grace = settings.refreshGraceSec.toLong()
+            val refreshed = { OidcTokenResult("sub-1", mapOf("sub" to "sub-1", "groups" to listOf("member")), "rotated") }
+            assertEquals(t + 600, admittedDeadline(seal()))
+            assertEquals(t + settings.refreshIntervalSec, admittedDeadline(seal(renewAt = t - 10), refreshed))
+            assertEquals(t + 100, admittedDeadline(seal(renewAt = t - 10, sessionExp = t + 100), refreshed))
+            assertEquals(t - 10 + grace, admittedDeadline(seal(renewAt = t - 10)))
+            assertEquals(t + 100, admittedDeadline(seal(renewAt = t - 10, sessionExp = t + 100)))
         }
 
     @Test

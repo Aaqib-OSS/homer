@@ -8,9 +8,15 @@ import io.ktor.server.auth.AuthenticationContext
 import io.ktor.server.auth.AuthenticationFailedCause
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.response.respond
+import io.ktor.util.AttributeKey
 import java.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 internal const val OIDC_PROVIDER_NAME = "auth-oidc"
+
+/** Time from an OIDC call's admission to its session's next check; a live stream ends then (ADR-0120). */
+internal val OIDC_SESSION_TIME_LEFT: AttributeKey<Duration> = AttributeKey("OidcSessionTimeLeft")
 
 internal sealed interface OidcSessionCheck {
     val payload: OidcSessionPayload?
@@ -30,9 +36,11 @@ internal sealed interface OidcSessionCheck {
 }
 
 internal sealed interface OidcSessionResolution {
+    /** [deadline] is the epoch second of the admitted session's next check, [oidcSessionDeadline]. */
     data class Admitted(
         val principal: String,
         val newCookie: String?,
+        val deadline: Long,
     ) : OidcSessionResolution
 
     data class Refused(
@@ -70,6 +78,9 @@ private fun classifyOidcSession(
     return OidcSessionCheck.DueForRenewal(payload)
 }
 
+/** The epoch second of the session's next check: `graceUntil` in grace, else `renewAt`, capped at `sessionExp`. */
+internal fun oidcSessionDeadline(payload: OidcSessionPayload): Long = minOf(payload.graceUntil ?: payload.renewAt, payload.sessionExp)
+
 internal suspend fun resolveOidcSession(
     wiring: OidcRouteWiring,
     cookieValue: String?,
@@ -82,7 +93,7 @@ internal suspend fun resolveOidcSession(
             refreshGraceSec = wiring.settings.refreshGraceSec,
         )
     return when (check) {
-        is OidcSessionCheck.Valid -> OidcSessionResolution.Admitted(check.payload.principal, newCookie = null)
+        is OidcSessionCheck.Valid -> OidcSessionResolution.Admitted(check.payload.principal, null, oidcSessionDeadline(check.payload))
         is OidcSessionCheck.DueForRenewal -> renewOidcSession(wiring, check.payload)
         is OidcSessionCheck.Invalid -> OidcSessionResolution.Refused(clearCookie = check.clearCookie)
     }
@@ -93,7 +104,7 @@ private suspend fun renewOidcSession(
     payload: OidcSessionPayload,
 ): OidcSessionResolution =
     when (val outcome = wiring.renewer.renew(payload)) {
-        is OidcRenewalOutcome.Admitted -> OidcSessionResolution.Admitted(payload.principal, outcome.cookie)
+        is OidcRenewalOutcome.Admitted -> OidcSessionResolution.Admitted(payload.principal, outcome.cookie, outcome.deadline)
         OidcRenewalOutcome.Refused -> OidcSessionResolution.Refused(clearCookie = true)
         OidcRenewalOutcome.Busy -> OidcSessionResolution.Busy
     }
@@ -124,6 +135,7 @@ private fun admit(
     resolution: OidcSessionResolution.Admitted,
 ) {
     resolution.newCookie?.let { writeSessionCookie(call, wiring.settings, it) }
+    call.attributes.put(OIDC_SESSION_TIME_LEFT, (resolution.deadline * 1_000 - wiring.clock.millis()).milliseconds)
     context.principal(UserIdPrincipal("$OIDC_PRINCIPAL_PREFIX${resolution.principal}"))
 }
 
