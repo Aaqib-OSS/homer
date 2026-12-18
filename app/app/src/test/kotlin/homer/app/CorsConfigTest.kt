@@ -5,6 +5,8 @@ import homer.app.infra.SysEnvResolver
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.LangfuseConfig
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.PasswordUserConfig
 import homer.app.models.Server
@@ -77,6 +79,42 @@ class CorsConfigTest {
     @Test
     fun `unsecured auth with empty corsAllowedOrigins does not throw`() {
         validateCorsForCookieAuth(configWith(AuthConfig.Unsecured, emptyList()))
+    }
+
+    private val oidcScheme =
+        AuthConfig.Oidc(
+            issuer = "https://idp.example.com",
+            clientId = "homer-client",
+            clientSecret = "client-secret",
+            redirectUri = "https://homer.example.com/api/v1/auth/oidc/callback",
+            access = OidcAccessRule("groups", listOf("member")),
+            mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+            sessionSecret = "secret-key-v1-aaaaaaaaaaaaaaaaaa",
+        )
+
+    @Test
+    fun `oidc auth with empty corsAllowedOrigins throws ConfigurationException`() {
+        val ex =
+            assertFailsWith<ConfigurationException> {
+                validateCorsForCookieAuth(configWith(oidcScheme, emptyList()))
+            }
+        assertTrue("AuthConfig.Oidc" in (ex.message ?: ""), "message must name the scheme")
+        assertEquals(true, ex.message?.contains("corsAllowedOrigins"), "message must name the fix")
+    }
+
+    @Test
+    fun `password and oidc together with empty corsAllowedOrigins names both`() {
+        val combined = AuthConfig.Combined(schemes = listOf(passwordScheme, oidcScheme))
+        val ex =
+            assertFailsWith<ConfigurationException> {
+                validateCorsForCookieAuth(configWith(combined, emptyList()))
+            }
+        assertTrue("AuthConfig.Password and AuthConfig.Oidc" in (ex.message ?: ""), "got: ${ex.message}")
+    }
+
+    @Test
+    fun `oidc auth with explicit origins does not throw`() {
+        validateCorsForCookieAuth(configWith(oidcScheme, listOf("https://console.example.com")))
     }
 
     // ---- configureCors credential behavior ----

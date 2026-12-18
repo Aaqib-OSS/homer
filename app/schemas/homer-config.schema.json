@@ -468,11 +468,12 @@
       }
     },
     "AuthConfig": {
-      "description": "API authentication. bearer = long-lived tokens; hmac = body-signature verification; password = username + bcrypt hash, served via HttpOnly session cookie (closes audit P0 #6, see ADR-0010); combined = multiple schemes side-by-side; unsecured = no auth.",
+      "description": "API authentication. bearer = long-lived tokens; hmac = body-signature verification; password = username + bcrypt hash, served via HttpOnly session cookie (closes audit P0 #6, see ADR-0010); oidc = OpenID Connect browser login via an encrypted HttpOnly session cookie (ADR-0120); combined = multiple schemes side-by-side; unsecured = no auth.",
       "oneOf": [
         { "$ref": "#/$defs/AuthConfigBearer" },
         { "$ref": "#/$defs/AuthConfigHmac" },
         { "$ref": "#/$defs/AuthConfigPassword" },
+        { "$ref": "#/$defs/AuthConfigOidc" },
         { "$ref": "#/$defs/AuthConfigCombined" },
         { "$ref": "#/$defs/AuthConfigUnsecured" }
       ]
@@ -494,7 +495,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "schemes"],
-      "description": "Allow multiple auth schemes simultaneously. Any single scheme admitting the request lets it through. At most one Bearer, one Hmac, and one Password; no nested Combined; no Unsecured.",
+      "description": "Allow multiple auth schemes simultaneously. Any single scheme admitting the request lets it through. At most one Bearer, one Hmac, one Password, and one Oidc; no nested Combined; no Unsecured.",
       "properties": {
         "type": { "const": "combined" },
         "schemes": {
@@ -504,9 +505,169 @@
             "oneOf": [
               { "$ref": "#/$defs/AuthConfigBearer" },
               { "$ref": "#/$defs/AuthConfigHmac" },
-              { "$ref": "#/$defs/AuthConfigPassword" }
+              { "$ref": "#/$defs/AuthConfigPassword" },
+              { "$ref": "#/$defs/AuthConfigOidc" }
             ]
           }
+        }
+      }
+    },
+    "AuthConfigOidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "issuer", "clientId", "clientSecret", "redirectUri", "access", "mappings", "sessionSecret"],
+      "description": "OIDC browser login (Authorization Code + PKCE S256) against one configured issuer. Homer is a confidential client; the browser holds only an HttpOnly encrypted session cookie. See ADR-0120.",
+      "properties": {
+        "type": { "const": "oidc" },
+        "issuer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OIDC discovery issuer URL: https://, or http:// only for localhost or 127.0.0.1."
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Confidential client id registered at the IdP."
+        },
+        "clientSecret": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Confidential client secret. Supports @SYSENV:VAR_NAME (e.g. @SYSENV:OIDC_CLIENT_SECRET); never commit the value."
+        },
+        "redirectUri": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute http(s) callback URL registered at the IdP, ending in /api/v1/auth/oidc/callback; exactly one redirect URI."
+        },
+        "access": { "$ref": "#/$defs/OidcAccessRule" },
+        "mappings": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/OidcMapping" },
+          "description": "Claim-value to role/grant mappings; at least one."
+        },
+        "sessionSecret": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Key material for the AES-256-GCM session cookie (HKDF-derived). At least 32 characters after @SYSENV resolution; supports @SYSENV:VAR_NAME."
+        },
+        "sessionSecretPrevious": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Previous session secret accepted during rotation. Supports @SYSENV:VAR_NAME."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "default": "Sign in with SSO",
+          "description": "Label shown on the console's SSO button and returned by GET /api/v1/auth/methods."
+        },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "default": ["openid", "profile", "email"],
+          "description": "OAuth scopes requested; must contain openid."
+        },
+        "authParams": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {},
+          "description": "Extra authorization request parameters (e.g. access_type: offline for Google); reserved OIDC parameters cannot be overridden."
+        },
+        "principalClaim": {
+          "type": "string",
+          "minLength": 1,
+          "default": "sub",
+          "description": "Claim whose value forms the oidc:<principal> name. Must name a claim users cannot change at the IdP."
+        },
+        "claimsFrom": {
+          "enum": ["idToken", "accessToken"],
+          "default": "idToken",
+          "description": "Which token carries the claims used for the access gate and mappings."
+        },
+        "cookieName": {
+          "type": "string",
+          "minLength": 1,
+          "default": "homer_oidc_session",
+          "description": "Name of the OIDC session cookie; must differ from a password scheme's cookieName."
+        },
+        "cookieSecure": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set the cookie's Secure flag."
+        },
+        "cookieSameSite": {
+          "enum": ["lax", "none", "strict"],
+          "default": "lax",
+          "description": "SameSite attribute of the OIDC session cookie; none requires cookieSecure=true. See ADR-0028."
+        },
+        "refreshIntervalSec": {
+          "type": "integer",
+          "minimum": 60,
+          "default": 600,
+          "description": "Background renewal interval in seconds."
+        },
+        "refreshGraceSec": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 600,
+          "description": "How long a due session stays usable while the IdP is unreachable, in seconds."
+        },
+        "sessionMaxAgeMin": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 720,
+          "description": "Hard cap on a session's lifetime in minutes, regardless of renewal."
+        }
+      }
+    },
+    "OidcAccessRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claim", "anyOf"],
+      "description": "The access gate: the caller must carry at least one of anyOf in claim.",
+      "properties": {
+        "claim": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dot-separated claim path (e.g. groups or realm_access.roles)."
+        },
+        "anyOf": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Accepted claim values; non-empty and none blank."
+        }
+      }
+    },
+    "OidcMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claim", "value"],
+      "description": "Maps one claim value to Homer authority: role admin and/or at least one grant.",
+      "properties": {
+        "claim": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dot-separated claim path."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Claim value to match."
+        },
+        "role": {
+          "type": ["string", "null"],
+          "enum": ["admin", null],
+          "default": null,
+          "description": "Set to admin for full access. See ADR-0037."
+        },
+        "grants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Grant" },
+          "default": [],
+          "description": "Agent-scoped grants; at least one grant or role admin is required. See ADR-0037."
         }
       }
     },

@@ -6,6 +6,7 @@ import com.nimbusds.openid.connect.sdk.Nonce
 import homer.app.exceptions.ValidationException
 import homer.app.infra.matchesTokenConstantTime
 import homer.app.models.ErrorResponse
+import homer.app.models.OidcSettings
 import io.ktor.http.CookieEncoding
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall

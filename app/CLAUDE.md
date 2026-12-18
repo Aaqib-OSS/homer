@@ -47,7 +47,7 @@ app/src/main/kotlin/homer/app/   Application.kt (main, configureServer, configur
                                  run-start handlers in RunHandlers.kt; ApiDeps, the wiring root,
                                  plus the per-file dependency classes in RouteDeps.kt); auth/ (session, CSRF;
                                  oidc/ — login/callback, session provider, authority directory,
-                                 claim gate, IdP client (configureServer oidc param only, ADR-0120));
+                                 claim gate, IdP client);
                                  models/ (Agent · AppConfig · Command · *Response DTOs; the
                                  run's domain types ProcessInfo · ExecutionInfo · ProcessStatus;
                                  the parameter objects several layers pass — NewRunRecord ·

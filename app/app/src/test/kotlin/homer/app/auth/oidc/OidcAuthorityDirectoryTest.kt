@@ -4,6 +4,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import homer.app.models.Action
 import homer.app.models.Grant
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
+import homer.app.models.OidcSettings
 import homer.app.services.persistence.DatabaseService
 import homer.app.services.persistence.OidcAuthorityRepository
 import homer.app.services.persistence.OidcPrincipalAuthority

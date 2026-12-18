@@ -9,6 +9,8 @@ import homer.app.models.Command
 import homer.app.models.Grant
 import homer.app.models.HmacKeyConfig
 import homer.app.models.LangfuseConfig
+import homer.app.models.OidcAccessRule
+import homer.app.models.OidcMapping
 import homer.app.models.OpenTelemetryExport
 import homer.app.models.Param
 import homer.app.models.ParamSource
@@ -283,5 +285,47 @@ class HmacSignatureScopeTest {
     @Test
     fun `non-password auth does not throw for session secret strength`() {
         validateSessionSecretStrength(configWith(AuthConfig.Unsecured))
+    }
+
+    // ---- validateSessionSecretStrength for OIDC ----
+
+    private fun oidc(
+        sessionSecret: String,
+        sessionSecretPrevious: String? = null,
+    ) = AuthConfig.Oidc(
+        issuer = "https://idp.example.com",
+        clientId = "homer-client",
+        clientSecret = "client-secret",
+        redirectUri = "https://homer.example.com/api/v1/auth/oidc/callback",
+        access = OidcAccessRule("groups", listOf("member")),
+        mappings = listOf(OidcMapping("groups", "member", role = "admin")),
+        sessionSecret = sessionSecret,
+        sessionSecretPrevious = sessionSecretPrevious,
+    )
+
+    @Test
+    fun `short oidc sessionSecret throws naming AuthConfig Oidc`() {
+        val ex =
+            assertFailsWith<ConfigurationException> {
+                validateSessionSecretStrength(configWith(oidc("too-short")))
+            }
+        assertTrue(ex.message?.contains("AuthConfig.Oidc.sessionSecret") == true, "got: ${ex.message}")
+        assertTrue(ex.message?.contains("32") == true, "message must state the minimum length")
+    }
+
+    @Test
+    fun `short oidc sessionSecretPrevious throws`() {
+        val ex =
+            assertFailsWith<ConfigurationException> {
+                validateSessionSecretStrength(
+                    configWith(oidc("a".repeat(32), sessionSecretPrevious = "short-rotation-key")),
+                )
+            }
+        assertTrue(ex.message?.contains("AuthConfig.Oidc.sessionSecretPrevious") == true, "got: ${ex.message}")
+    }
+
+    @Test
+    fun `a 32-char oidc sessionSecret passes`() {
+        validateSessionSecretStrength(configWith(oidc("a".repeat(32), sessionSecretPrevious = "b".repeat(40))))
     }
 }

@@ -966,7 +966,7 @@ the moment a drain starts.
 
 ## Authentication Configuration
 
-Authentication is configured via the `apiAuth` field, which is a sealed class with four implementations (`bearer`, `hmac`, `password`, `unsecured`) plus `combined` for serving multiple schemes from a single deployment.
+Authentication is configured via the `apiAuth` field, which is a sealed class with five implementations (`bearer`, `hmac`, `password`, `oidc`, `unsecured`) plus `combined` for serving multiple schemes from a single deployment.
 
 `apiAuth` is **required**: a config that omits it fails startup instead of silently running unsecured. To run without authentication, opt in explicitly with `!<unsecured>`. See [ADR-0036](../docs/adr/0036-explicit-api-auth-opt-in.md).
 
@@ -980,7 +980,7 @@ it may do. Homer never parses request paths for authorization — every check
 is `hasAction(principal, action, agentName)` or the `admin` role. See
 [ADR-0037](../docs/adr/0037-grants-authorization.md).
 
-Every principal — a bearer token, an HMAC key, or a password user — declares
+Every principal — a bearer token, an HMAC key, a password user, or an OIDC mapping — declares
 either `role: admin` or a non-empty `grants` list (or both; `role` wins):
 
 ```yaml
@@ -1062,7 +1062,7 @@ answer `404`, exactly like an unknown agent (and `RunAgent`'s stderr reads
 Every run carries an `owner` — the principal that caused it, stamped at
 creation and inherited by sub-runs, dispatches, and completion
 continuations: the bearer token's config key verbatim, `hmac:{keyId}`,
-`session:{username}`, `system:cron` for cron-triggered runs, or `null` in
+`session:{username}`, `oidc:{principalClaim}`, `system:cron` for cron-triggered runs, or `null` in
 unsecured mode / before this field existed. Process-scoped reads (status,
 artifacts, questions, dispatches, continuations, the `/stream/processes` SSE)
 are filtered by the union rule `admin ∪ owner ∪ read grant on the agent`.
@@ -1475,6 +1475,181 @@ origin than an instance's API:
   backend; the browser blocks it. All instances reachable from an HTTPS console
   must themselves be HTTPS.
 
+### OIDC Authentication
+
+Signs browser users in through any OpenID Connect provider and maps their
+claims to Homer roles and grants. Homer is a confidential client: the
+browser holds only an encrypted `HttpOnly` session cookie (`SameSite=Lax`
+by default), never a token readable by JavaScript. Login is Authorization
+Code + PKCE S256 with `state` and `nonce` carried in a 10-minute encrypted
+state cookie. Principals are named `oidc:<principalClaim>` (default `sub`);
+a user who passes the access gate but matches no mapping is refused, never
+admitted with zero rights. A login is refused when the IdP issues no
+refresh token. See [ADR-0120](../docs/adr/0120-oidc-browser-login.md).
+
+```yaml
+apiAuth: !<combined>
+  schemes:
+    - !<bearer>
+      tokens:
+        ci:
+          token: "@SYSENV:CI_TOKEN"
+          grants:
+            - agents: ["deploy-*"]
+              actions: [run, read]
+    - !<oidc>
+      issuer: "https://idp.example.com/realms/homer"
+      clientId: "homer-console"
+      clientSecret: "@SYSENV:OIDC_CLIENT_SECRET"
+      redirectUri: "https://homer.example.com/api/v1/auth/oidc/callback"
+      principalClaim: "sub"
+      access:
+        claim: "groups"
+        anyOf: ["homer-operators"]
+      mappings:
+        - claim: "groups"
+          value: "homer-operators"
+          grants:
+            - agents: ["deploy-*"]
+              actions: [run, read, control]
+        - claim: "groups"
+          value: "homer-admins"
+          role: "admin"
+      sessionSecret: "@SYSENV:HOMER_OIDC_SESSION_SECRET"
+      displayName: "Sign in with SSO"
+      sessionMaxAgeMin: 480
+```
+
+<details>
+<summary>JSON format</summary>
+
+```json
+{
+  "apiAuth": {
+    "type": "combined",
+    "schemes": [
+      {
+        "type": "bearer",
+        "tokens": {
+          "ci": {
+            "token": "@SYSENV:CI_TOKEN",
+            "grants": [{ "agents": ["deploy-*"], "actions": ["run", "read"] }]
+          }
+        }
+      },
+      {
+        "type": "oidc",
+        "issuer": "https://idp.example.com/realms/homer",
+        "clientId": "homer-console",
+        "clientSecret": "@SYSENV:OIDC_CLIENT_SECRET",
+        "redirectUri": "https://homer.example.com/api/v1/auth/oidc/callback",
+        "principalClaim": "sub",
+        "access": { "claim": "groups", "anyOf": ["homer-operators"] },
+        "mappings": [
+          {
+            "claim": "groups",
+            "value": "homer-operators",
+            "grants": [{ "agents": ["deploy-*"], "actions": ["run", "read", "control"] }]
+          },
+          { "claim": "groups", "value": "homer-admins", "role": "admin" }
+        ],
+        "sessionSecret": "@SYSENV:HOMER_OIDC_SESSION_SECRET",
+        "displayName": "Sign in with SSO",
+        "sessionMaxAgeMin": 480
+      }
+    ]
+  }
+}
+```
+</details>
+
+**Fields (`AuthConfig.Oidc`):**
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `issuer` | `String` | Yes | — | OIDC discovery issuer URL. Must be `https://` (or `http://` only for `localhost` / `127.0.0.1` local development). See CWE-319. |
+| `clientId` | `String` | Yes | — | Confidential client id registered at the IdP. |
+| `clientSecret` | `String` | Yes | — | Confidential client secret. `@SYSENV:VAR` supported; keep the value out of the config file. |
+| `redirectUri` | `String` | Yes | — | Absolute `http(s)` callback URL registered at the IdP, ending in `/api/v1/auth/oidc/callback`. Register exactly one redirect URI at the IdP. |
+| `access` | `OidcAccessRule` | Yes | — | The access gate: a caller must carry at least one allowed value in the gate claim. |
+| `mappings` | `List<OidcMapping>` | Yes | — | Claim-value to role/grant mappings; at least one. A caller passing the gate with no matching mapping is refused. |
+| `sessionSecret` | `String` | Yes | — | Key material for the AES-256-GCM session cookie (HKDF-derived). Must be at least 32 characters after `@SYSENV` resolution; startup fails otherwise. `@SYSENV:VAR` supported — generate with e.g. `openssl rand -hex 32`. |
+| `sessionSecretPrevious` | `String?` | No | `null` | Previous session secret accepted on read during rotation, never used to seal new cookies. Same 32-character minimum. Set during rotation, drop after `sessionMaxAgeMin` elapses. |
+| `displayName` | `String` | No | `Sign in with SSO` | Label shown on the console's SSO button and returned by `GET /api/v1/auth/methods`. |
+| `scopes` | `List<String>` | No | `["openid", "profile", "email"]` | OAuth scopes requested; must contain `openid`. Add `offline_access` where the provider requires it explicitly (e.g. Entra ID, Okta). |
+| `authParams` | `Map<String, String>` | No | `{}` | Extra authorization request parameters. Reserved OIDC parameters (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`) cannot be overridden. |
+| `principalClaim` | `String` | No | `sub` | Dot-separated claim path whose single value forms the `oidc:<principal>` name. Must name a claim users cannot change at the IdP — otherwise a user can claim another principal's authority; this is the operator's responsibility. |
+| `claimsFrom` | `idToken` \| `accessToken` | No | `idToken` | Which token carries the claims read for the access gate and mappings. Use `accessToken` only when the provider puts group/role claims in a JWT access token. |
+| `cookieName` | `String` | No | `homer_oidc_session` | Name of the OIDC session cookie. Must differ from a password scheme's `cookieName`; startup fails otherwise. |
+| `cookieSecure` | `Boolean` | No | `true` | Sets the cookie `Secure` flag. Set `false` only for non-localhost plain-HTTP dev. |
+| `cookieSameSite` | `lax` \| `none` \| `strict` | No | `lax` | `SameSite` attribute of the OIDC session cookie. `none` requires `cookieSecure: true` and HTTPS (ADR-0028). |
+| `refreshIntervalSec` | `Int` | No | `600` | Background renewal interval in seconds; minimum 60. |
+| `refreshGraceSec` | `Int` | No | `600` | How long a due session stays usable while the IdP is unreachable, in seconds; minimum 0. |
+| `sessionMaxAgeMin` | `Int` | No | `720` | Hard cap on a session's lifetime in minutes, regardless of renewal; must be positive. |
+
+**Fields (`OidcAccessRule`):**
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `claim` | `String` | Yes | — | Dot-separated claim path to read (e.g. `groups` or `realm_access.roles`). |
+| `anyOf` | `List<String>` | Yes | — | Accepted claim values; non-empty and none blank. |
+
+**Fields (`OidcMapping`):**
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `claim` | `String` | Yes | — | Dot-separated claim path to read. |
+| `value` | `String` | Yes | — | Claim value to match. |
+| `role` | `String?` | No | `null` | `"admin"` or unset. See [Grants and roles](#grants-and-roles). |
+| `grants` | `List<Grant>` | No | `[]` | At least one grant or `role: admin` is required. See [Grants and roles](#grants-and-roles). |
+
+**Sessions and renewal:** the session cookie is AES-256-GCM encrypted and
+carries the refresh token; no server-side session store is needed, so
+sessions survive restarts. A due session renews in the background every
+`refreshIntervalSec` (default 600 s), re-confirming the principal's claims
+and re-sealing the cookie. Revocation at the IdP therefore takes effect
+within one refresh interval. While the IdP is unreachable a due session is
+admitted within `refreshGraceSec` (default 600 s); an explicit refusal
+ends the session immediately. `sessionMaxAgeMin` (default 720) is a hard
+cap on session lifetime regardless of renewal. Last-confirmed authority is
+persisted and ignored after that cap, and grants are always re-mapped
+through the current config. Open SSE streams end at the session's next
+check (`renewAt`, or the end of grace, capped at the session expiry) and
+the console reconnects through renewal.
+
+**Logout semantics:** `POST /api/v1/auth/logout` clears the cookie and
+revokes the refresh token, but leaves the IdP browser session alone.
+Logout is never per-IP rate limited — a shared ingress IP must not block
+sign-out — and always answers `204`. Revocations run at most 4 of the 16
+shared concurrent IdP calls at a time; one beyond that is skipped with a
+WARN, and the session still ends and its cookie is cleared.
+
+**Endpoints added by this scheme:**
+
+| Method | Path | Auth required | Notes |
+|---|---|---|---|
+| `GET` | `/api/v1/auth/methods` | None | Public login-page discovery, always mounted: `{ "password": <bool>, "oidc": { "label": "<displayName>" } }`, with `"oidc": null` when OIDC is not configured. Never exposes issuer, client id or other provider details. |
+| `GET` | `/api/v1/auth/oidc/login` | None | Rate-limited per remote IP (60/min, shared with callback). Accepts `returnTo` only for an origin in `server.corsAllowedOrigins`; redirects to the IdP. |
+| `GET` | `/api/v1/auth/oidc/callback` | None | Rate-limited per remote IP (60/min). Validates state, exchanges the code, maps authority and sets the session cookie; redirects back to `returnTo`. |
+| `POST` | `/api/v1/auth/logout` | None (idempotent) | Clears the OIDC session cookie and revokes its refresh token; 204. Always mounted when a cookie scheme is configured. |
+| `GET` | `/api/v1/auth/me` | Valid OIDC cookie, password cookie, or bearer token | Returns `{ username, role, grants }`; an OIDC principal's grants come from the authority directory (re-mapped through the current config). A refused renewal answers `401`. |
+
+**Provider notes:**
+
+- **Keycloak:** use the `groups` or `realm_access.roles` mapper and enable
+  **Add to ID token** (or set `claimsFrom: accessToken` when the claim is
+  only in the access token). Choose the **Full group path** setting to
+  match your `anyOf` values: full path yields `/team`, plain names yield
+  `team`. Configure a confidential client with **PKCE S256 required** and
+  exactly one redirect URI matching `redirectUri`.
+- **Entra ID and Okta:** include `offline_access` in `scopes` (or the
+  provider's equivalent `authParams`) so a refresh token is issued; without
+  one, login is refused.
+- **Google:** set `authParams` to `{ access_type: offline, prompt: consent }`
+  so a refresh token is issued on every consent.
+- Any provider: prefer a claim whose value users cannot change at the IdP
+  for `principalClaim`; `sub` is the default for that reason.
+
 ### Combined Authentication
 
 Allows multiple schemes simultaneously — useful when the console
@@ -1543,7 +1718,7 @@ apiAuth: !<combined>
 ```
 </details>
 
-**Constraints:** at most one each of `bearer`, `hmac`, and `password`
+**Constraints:** at most one each of `bearer`, `hmac`, `password`, and `oidc`
 per `combined`; no nested `combined`; no `unsecured`. Each scheme
 authenticates its own principals; grants are per-principal (per
 token/key/user) regardless of which scheme authenticated the request —
@@ -1597,7 +1772,7 @@ silent best-effort translation. See
 
 The `AuthConfig` sealed class is represented differently in YAML and JSON:
 
-**YAML:** Uses type tags (`!<bearer>`, `!<hmac>`, `!<password>`, `!<combined>`, `!<unsecured>`)
+**YAML:** Uses type tags (`!<bearer>`, `!<hmac>`, `!<password>`, `!<oidc>`, `!<combined>`, `!<unsecured>`)
 ```yaml
 apiAuth: !<bearer>
   tokens: {...}

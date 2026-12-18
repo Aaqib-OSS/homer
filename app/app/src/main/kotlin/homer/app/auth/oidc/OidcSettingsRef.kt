@@ -1,6 +1,8 @@
 package homer.app.auth.oidc
 
-/** Holds the internal OIDC settings for the Koin graph; null in production until the config step wires it (ADR-0120). */
+import homer.app.models.OidcSettings
+
+/** Holds the OIDC login settings for the Koin graph; null when no `oidc` scheme is configured (ADR-0120). */
 internal class OidcSettingsRef(
     val value: OidcSettings?,
 )

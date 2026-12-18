@@ -2,7 +2,6 @@ package homer.app
 
 import homer.app.auth.CsrfProtection
 import homer.app.auth.oidc.OidcAuthorityDirectory
-import homer.app.auth.oidc.OidcSettings
 import homer.app.auth.oidc.OidcSettingsRef
 import homer.app.auth.oidc.buildOidcRouteWiring
 import homer.app.config.applyLogLevelOverrides
@@ -15,6 +14,7 @@ import homer.app.infra.loadAppConfigFile
 import homer.app.models.AppConfig
 import homer.app.models.AuthConfig
 import homer.app.models.flattenAuthSchemes
+import homer.app.models.oidcSettings
 import homer.app.routes.ApiDeps
 import homer.app.routes.apiV1Routes
 import homer.app.routes.apiV1UnsecuredRoutes
@@ -235,14 +235,15 @@ private fun Application.configureRouting(
 
 internal fun Application.configureServer(
     config: AppConfig,
-    oidc: OidcSettings? = null,
     clock: java.time.Clock = java.time.Clock.systemUTC(),
 ) {
     // `isDraining` is JVM-global and never cleared on exit, so reset it here: a second application in the same
     // JVM would otherwise start draining (`/readyz` 503, runs refused). See ADR-0102.
     isDraining.set(false)
     validateStartupConfig(config)
-    installKoin(config, oidc)
+    val schemes = flattenAuthSchemes(config.server.apiAuth)
+    val oidc = config.oidcSettings()
+    installKoin(config)
     installHttpPlugins(config)
     val databaseService = migrateDatabase(config)
     // Before routes serve: run owners' persisted authority answers without a request (ADR-0120).
@@ -257,7 +258,6 @@ internal fun Application.configureServer(
     subscribeShutdownDrain(databaseService, background, drainTimeout)
     startBackgroundWork(databaseService, background)
 
-    val schemes = flattenAuthSchemes(config.server.apiAuth)
     val passwordVerifier = get<PasswordVerifier>()
     val authSetup = configureAuth(schemes, passwordVerifier, oidcWiring)
 
@@ -282,6 +282,8 @@ private fun validateStartupConfig(config: AppConfig) {
     validateHmacSignatureScope(config)
     // Abort boot on a too-short session signing secret (checked post-resolution).
     validateSessionSecretStrength(config)
+    // Abort boot when the OIDC and password schemes would share a session cookie name.
+    validateOidcCookieName(config)
     // Non-fatal: warn on HMAC keys with no replay window, and on operator secrets the next minor release refuses.
     warnOnHmacReplayWindow(config)
     warnOnShortOperatorSecrets(config)
@@ -296,17 +298,14 @@ private fun validateStartupConfig(config: AppConfig) {
  * the whole graph: every module that owns definitions is named there once, and `KoinGraphTest`
  * verifies the same list, so the test cannot be left behind when a module is added.
  */
-private fun Application.installKoin(
-    config: AppConfig,
-    oidc: OidcSettings?,
-) {
+private fun Application.installKoin(config: AppConfig) {
     install(Koin) {
         // slf4jLogger() - Optional logger
         modules(
             // Config module - provide AppConfig as singleton
             module {
                 single { config }
-                single { OidcSettingsRef(oidc) }
+                single { OidcSettingsRef(config.oidcSettings()) }
             },
             // Application modules
             *bootModules.toTypedArray(),

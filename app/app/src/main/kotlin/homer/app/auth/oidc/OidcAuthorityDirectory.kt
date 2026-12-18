@@ -1,5 +1,6 @@
 package homer.app.auth.oidc
 
+import homer.app.models.OidcSettings
 import homer.app.services.Authorizer
 import homer.app.services.persistence.OidcAuthorityRepository
 import kotlinx.coroutines.CancellationException
