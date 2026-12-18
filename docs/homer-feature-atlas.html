@@ -3140,7 +3140,8 @@ sessionSecretPrevious: "@SYSENV:OLD_SECRET"</code></pre>
             per-IP one on login under an aggregate login ceiling, one per runner domain, and an aggregate one for runner
             requests without a valid domain token. Login, runner and verified-credential requests use their own buckets
             instead of the global one, so draining it cannot lock operators out, stall run pickup, or throttle a
-            signed-in operator or a live run, and a runner-protocol flood cannot drain it. A credential is verified
+            password-signed-in operator or a live run (an OIDC-signed-in caller rides the global bucket and is
+            throttled with it), and a runner-protocol flood cannot drain it. A credential is verified
             before any key is chosen, so a forged cookie or an ended run's token falls back to the shared bucket. The
             <code>/livez</code> and <code>/readyz</code> probes bypass all of them and never answer <code>429</code>, so a
             drained bucket cannot make the kubelet restart the pod. Raise a configured limit
