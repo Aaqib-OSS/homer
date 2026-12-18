@@ -48,11 +48,13 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import mockwebserver3.MockWebServer
 import no.nav.security.mock.oauth2.MockOAuth2Server
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.http.MockWebServerWrapper
@@ -92,6 +94,7 @@ class OidcLogoutTest {
     lateinit var workspaceDir: File
 
     private var idpServer: MockOAuth2Server? = null
+    private var revocationIdp: MockWebServer? = null
     private val javaHttp: JavaHttpClient = JavaHttpClient.newBuilder().followRedirects(JavaHttpClient.Redirect.NEVER).build()
 
     @BeforeEach
@@ -104,6 +107,8 @@ class OidcLogoutTest {
     fun stopIdp() {
         idpServer?.shutdown()
         idpServer = null
+        revocationIdp?.close()
+        revocationIdp = null
     }
 
     @Test
@@ -247,14 +252,59 @@ class OidcLogoutTest {
         }
 
     @Test
-    fun `logout is rate limited per caller with the oidc login limiter`() =
+    fun `logout is never rate limited and always clears the cookie`() =
         testApplication {
             val settings = settingsFor("http://localhost:1")
             application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
-            repeat(OIDC_LOGIN_LIMIT) { assertEquals(HttpStatusCode.NoContent, client.post("/api/v1/auth/logout").status) }
-            assertEquals(HttpStatusCode.TooManyRequests, client.post("/api/v1/auth/logout").status)
-            val login = client.get("/api/v1/auth/oidc/login") { parameter("returnTo", RETURN_TO) }
-            assertEquals(HttpStatusCode.TooManyRequests, login.status, "logout spends the login and callback bucket")
+
+            suspend fun assertLogoutClears() {
+                val response = client.post("/api/v1/auth/logout")
+                assertEquals(HttpStatusCode.NoContent, response.status)
+                assertCleared(response, settings)
+            }
+
+            suspend fun login() = client.get("/api/v1/auth/oidc/login") { parameter("returnTo", RETURN_TO) }.status
+
+            repeat(LOGOUT_BURST) { assertLogoutClears() }
+            assertNotEquals(HttpStatusCode.TooManyRequests, login(), "logout spends no login bucket")
+            repeat(OIDC_LOGIN_LIMIT - 1) { login() }
+            assertEquals(HttpStatusCode.TooManyRequests, login(), "the caller's login bucket is spent")
+            repeat(LOGOUT_BURST) { assertLogoutClears() }
+        }
+
+    @Test
+    fun `revocations beyond the revocation cap are skipped and the cookie is still cleared`() =
+        testApplication {
+            val idp = MockWebServer().also { revocationIdp = it }
+            idp.start()
+            val issuer = idp.url("/issuer").toString().trimEnd('/')
+            val gated = GatedRevocationDispatcher(issuer).also { idp.dispatcher = it }
+            val settings = settingsFor(issuer)
+            val client = createClient { followRedirects = false }
+            application { configureServer(config(), oidc = settings, clock = MutableClock(NOW)) }
+            awaitLoginReady(client)
+            val heldTokens = (1..MAX_CONCURRENT_REVOCATIONS).map { "held-refresh-$it" }
+            coroutineScope {
+                val held =
+                    heldTokens.map { token ->
+                        async(Dispatchers.Default) { logout(client, settings, sealSession(settings, revocable(token))) }
+                    }
+                gated.awaitRevocations(MAX_CONCURRENT_REVOCATIONS)
+                LogCapture().use { logs ->
+                    val skipped = logout(client, settings, sealSession(settings, revocable(SKIPPED_REFRESH)))
+                    assertEquals(HttpStatusCode.NoContent, skipped.status)
+                    assertCleared(skipped, settings)
+                    val warnings = logs.events.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                    assertTrue(warnings.any { it.contains("revocation limit reached") }, warnings.toString())
+                    assertFalse(logs.events.any { it.formattedMessage.contains(SKIPPED_REFRESH) }, "log leaked the refresh token")
+                }
+                gated.release()
+                held.awaitAll().forEach { response ->
+                    assertEquals(HttpStatusCode.NoContent, response.status)
+                    assertCleared(response, settings)
+                }
+            }
+            assertEquals(heldTokens.toSet(), gated.revokedTokens.toSet(), "the skipped revocation must not reach the IdP")
         }
 
     @Test
@@ -384,6 +434,9 @@ class OidcLogoutTest {
     }
 
     private fun duePayload(): OidcSessionPayload = payload(OLD_REFRESH, renewAt = NOW_SEC, graceUntil = null, sessionExp = NOW_SEC + 1800)
+
+    private fun revocable(refreshToken: String): OidcSessionPayload =
+        payload(refreshToken, renewAt = NOW_SEC + 600, graceUntil = null, sessionExp = NOW_SEC + 1800)
 
     private fun tokenResult(refreshToken: String): OidcTokenResult =
         OidcTokenResult(sub = "alice", claims = mapOf("sub" to "alice", "groups" to listOf("member")), refreshToken = refreshToken)
@@ -625,7 +678,9 @@ class OidcLogoutTest {
         const val RETURN_TO = "$ALLOWED_ORIGIN/agents"
         const val NOW_SEC = 1767225600L
         const val OIDC_LOGIN_LIMIT = 60
+        const val LOGOUT_BURST = 100
         const val OLD_REFRESH = "old-refresh"
+        const val SKIPPED_REFRESH = "skipped-refresh"
         val NOW: Instant = Instant.ofEpochSecond(NOW_SEC)
         val LOCAL_URL = Url("http://localhost/")
     }

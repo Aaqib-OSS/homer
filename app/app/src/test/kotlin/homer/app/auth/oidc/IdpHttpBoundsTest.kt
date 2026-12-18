@@ -99,6 +99,23 @@ class IdpHttpBoundsTest {
         }
 
     @Test
+    fun `a revocation beyond the revocation cap sends no request and a finished one frees its permit`() =
+        runBlocking<Unit> {
+            val gated = GatedRevocationDispatcher(server.url("/issuer").toString().trimEnd('/'))
+            server.dispatcher = gated
+            val client = launchClient(server, httpTimeoutMs = 10_000)
+            OidcTestSupport.awaitReady(client)
+            val held = (1..MAX_CONCURRENT_REVOCATIONS).map { "held-$it" }
+            val jobs = held.map { token -> async(Dispatchers.Default) { client.revoke(token) } }
+            gated.awaitRevocations(MAX_CONCURRENT_REVOCATIONS)
+            client.revoke("over-cap")
+            gated.release()
+            jobs.awaitAll()
+            client.revoke("after-release")
+            assertEquals((held + "after-release").toSet(), gated.revokedTokens.toSet())
+        }
+
+    @Test
     fun `stalled IdP times out as unavailable and releases the permit`() =
         runBlocking<Unit> {
             server.enqueue(respond(200, metadata()))

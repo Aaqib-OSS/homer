@@ -192,12 +192,15 @@ secret values.
 > `sessionExp` — and the client reconnects through renewal, so a revocation
 > the IdP reports ends an open stream within one refresh interval.
 
-> **Amendment (2026-12-18) —** Logout spends the per-IP `oidc-login`
-> limiter and remembers the ended refresh token's SHA-256 for 60 s, in a set
-> bounded at 256 that evicts its oldest entry. A replayed cookie therefore
-> makes no second revocation call, and a renewal a logout overtook is
-> refused, revokes the refresh token it was issued and keeps the directory
-> row.
+> **Amendment (2026-12-18) —** Logout spends no per-IP limiter: a shared
+> ingress IP must never block sign-out, so it always clears the cookie.
+> Revocations instead run at most 4 of the 16 shared IdP calls at a time;
+> one beyond that is skipped with a WARN, and the session still ends and
+> its cookie is cleared. Logout remembers the ended refresh token's
+> SHA-256 for 60 s, in a set bounded at 256 that evicts its oldest entry.
+> A replayed cookie therefore makes no second revocation call, and a
+> renewal a logout overtook is refused, revokes the refresh token it was
+> issued and keeps the directory row.
 
 ## Pros and Cons of the Options
 
