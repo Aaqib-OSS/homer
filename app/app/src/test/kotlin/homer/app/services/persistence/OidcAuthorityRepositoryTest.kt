@@ -77,6 +77,17 @@ class OidcAuthorityRepositoryTest {
         }
 
     @Test
+    fun `deleteConfirmedUpTo removes only that principal's rows at or before the bound`() =
+        runTest {
+            seed("old", 100)
+            seed("fresh", 300)
+            assertEquals(1, repo.deleteConfirmedUpTo("old", 200))
+            assertEquals(0, repo.deleteConfirmedUpTo("fresh", 200))
+            assertEquals(0, repo.deleteConfirmedUpTo("absent", 200))
+            assertEquals(setOf("fresh"), repo.loadConfirmedSince(0).keys)
+        }
+
+    @Test
     fun `loadConfirmedSince excludes rows at or before the cutoff`() =
         runTest {
             seed("before", 99)

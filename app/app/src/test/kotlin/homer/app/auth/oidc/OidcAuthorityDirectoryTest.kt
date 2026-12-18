@@ -9,6 +9,7 @@ import homer.app.services.persistence.OidcAuthorityRepository
 import homer.app.services.persistence.OidcPrincipalAuthority
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -367,6 +368,7 @@ class OidcAuthorityDirectoryTest {
             val broken = mockk<OidcAuthorityRepository>()
             coEvery { broken.upsert(any(), any(), any(), any(), any()) } returns true
             coEvery { broken.delete(any()) } throws IllegalStateException("disk fault")
+            coEvery { broken.deleteConfirmedUpTo(any(), any()) } returns 0
             val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
             val directory = OidcAuthorityDirectory({ settings() }, clock, broken)
             assertTrue(directory.confirm("alice", memberClaims()))
@@ -383,6 +385,7 @@ class OidcAuthorityDirectoryTest {
         runTest {
             val repo = mockk<OidcAuthorityRepository>()
             coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
+            coEvery { repo.deleteConfirmedUpTo(any(), any()) } returns 0
             val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
             val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
             // A confirm whose table write lands before the revoke's delete: its memory put races the
@@ -402,6 +405,7 @@ class OidcAuthorityDirectoryTest {
             val repo = mockk<OidcAuthorityRepository>()
             coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
             coEvery { repo.delete(any()) } returns Unit
+            coEvery { repo.deleteConfirmedUpTo(any(), any()) } returns 0
             val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
             val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
             // The confirm's write lands, the revoke runs to completion, and only then does its memory put
@@ -424,11 +428,89 @@ class OidcAuthorityDirectoryTest {
         }
 
     @Test
+    fun `a confirm a revoke overtook deletes the row it wrote`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val repo = spyk(OidcAuthorityRepository(db))
+            val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
+            // The confirm's table write lands after the revoke's delete: the row it wrote outlives the
+            // revocation, and only the fenced confirm's own cleanup takes it back.
+            val written = CompletableDeferred<Unit>()
+            val revoked = CompletableDeferred<Unit>()
+            coEvery { repo.upsert("alice", any(), any(), any(), any()) } coAnswers {
+                written.complete(Unit)
+                revoked.await()
+                callOriginal()
+            }
+            val confirmed = async { directory.confirm("alice", memberClaims()) }
+
+            written.await()
+            clock.now = clock.now.plusMillis(1)
+            assertTrue(directory.remove("alice"))
+            revoked.complete(Unit)
+
+            assertFalse(confirmed.await(), "a confirmation a revocation overtook must not re-grant the principal")
+            assertTrue(repo.loadConfirmedSince(0).isEmpty(), "the row the overtook confirm wrote is gone")
+            val restarted = OidcAuthorityDirectory({ settings() }, clock, repo)
+            restarted.load()
+            assertNull(restarted.grantsFor("alice"))
+        }
+
+    @Test
+    fun `a revoke deletes the row a confirm lands while it runs`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val repo = spyk(OidcAuthorityRepository(db))
+            val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
+            // A confirm still in flight lands its row once the revoke's delete has committed: only the
+            // post-stamp cleanup can take it, or the next restart restores the revoked grant.
+            coEvery { repo.delete("alice") } coAnswers {
+                insertRow("alice", "{\"groups\":[\"member\"]}", clock.millis())
+            }
+            assertTrue(directory.remove("alice"))
+
+            assertTrue(repo.loadConfirmedSince(0).isEmpty(), "the row the in-flight confirm landed is gone")
+            val restarted = OidcAuthorityDirectory({ settings() }, clock, repo)
+            restarted.load()
+            assertNull(restarted.grantsFor("alice"))
+        }
+
+    @Test
+    fun `a failed cleanup of a superseded row warns and still refuses the confirmation`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val repo = spyk(OidcAuthorityRepository(db))
+            coEvery { repo.deleteConfirmedUpTo(any(), any()) } throws IllegalStateException("disk fault")
+            val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
+            // The same race with the cleanup failing: memory still refuses the grant, and the failure is
+            // logged because the surviving row restores the grant at the next restart.
+            val written = CompletableDeferred<Unit>()
+            val revoked = CompletableDeferred<Unit>()
+            coEvery { repo.upsert("alice", any(), any(), any(), any()) } coAnswers {
+                written.complete(Unit)
+                revoked.await()
+                callOriginal()
+            }
+            val confirmed = async { directory.confirm("alice", memberClaims()) }
+
+            written.await()
+            clock.now = clock.now.plusMillis(1)
+            LogCapture().use { logs ->
+                assertTrue(directory.remove("alice"))
+                revoked.complete(Unit)
+                assertFalse(confirmed.await(), "a confirmation a revocation overtook must not re-grant the principal")
+                assertNull(directory.grantsFor("alice"))
+                assertTrue(logs.messages.any { it.contains("alice") && it.contains("superseded row") })
+            }
+        }
+
+    @Test
     fun `a confirm that lands after a remove keeps its newer entry`() =
         runTest {
             val repo = mockk<OidcAuthorityRepository>()
             coEvery { repo.upsert(any(), any(), any(), any(), any()) } returns true
             coEvery { repo.delete(any()) } returns Unit
+            coEvery { repo.deleteConfirmedUpTo(any(), any()) } returns 0
             val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
             val directory = OidcAuthorityDirectory({ settings() }, clock, repo)
             assertTrue(directory.remove("alice"))

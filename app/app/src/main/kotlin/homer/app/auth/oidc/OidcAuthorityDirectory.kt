@@ -76,6 +76,11 @@ internal class OidcAuthorityDirectory(
                     true
                 }
             }
+        if (!granted) {
+            // The upsert can have landed after the revoke's delete; take the row back so no restart
+            // restores the grant memory just refused (CWE-613).
+            deleteSupersededRows(principal, now)
+        }
         return granted
     }
 
@@ -93,13 +98,16 @@ internal class OidcAuthorityDirectory(
             } catch (_: Exception) {
                 false
             }
+        val stamped = clock.millis()
         mutex.withLock {
-            val stamped = clock.millis()
             revokedAt[principal] = stamped
             // Anything still resident was put before this stamp, so the delete may have taken its row:
             // drop it, and a row that survives restores the entry at the next restart.
             entries.entries.removeIf { it.key == principal && it.value.confirmedAt <= stamped }
         }
+        // A confirm still in flight lands its row after the delete above; take anything it left at or
+        // before the stamp back, so no restart restores the revoked grant (CWE-613).
+        deleteSupersededRows(principal, stamped)
         if (!deleted) {
             logger.warn(
                 "OIDC authority revoke for principal '{}' did not persist; the row restores the grant at the next restart",
@@ -149,6 +157,27 @@ internal class OidcAuthorityDirectory(
         } catch (_: Exception) {
             false
         }
+
+    /**
+     * Deletes [principal]'s rows confirmed at or before [confirmedAt] — the ones a revocation overtook. Runs
+     * outside the mutex (SQLite rule 3); a failure only warns, since memory already refuses the grant and the
+     * sweep or the next revoke deletes the row.
+     */
+    private suspend fun deleteSupersededRows(
+        principal: String,
+        confirmedAt: Long,
+    ) {
+        try {
+            repository.deleteConfirmedUpTo(principal, confirmedAt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            logger.warn(
+                "OIDC authority cleanup for principal '{}' failed; a superseded row may restore the grant at the next restart",
+                principal,
+            )
+        }
+    }
 
     private fun loadableEntry(
         principal: String,

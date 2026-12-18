@@ -4,6 +4,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.lessEq
@@ -70,6 +71,21 @@ class OidcAuthorityRepository(
             OidcPrincipalAuthority.deleteWhere { OidcPrincipalAuthority.principal eq principal }
         }
     }
+
+    /**
+     * Deletes [principal]'s rows confirmed at or before [confirmedAt] and returns how many. The bound keeps a
+     * confirmation a revocation overtook from taking a later one's row back.
+     */
+    suspend fun deleteConfirmedUpTo(
+        principal: String,
+        confirmedAt: Long,
+    ): Int =
+        db.query {
+            OidcPrincipalAuthority.deleteWhere {
+                (OidcPrincipalAuthority.principal eq principal) and
+                    (OidcPrincipalAuthority.confirmedAt lessEq confirmedAt)
+            }
+        }
 
     /**
      * Rows confirmed strictly after [cutoff] (epoch millis), at most one past the directory's capacity.
