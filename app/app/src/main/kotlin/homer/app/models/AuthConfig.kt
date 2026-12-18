@@ -447,9 +447,9 @@ enum class HmacAlgorithm {
 }
 
 /**
- * `SameSite` attribute of the session cookie issued by [AuthConfig.Password]; `LAX` is the default. `NONE` is
- * for a console on a different origin than the API and requires `cookieSecure = true`. CSRF defense is the
- * `X-Homer-CSRF` header guard plus pinned credentialed CORS (ADR-0016), not SameSite. See ADR-0028.
+ * `SameSite` attribute of a session cookie issued by a cookie scheme ([AuthConfig.Password] or [AuthConfig.Oidc]); `LAX` is the default.
+ * `NONE` is for a console on a different origin than the API and requires `cookieSecure = true`. CSRF defense is the `X-Homer-CSRF` header
+ * guard plus pinned credentialed CORS (ADR-0016), not SameSite. See ADR-0028.
  */
 @Serializable
 enum class SameSiteMode {

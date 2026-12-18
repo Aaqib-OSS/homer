@@ -77,6 +77,10 @@ The later issues of #630 implement this; it is recorded here so they
 share one decision:
 
 - `AuthConfig.Oidc` (`!<oidc>`) sits inside `combined`, at most one.
+- `AuthConfig.Oidc` mirrors the internal `OidcSettings` field-for-field instead of
+  serving as the runtime settings itself: the config type is the serializable,
+  schema- and doc-bound surface operators write, while the flow consumes an internal
+  type that may change without moving the config contract.
 - Principals are `oidc:<principalClaim>`, with the default claim `sub`.
 - Routes: `GET /api/v1/auth/methods`,
   `GET /api/v1/auth/oidc/login`, `GET /api/v1/auth/oidc/callback`.

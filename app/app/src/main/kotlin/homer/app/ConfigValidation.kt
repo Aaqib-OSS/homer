@@ -239,8 +239,8 @@ internal fun validateRunnerDomainTokens(config: AppConfig) {
 }
 
 /**
- * Fail-fast when a cookie/session ([AuthConfig.Password]) scheme has no pinned CORS origins: cookie auth needs
- * credentialed CORS, which [configureCors] enables only for pinned origins. See ADR-0016.
+ * Fail-fast when a cookie/session (`AuthConfig.Password` or `AuthConfig.Oidc`) scheme has no pinned CORS origins:
+ * cookie auth needs credentialed CORS, which [configureCors] enables only for pinned origins. See ADR-0016.
  */
 internal fun validateCorsForCookieAuth(config: AppConfig) {
     val cookieSchemes =
@@ -289,9 +289,9 @@ internal fun validateHmacSignatureScope(config: AppConfig) {
 }
 
 /**
- * Fail-fast on a session signing secret (or `sessionSecretPrevious`) shorter than [MIN_SESSION_SECRET_LEN]: it is
- * the raw HMAC-SHA256 cookie key, so a short one is brute-forceable. Checked on the resolved config, so a short
- * `@SYSENV:VAR` placeholder naming a strong secret is fine.
+ * Fail-fast on a session signing secret (or `sessionSecretPrevious`) shorter than [MIN_SESSION_SECRET_LEN]: it is the cookie key
+ * material (raw HMAC-SHA256 for [AuthConfig.Password], HKDF-derived AES-256-GCM for [AuthConfig.Oidc]), so a short one is
+ * brute-forceable. Checked on the resolved config, so a short `@SYSENV:VAR` placeholder naming a strong secret is fine.
  */
 internal fun validateSessionSecretStrength(config: AppConfig) {
     flattenAuthSchemes(config.server.apiAuth).forEach { scheme ->

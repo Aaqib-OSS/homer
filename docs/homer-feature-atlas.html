@@ -2886,7 +2886,7 @@ apk add --no-cache tar gzip curl</code></pre>
 
       <figure class="diagram">
         <svg viewBox="0 0 1160 560" role="img"
-             aria-label="How a request becomes a permitted action. A bearer token, an HMAC signature or a session cookie each authenticate to a named principal — the token's config key, hmac colon key id, or session colon username. An invalid credential returns 401. The principal is then authorized by a single rule: the admin role, or hasAction of principal, action and agent — Homer never parses request paths. A missing action on an agent route the caller can see — run, debug, files — returns 403; on the run, debug, agent-file and LangGraph-inspect routes an agent it holds no grant on returns 404, and a process it may not see always does, as does a missing control or run action on a process it can see — kill, retry, resume, answer, cancel — so existence stays hidden — process visibility is the union of admin, the run's owner, and a read grant on its agent. An allowed request starts a run stamped with its owner. Two side notes: the per-process callback token is a separate credential domain that only reaches the callback routes, and nested dispatch hops are re-checked against the root principal's grants or agentGrants.">
+             aria-label="How a request becomes a permitted action. A bearer token, an HMAC signature, a password session cookie or an OIDC session cookie each authenticate to a named principal — the token's config key, hmac colon key id, session colon username, or oidc colon principalClaim. An invalid credential returns 401. The principal is then authorized by a single rule: the admin role, or hasAction of principal, action and agent — Homer never parses request paths. A missing action on an agent route the caller can see — run, debug, files — returns 403; on the run, debug, agent-file and LangGraph-inspect routes an agent it holds no grant on returns 404, and a process it may not see always does, as does a missing control or run action on a process it can see — kill, retry, resume, answer, cancel — so existence stays hidden — process visibility is the union of admin, the run's owner, and a read grant on its agent. An allowed request starts a run stamped with its owner. Two side notes: the per-process callback token is a separate credential domain that only reaches the callback routes, and nested dispatch hops are re-checked against the root principal's grants or agentGrants.">
           <defs>
             <marker id="az-arrow" viewBox="0 0 10 10" refX="9" refY="5"
                     markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -2907,8 +2907,13 @@ apk add --no-cache tar gzip curl</code></pre>
           <text class="d-name" x="32" y="181">session cookie + CSRF</text>
           <text class="d-cap"  x="32" y="198">principal = session:username</text>
 
+          <rect class="d-box" x="16" y="216" width="250" height="48" rx="4" />
+          <text class="d-name" x="32" y="237">OIDC session cookie + CSRF</text>
+          <text class="d-cap"  x="32" y="254">principal = oidc:&lt;principalClaim&gt;</text>
+
           <path class="d-line" d="M266,64 H296 V124" />
           <path class="d-line" d="M266,184 H296 V124" />
+          <path class="d-line" d="M266,240 H296 V124" />
           <path class="d-line" d="M266,124 H322" marker-end="url(#az-arrow)" />
 
           <!-- authenticate -->
@@ -2923,7 +2928,7 @@ apk add --no-cache tar gzip curl</code></pre>
           <path class="d-line" d="M480,124 H522" marker-end="url(#az-arrow)" />
           <rect class="d-box" x="530" y="100" width="170" height="48" rx="4" />
           <text class="d-name" x="615" y="121" text-anchor="middle">principal</text>
-          <text class="d-cap"  x="615" y="138" text-anchor="middle">ci · hmac:github · session:alice</text>
+          <text class="d-cap"  x="615" y="138" text-anchor="middle">ci · hmac:github · session:alice · oidc:alice</text>
 
           <!-- authorize -->
           <path class="d-line" d="M700,124 H742" marker-end="url(#az-arrow)" />
@@ -3129,8 +3134,9 @@ sessionSecretPrevious: "@SYSENV:OLD_SECRET"</code></pre>
         <article class="f">
           <h3>Rate limiting <span class="where">server config</span></h3>
           <p>Layered buckets: a global ceiling shared by requests that present no credential the limiter can verify (HMAC
-            traffic included, since its signature verifies only with the request body), one bucket per
-            verified operator token, signed-in session and live run, a per-identity bucket on secured routes, a stricter
+            traffic included, since its signature verifies only with the request body, and an OIDC session cookie
+            cannot be verified by it either), one bucket per
+            verified operator token, password session and live run, a per-identity bucket on secured routes, a stricter
             per-IP one on login under an aggregate login ceiling, one per runner domain, and an aggregate one for runner
             requests without a valid domain token. Login, runner and verified-credential requests use their own buckets
             instead of the global one, so draining it cannot lock operators out, stall run pickup, or throttle a

@@ -389,6 +389,24 @@ class RouteAuthorizationMatrixTest {
             assertGapsExactly(failures, prefix = null)
         }
 
+    @Test
+    fun `unsecured mode answers an admin route and the agent list 200 with no credential`() =
+        testApplication {
+            writeAgent(HIDDEN_AGENT)
+            writeAgent(VISIBLE_AGENT)
+            val cfg = config()
+            application { configureServer(cfg.copy(server = cfg.server.copy(apiAuth = AuthConfig.Unsecured))) }
+
+            // `!<unsecured>` disables the Authorizer entirely (ADR-0039): no credential and no grants,
+            // the admin-only costs route answers 200 and the agent list is not visibility-filtered.
+            val (costs, _) = send("GET", "/api/v1/costs", bearer = null)
+            assertEquals(200, costs)
+            val (agents, agentsBody) = send("GET", "/api/v1/agents", bearer = null, readBody = true)
+            assertEquals(200, agents)
+            assertTrue(agentsBody!!.contains(HIDDEN_AGENT))
+            assertTrue(agentsBody.contains(VISIBLE_AGENT))
+        }
+
     private suspend fun ApplicationTestBuilder.rpc(
         path: String,
         bearer: String,

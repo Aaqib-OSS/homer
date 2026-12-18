@@ -242,8 +242,9 @@ internal fun Application.configureServer(
     isDraining.set(false)
     validateStartupConfig(config)
     val schemes = flattenAuthSchemes(config.server.apiAuth)
-    val oidc = config.oidcSettings()
     installKoin(config)
+    // The boot's one OIDC settings derivation lives in the OidcSettingsRef singleton: read it back instead of deriving again.
+    val oidc = get<OidcSettingsRef>().value
     installHttpPlugins(config)
     val databaseService = migrateDatabase(config)
     // Before routes serve: run owners' persisted authority answers without a request (ADR-0120).
