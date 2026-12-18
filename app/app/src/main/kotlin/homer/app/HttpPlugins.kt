@@ -1,6 +1,7 @@
 package homer.app
 
 import homer.app.auth.CSRF_HEADER
+import homer.app.auth.oidc.OidcFailure
 import homer.app.exceptions.AgentException
 import homer.app.exceptions.AgentNotDispatchableException
 import homer.app.exceptions.AnotherProcessStillActive
@@ -70,6 +71,7 @@ import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import kotlinx.serialization.json.Json
@@ -228,6 +230,14 @@ fun Application.configureStatusPages() {
                 apiJson.encodeToString(ErrorResponse.serializer(), ErrorResponse(msg = e.message ?: "Transfer too large")),
                 ContentType.Application.Json,
                 HttpStatusCode.PayloadTooLarge,
+            )
+        }
+        exception<OidcFailure.Busy> { call, _ ->
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            call.respondText(
+                apiJson.encodeToString(ErrorResponse.serializer(), ErrorResponse(msg = "Identity provider busy")),
+                ContentType.Application.Json,
+                HttpStatusCode.ServiceUnavailable,
             )
         }
     }

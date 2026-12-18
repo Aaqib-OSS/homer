@@ -31,7 +31,9 @@ internal class OidcRouteWiring(
     val client: OidcProviderClient,
     val directory: OidcAuthorityDirectory,
     val clock: Clock,
-)
+) {
+    internal val renewer: OidcSessionRenewer by lazy { OidcSessionRenewer(this) }
+}
 
 internal fun oidcStateCookieName(settings: OidcSettings): String = "${settings.cookieName}_state"
 
@@ -162,7 +164,17 @@ private suspend fun completeLogin(
         redirectAccessDenied(call, returnTo)
         return
     }
-    val sealed = sealSessionCookie(wiring, principal, result, claimValues, refreshToken)
+    val now = wiring.clock.instant().epochSecond
+    val payload =
+        OidcSessionPayload(
+            principal = principal,
+            sub = result.sub,
+            claimValues = claimValues,
+            refreshToken = refreshToken,
+            renewAt = now + settings.refreshIntervalSec.toLong(),
+            sessionExp = now + settings.sessionMaxAgeMin.toLong() * 60L,
+        )
+    val sealed = sealSessionCookie(wiring, payload)
     if (sealed == null || !wiring.directory.confirm(principal, claimValues)) {
         if (sealed != null) {
             logger.warn("OIDC authority directory is at capacity ({} principals); refusing login", MAX_OIDC_PRINCIPALS)
@@ -188,30 +200,17 @@ private fun principalFrom(
     return principal.takeIf { valid }
 }
 
-private fun sealSessionCookie(
+internal fun sealSessionCookie(
     wiring: OidcRouteWiring,
-    principal: String,
-    result: OidcTokenResult,
-    claimValues: Map<String, Set<String>>,
-    refreshToken: String,
-): String? {
-    val now = wiring.clock.instant().epochSecond
-    val payload =
-        OidcSessionPayload(
-            principal = principal,
-            sub = result.sub,
-            claimValues = claimValues,
-            refreshToken = refreshToken,
-            renewAt = now + wiring.settings.refreshIntervalSec.toLong(),
-            sessionExp = now + wiring.settings.sessionMaxAgeMin.toLong() * 60L,
-        )
-    return try {
+    payload: OidcSessionPayload,
+    action: String = "login",
+): String? =
+    try {
         wiring.codec.seal(payload, OidcSessionPayload.serializer(), OidcCookiePurpose.SESSION)
     } catch (e: OidcCookieTooLargeException) {
-        logger.warn("OIDC session cookie is too large ({} bytes); refusing login", e.size)
+        logger.warn("OIDC session cookie is too large ({} bytes); refusing {}", e.size, action)
         null
     }
-}
 
 private fun logAccessDenied(
     principal: String,
@@ -330,7 +329,7 @@ private fun clearStateCookie(
     )
 }
 
-private fun writeSessionCookie(
+internal fun writeSessionCookie(
     call: ApplicationCall,
     settings: OidcSettings,
     token: String,
@@ -340,6 +339,22 @@ private fun writeSessionCookie(
         value = token,
         encoding = CookieEncoding.RAW,
         maxAge = settings.sessionMaxAgeMin.toLong() * 60L,
+        path = "/",
+        secure = settings.cookieSecure,
+        httpOnly = true,
+        extensions = mapOf("SameSite" to settings.cookieSameSite.cookieValue),
+    )
+}
+
+internal fun clearSessionCookie(
+    call: ApplicationCall,
+    settings: OidcSettings,
+) {
+    call.response.cookies.append(
+        name = settings.cookieName,
+        value = "",
+        encoding = CookieEncoding.RAW,
+        maxAge = 0,
         path = "/",
         secure = settings.cookieSecure,
         httpOnly = true,

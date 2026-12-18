@@ -2,12 +2,15 @@ package homer.app.routes
 
 import homer.app.auth.HomerSession
 import homer.app.auth.bearerCredential
+import homer.app.auth.oidc.OidcFailure
 import homer.app.auth.oidc.OidcRouteWiring
-import homer.app.auth.oidc.OidcSessionPayload
+import homer.app.auth.oidc.OidcSessionResolution
+import homer.app.auth.oidc.clearSessionCookie
 import homer.app.auth.oidc.handleOidcCallback
 import homer.app.auth.oidc.handleOidcLogin
 import homer.app.auth.oidc.normalizedReturnOrigins
-import homer.app.auth.oidc.openOidcSession
+import homer.app.auth.oidc.resolveOidcSession
+import homer.app.auth.oidc.writeSessionCookie
 import homer.app.auth.principalFor
 import homer.app.infra.PasswordVerifier
 import homer.app.models.AuthConfig
@@ -135,9 +138,8 @@ private fun Route.sessionAuthRoutes(
 }
 
 /**
- * `GET /api/v1/auth/me`: the username, role and grants of the caller's own principal — the bearer
- * token's when the request carries one and [bearerScheme] is configured, else a valid OIDC session
- * cookie's, else the password session's. A dead OIDC cookie falls through to the session.
+ * `GET /api/v1/auth/me`: the bearer token's principal when present, else a valid or renewing OIDC session
+ * cookie's, else the password session's. A dead OIDC cookie falls through; a refused renewal answers 401.
  */
 private fun Route.meRoute(
     authorizer: Authorizer,
@@ -147,32 +149,61 @@ private fun Route.meRoute(
 ) {
     get("/api/v1/auth/me") {
         val credential = bearerCredential(call.request.headers[HttpHeaders.Authorization])
-        val oidcSession = oidc?.let { openOidcSession(call.request.cookies[it.settings.cookieName], it.codec, it.clock) }
         when {
             bearerScheme != null && credential != null -> call.respondBearerMe(authorizer, bearerScheme, credential)
-            oidc != null && oidcSession != null -> call.respondOidcMe(oidc, oidcSession)
+            oidc != null -> call.respondOidcSessionMe(passwordScheme, oidc)
             passwordScheme != null -> call.respondSessionMe(passwordScheme)
-            oidc != null -> call.respondOidcMe(oidc, null)
             else -> call.respond(HttpStatusCode.Unauthorized)
         }
+    }
+}
+
+private suspend fun ApplicationCall.respondOidcSessionMe(
+    passwordScheme: AuthConfig.Password?,
+    oidc: OidcRouteWiring,
+) {
+    when (val resolution = resolveOidcSession(oidc, request.cookies[oidc.settings.cookieName])) {
+        is OidcSessionResolution.Admitted -> {
+            resolution.newCookie?.let { writeSessionCookie(this, oidc.settings, it) }
+            respondOidcMe(oidc, resolution.principal)
+        }
+
+        is OidcSessionResolution.Refused -> {
+            respondOidcRefused(passwordScheme, oidc, resolution.clearCookie)
+        }
+
+        OidcSessionResolution.Busy -> {
+            throw OidcFailure.Busy()
+        }
+    }
+}
+
+private suspend fun ApplicationCall.respondOidcRefused(
+    passwordScheme: AuthConfig.Password?,
+    oidc: OidcRouteWiring,
+    clearCookie: Boolean,
+) {
+    if (clearCookie) {
+        clearSessionCookie(this, oidc.settings)
+        respondOidcMe(oidc, null)
+    } else if (passwordScheme != null) {
+        respondSessionMe(passwordScheme)
+    } else {
+        respondOidcMe(oidc, null)
     }
 }
 
 /** The `/me` answer for the OIDC session cookie: its directory grants, or `401` when absent, expired or unmatched. */
 private suspend fun ApplicationCall.respondOidcMe(
     oidc: OidcRouteWiring,
-    payload: OidcSessionPayload?,
+    principal: String?,
 ) {
-    if (payload == null) {
+    val held = principal?.let { oidc.directory.grantsFor(it) }
+    if (principal == null || held == null) {
         respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))
         return
     }
-    val held = oidc.directory.grantsFor(payload.principal)
-    if (held == null) {
-        respond(HttpStatusCode.Unauthorized, ErrorResponse(msg = "Not authenticated"))
-        return
-    }
-    respond(MeResponse(username = payload.principal, role = if (held.admin) "admin" else null, grants = held.grants))
+    respondMe(principal, held)
 }
 
 /** The `/me` answer for [credential]: `401` with no body, as every secured route does, unless a token of [scheme]. */
@@ -187,6 +218,13 @@ private suspend fun ApplicationCall.respondBearerMe(
         respond(HttpStatusCode.Unauthorized)
         return
     }
+    respondMe(principal, held)
+}
+
+private suspend fun ApplicationCall.respondMe(
+    principal: String,
+    held: Authorizer.PrincipalGrants,
+) {
     respond(MeResponse(username = principal, role = if (held.admin) "admin" else null, grants = held.grants))
 }
 

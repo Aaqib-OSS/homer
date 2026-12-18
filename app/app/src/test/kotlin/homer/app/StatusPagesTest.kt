@@ -1,5 +1,6 @@
 package homer.app
 
+import homer.app.auth.oidc.OidcFailure
 import homer.app.exceptions.AgentException
 import homer.app.exceptions.AgentNotDispatchableException
 import homer.app.exceptions.AnotherProcessStillActive
@@ -49,10 +50,12 @@ import homer.app.exceptions.UnresolvedLockKeyPlaceholderException
 import homer.app.exceptions.ValidationException
 import homer.app.exceptions.WorkspaceException
 import homer.app.exceptions.WorkspacePendingDeleteException
+import homer.app.models.ErrorResponse
 import homer.app.models.RunnerFilter
 import homer.app.runners.TransferTooLargeException
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -214,5 +217,20 @@ class StatusPagesTest {
             val resp = client.get("/bad")
             assertEquals(HttpStatusCode.BadRequest, resp.status)
             assertEquals("", resp.bodyAsText())
+        }
+
+    @Test
+    fun `OidcFailure Busy answers 503 with ErrorResponse and no-store`() =
+        testApplication {
+            application {
+                configureStatusPages()
+                routing {
+                    get("/busy") { throw OidcFailure.Busy() }
+                }
+            }
+            val resp = client.get("/busy")
+            assertEquals(HttpStatusCode.ServiceUnavailable, resp.status)
+            assertEquals("no-store", resp.headers[HttpHeaders.CacheControl])
+            assertEquals("Identity provider busy", apiJson.decodeFromString(ErrorResponse.serializer(), resp.bodyAsText()).msg)
         }
 }

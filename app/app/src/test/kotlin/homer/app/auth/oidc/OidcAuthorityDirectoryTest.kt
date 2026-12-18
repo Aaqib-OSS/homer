@@ -28,6 +28,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -342,7 +343,7 @@ class OidcAuthorityDirectoryTest {
                     OidcSessionPayload.serializer(),
                     OidcCookiePurpose.SESSION,
                 )
-            assertNotNull(openOidcSession(cookie, codec, clock))
+            assertIs<OidcSessionCheck.Valid>(openOidcSession(cookie, codec, clock, settings.refreshGraceSec))
             assertNull(directory.grantsFor("alice"))
             assertTrue(repo.loadConfirmedSince(0).isEmpty())
         }
