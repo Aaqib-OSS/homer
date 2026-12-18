@@ -29,12 +29,11 @@ internal fun openOidcSession(
 
 /**
  * Registers the `auth-oidc` provider: a valid encrypted session cookie authenticates as `oidc:<principal>`
- * and seeds the directory when the principal has no entry; anything else challenges 401 (ADR-0120).
+ * without writing or refreshing authority; anything else challenges 401 (ADR-0120).
  */
 internal fun AuthenticationConfig.oidcSessionProvider(
     settings: OidcSettings,
     codec: OidcCookieCodec,
-    directory: OidcAuthorityDirectory,
     clock: Clock,
 ) {
     provider(OIDC_PROVIDER_NAME) {
@@ -55,7 +54,6 @@ internal fun AuthenticationConfig.oidcSessionProvider(
                 }
                 return@authenticate
             }
-            directory.seedIfAbsent(payload.principal, payload.claimValues)
             context.principal(UserIdPrincipal("$OIDC_PRINCIPAL_PREFIX${payload.principal}"))
         }
     }

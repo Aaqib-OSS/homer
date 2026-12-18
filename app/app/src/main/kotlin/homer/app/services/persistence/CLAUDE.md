@@ -92,6 +92,8 @@ See ADR-0020.
   `markUndeliveredForEndedRuns` is the boot backstop. See ADR-0097.
   `ResultTokenRepository` owns the `result_tokens` table (schema v4;
   `consumer_agent` audience column v7, its upgrade default dropped v33). See ADR-0025.
+  `OidcAuthorityRepository` owns `oidc_principal_authority` (v37) for the OIDC
+  authority directory. See ADR-0120.
   `CostRepository` owns the append-only `cost_entries` LLM-spend ledger
   (schema v6) backing `CostMeter`'s cap windows and the cost statistics;
   rows are never pruned. See ADR-0035. `ServerMetaRepository` owns the
@@ -197,6 +199,7 @@ so a fresh database would carry one an upgraded one lacks (`SchemaEquivalenceTes
 | 34 | `result_tokens_expires_at` index (the token TTL sweep) | — |
 | 35 | default `expires_at` for PENDING `dispatches`/`continuations` rows | [0021](../../../../../../../../../docs/adr/0021-ask-and-dispatch.md) |
 | 36 | `workspace_pending_deletes` table (an eviction's claim on a workspace dir) | [0048](../../../../../../../../../docs/adr/0048-split-record-retention-from-workspace-purge.md) |
+| 37 | `oidc_principal_authority` table + `oidc_principal_authority_confirmed_at` index (OIDC authority) | [0120](../../../../../../../../../docs/adr/0120-oidc-browser-login.md) |
 
 ### Schema constraints
 

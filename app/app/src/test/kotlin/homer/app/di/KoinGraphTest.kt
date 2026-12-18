@@ -132,6 +132,7 @@ class KoinGraphTest {
                     "DispatchRepository",
                     "ContinuationRepository",
                     "ResultTokenRepository",
+                    "OidcAuthorityRepository",
                     "CostRepository",
                     "ServerMetaRepository",
                 ),

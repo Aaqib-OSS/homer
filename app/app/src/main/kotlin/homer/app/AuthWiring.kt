@@ -248,7 +248,7 @@ private fun Application.installAuthProviders(
                 }
             }
             if (oidc != null) {
-                oidcSessionProvider(oidc.settings, oidc.codec, oidc.directory, oidc.clock)
+                oidcSessionProvider(oidc.settings, oidc.codec, oidc.clock)
                 authNames += OIDC_PROVIDER_NAME
             }
         }

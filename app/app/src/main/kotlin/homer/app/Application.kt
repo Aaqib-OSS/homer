@@ -244,6 +244,8 @@ internal fun Application.configureServer(
     installKoin(config, oidc)
     installHttpPlugins(config)
     val databaseService = migrateDatabase(config)
+    // Before routes serve: run owners' persisted authority answers without a request (ADR-0120).
+    if (oidc != null) runBlocking { get<OidcAuthorityDirectory>().load() }
 
     // Non-fatal: warn on HMAC keys that can run query-reading agents without binding
     // {{query}} (needs the loaded agent definitions, hence after AgentsService init).

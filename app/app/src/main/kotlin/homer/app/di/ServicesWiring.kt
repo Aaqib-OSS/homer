@@ -1,5 +1,6 @@
 package homer.app.di
 
+import homer.app.auth.oidc.OidcAuthorityDirectory
 import homer.app.config.ContinuationTuning
 import homer.app.config.DispatchTuning
 import homer.app.executors.llm.ClaudeHarness
@@ -292,6 +293,7 @@ internal val servicesModule =
                 continuationService = get(),
                 resultTokenService = get(),
                 hookService = get(),
+                oidcAuthorityPrune = { get<OidcAuthorityDirectory>().pruneLapsed() },
                 intervalSec = get<AppConfig>().server.dispatch.sweepIntervalSec,
                 logger = get { parametersOf("homer.app.services.ContinuationSweepService") },
             )

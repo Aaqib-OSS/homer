@@ -14,6 +14,7 @@ import homer.app.runners.kubernetes.RunnerStateSink
 import homer.app.services.Authorizer
 import homer.app.services.ProcessEventBroadcaster
 import homer.app.services.ProcessManager
+import homer.app.services.persistence.OidcAuthorityRepository
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
 import org.slf4j.LoggerFactory
@@ -47,7 +48,7 @@ val appModule =
 
         single { PasswordVerifier() }
 
-        single { OidcAuthorityDirectory({ get<OidcSettingsRef>().value }, Clock.systemUTC()) }
+        single { OidcAuthorityDirectory({ get<OidcSettingsRef>().value }, Clock.systemUTC(), get<OidcAuthorityRepository>()) }
 
         single { Authorizer.from(get(), oidcGrants = get<OidcAuthorityDirectory>()::grantsFor) }
 
