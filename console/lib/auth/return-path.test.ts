@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
-import { DEFAULT_RETURN_PATH, loginHref, safeReturnPath } from './return-path';
+import { DEFAULT_RETURN_PATH, loginHref, safeReturnPath, ssoReturnUrl } from './return-path';
 
 describe('safeReturnPath', () => {
   it('accepts a same-origin relative console path', () => {
@@ -104,4 +104,42 @@ describe('loginHref', () => {
     expect(loginHref('https://evil.test/x', false)).toBe('/login?next=%2Fprocesses');
     expect(loginHref(null, false)).toBe('/login?next=%2Fprocesses');
   });
+});
+
+describe('ssoReturnUrl', () => {
+  it('puts the endpoint and next on the console login URL, encoded', () => {
+    expect(ssoReturnUrl('http://console.test', 'http://homer.test', '/processes/1')).toBe(
+      'http://console.test/login?endpoint=http%3A%2F%2Fhomer.test&next=%2Fprocesses%2F1',
+    );
+  });
+
+  it('omits next when absent', () => {
+    expect(ssoReturnUrl('http://console.test', 'http://homer.test')).toBe(
+      'http://console.test/login?endpoint=http%3A%2F%2Fhomer.test',
+    );
+    expect(ssoReturnUrl('http://console.test', 'http://homer.test', null)).toBe(
+      'http://console.test/login?endpoint=http%3A%2F%2Fhomer.test',
+    );
+  });
+
+  it('round-trips and stays on the console origin for any endpoint and next', () => {
+    fc.assert(
+      fc.property(fc.string(), fc.string(), (endpoint, next) => {
+        const parsed = new URL(ssoReturnUrl('http://console.test', endpoint, next));
+        expect(parsed.origin).toBe('http://console.test');
+        expect(parsed.pathname).toBe('/login');
+        expect(parsed.searchParams.get('endpoint')).toBe(endpoint);
+        expect(parsed.searchParams.get('next')).toBe(next);
+      }),
+      { numRuns: 500 },
+    );
+  });
+
+  it.each(['//evil.example', 'https://evil', '/\\evil'])(
+    'carries a crafted next=%s that safeReturnPath rejects',
+    (next) => {
+      const parsed = new URL(ssoReturnUrl('http://console.test', 'http://homer.test', next));
+      expect(safeReturnPath(parsed.searchParams.get('next'))).toBe(DEFAULT_RETURN_PATH);
+    },
+  );
 });

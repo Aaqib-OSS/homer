@@ -13,10 +13,14 @@ vi.mock('@/lib/config/app-config', () => ({
 
 import {
   ARTIFACT_VIEW_TIMEOUT_MS,
+  AUTH_METHODS_TIMEOUT_MS,
   CSRF_HEADER,
+  getAuthMethods,
   homerApi,
   HomerApiError,
   MAX_ARTIFACT_VIEW_BYTES,
+  MAX_AUTH_METHODS_BYTES,
+  MAX_OIDC_LABEL_CHARS,
 } from './client';
 import { appConfig } from '@/lib/config/app-config';
 import {
@@ -1195,5 +1199,139 @@ describe('HomerApiClient — artifact view cap', () => {
 
     expect(error).toBeInstanceOf(HomerApiError);
     expect(error.failure).toBe('invalid-response');
+  });
+});
+
+describe('getAuthMethods', () => {
+  const originalFetch = globalThis.fetch;
+  const fetchMock = () => globalThis.fetch as ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    globalThis.fetch = vi.fn();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    new Response(typeof body === 'string' ? body : JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  it('parses a valid auth-methods body without credentials or auth headers', async () => {
+    fetchMock().mockResolvedValue(
+      jsonResponse({ password: true, oidc: { label: 'Sign in with SSO' } }),
+    );
+
+    await expect(getAuthMethods('http://homer.test')).resolves.toEqual({
+      password: true,
+      oidc: { label: 'Sign in with SSO' },
+    });
+    const [url, opts] = fetchMock().mock.calls[0];
+    expect(url).toBe('http://homer.test/api/v1/auth/methods');
+    expect(opts.credentials).toBe('omit');
+    expect(opts.headers).toBeUndefined();
+  });
+
+  it('accepts password-only discovery with oidc null', async () => {
+    fetchMock().mockResolvedValue(jsonResponse({ password: true, oidc: null }));
+
+    await expect(getAuthMethods('http://homer.test')).resolves.toEqual({
+      password: true,
+      oidc: null,
+    });
+  });
+
+  it('accepts a label exactly at the length cap', async () => {
+    const label = 'a'.repeat(MAX_OIDC_LABEL_CHARS);
+    fetchMock().mockResolvedValue(jsonResponse({ password: false, oidc: { label } }));
+
+    await expect(getAuthMethods('http://homer.test')).resolves.toEqual({
+      password: false,
+      oidc: { label },
+    });
+  });
+
+  it.each([
+    ['a 5xx response', () => jsonResponse({ password: true, oidc: null }, 500)],
+    ['a 404 response', () => jsonResponse({ password: true, oidc: null }, 404)],
+    ['a network failure', () => Promise.reject(new Error('network down'))],
+    ['malformed JSON', () => jsonResponse('{not json')],
+  ])('returns null on %s', async (_label, answer) => {
+    fetchMock().mockImplementation(() => Promise.resolve(answer()));
+
+    await expect(getAuthMethods('http://homer.test')).resolves.toBeNull();
+  });
+
+  it.each([
+    ['missing password', { oidc: null }],
+    ['non-boolean password', { password: 'yes', oidc: null }],
+    ['missing oidc', { password: true }],
+    ['non-object oidc', { password: true, oidc: 'sso' }],
+    ['array oidc', { password: true, oidc: [] }],
+    ['object oidc with no label', { password: true, oidc: {} }],
+    ['non-string label', { password: true, oidc: { label: 42 } }],
+    ['blank label', { password: true, oidc: { label: '   ' } }],
+    ['label over the cap', { password: true, oidc: { label: 'a'.repeat(MAX_OIDC_LABEL_CHARS + 1) } }],
+    ['a top-level array', []],
+    ['a top-level primitive', 'sso'],
+  ])('returns null for wrong shape: %s', async (_label, body) => {
+    fetchMock().mockResolvedValue(jsonResponse(body));
+
+    await expect(getAuthMethods('http://homer.test')).resolves.toBeNull();
+  });
+
+  it('returns null when the body exceeds the byte cap even if the JSON shape is valid', async () => {
+    // Padded past the cap with trailing whitespace, so the capped text still
+    // parses: only the truncation guard can fail this body.
+    const body =
+      JSON.stringify({ password: true, oidc: { label: 'SSO' } }) + ' '.repeat(MAX_AUTH_METHODS_BYTES + 1);
+    fetchMock().mockResolvedValue(jsonResponse(body));
+
+    await expect(getAuthMethods('http://homer.test')).resolves.toBeNull();
+  });
+
+  it('returns null when the request times out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fetchMock().mockImplementation((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () =>
+          reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })),
+        );
+      }),
+    );
+
+    const pending = getAuthMethods('http://homer.test');
+    await vi.advanceTimersByTimeAsync(AUTH_METHODS_TIMEOUT_MS);
+
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('returns null without fetching when the caller signal is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(getAuthMethods('http://homer.test', controller.signal)).resolves.toBeNull();
+    expect(fetchMock()).not.toHaveBeenCalled();
+  });
+
+  it('returns null when the caller aborts the in-flight request', async () => {
+    fetchMock().mockImplementation((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () =>
+          reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })),
+        );
+      }),
+    );
+    const controller = new AbortController();
+
+    const pending = getAuthMethods('http://homer.test', controller.signal);
+    controller.abort();
+
+    await expect(pending).resolves.toBeNull();
   });
 });

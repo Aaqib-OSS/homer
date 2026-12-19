@@ -70,3 +70,13 @@ export function loginHref(pathname: string | null | undefined, expired: boolean)
   if (expired) params.set('expired', '1');
   return `/login?${params.toString()}`;
 }
+
+/**
+ * The `returnTo` URL for an OIDC login: `endpoint` and `next` ride as query
+ * parameters on the console origin, with `next` omitted when absent.
+ */
+export function ssoReturnUrl(origin: string, endpoint: string, next?: string | null): string {
+  const params = new URLSearchParams({ endpoint });
+  if (next !== undefined && next !== null) params.set('next', next);
+  return `${origin}/login?${params.toString()}`;
+}

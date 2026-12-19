@@ -8,16 +8,19 @@ import { useInstances } from '@/lib/instances/use-instances';
 import type { Instance, InstanceMode } from '@/lib/instances/store';
 import type { LoginOutcome } from '@/lib/auth/auth-context';
 import {
-  instanceIdFromUrl,
   isMixedContent,
   isOriginAllowed,
-  labelFromUrl,
   normalizeBaseUrl,
 } from '@/lib/instances/url';
+import { activateInstance } from '@/lib/instances/activate';
 import { appConfig } from '@/lib/config/app-config';
 import { safeReturnPath } from '@/lib/auth/return-path';
+import { useSsoReturn } from '@/lib/auth/sso-return';
+import { getAuthMethods } from '@/lib/api/client';
+import type { AuthMethodsResponse } from '@/types/homer';
 import { EndpointField } from '@/components/auth/endpoint-field';
 import { AuthModeToggle } from '@/components/auth/auth-mode-toggle';
+import { SsoButton } from '@/components/auth/sso-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -44,6 +47,8 @@ function initialMode(
 // The backend's default `server.loginRateLimit.refillPeriod` (ADR-0011); a cross-origin 429's
 // Retry-After is not readable, so a server with another period re-arms on a premature retry.
 const LOGIN_REFILL_PERIOD_SECONDS = 60;
+
+const AUTH_METHODS_DEBOUNCE_MS = 300;
 
 // Username (cookie mode only) and password, or the bearer token in its place.
 function CredentialFields({
@@ -207,6 +212,51 @@ function SignInPrompt() {
   );
 }
 
+function LoginBanner({ expired, nextParam }: { expired: boolean; nextParam: string | null }) {
+  if (expired) return <SessionExpiredNotice />;
+  if (nextParam) return <SignInPrompt />;
+  return null;
+}
+
+function SsoSection({
+  baseUrl,
+  methods,
+  next,
+  error,
+}: {
+  baseUrl: string | null;
+  methods: AuthMethodsResponse | null;
+  next: string | null;
+  error: string;
+}) {
+  return (
+    <>
+      {baseUrl && methods?.oidc && (
+        <SsoButton label={methods.oidc.label} baseUrl={baseUrl} next={next} />
+      )}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+    </>
+  );
+}
+
+function PasswordSection({
+  fields,
+  error,
+  submit,
+}: {
+  fields: ComponentProps<typeof CredentialFields>;
+  error: string;
+  submit: ComponentProps<typeof LoginButton>;
+}) {
+  return (
+    <>
+      <CredentialFields {...fields} />
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <LoginButton {...submit} />
+    </>
+  );
+}
+
 // The post-429 cooldown in seconds, ticking down to zero one second at a time.
 function useCooldown() {
   const [cooldown, setCooldown] = useState(0);
@@ -254,14 +304,7 @@ function useEndpointField(instances: Instance[], endpointParam: string | null, a
 
 type InstancesStore = ReturnType<typeof useInstances>;
 
-// Reuse an instance already pointed at this base URL (e.g. the seeded
-// default) rather than creating a duplicate; otherwise mint a new one.
-function activateInstance(store: InstancesStore, baseUrl: string, mode: InstanceMode) {
-  const existing = store.instances.find((i) => i.baseUrl === baseUrl);
-  const id = existing?.id ?? instanceIdFromUrl(baseUrl);
-  store.upsertInstance({ id, label: existing?.label ?? labelFromUrl(baseUrl), baseUrl, mode });
-  store.setActiveInstance(id);
-}
+type SearchParams = ReturnType<typeof useSearchParams>;
 
 interface LoginAttempt {
   endpoint: string;
@@ -276,12 +319,16 @@ interface LoginAttempt {
 function useLoginSubmit({
   store,
   attempt,
+  passwordHidden,
   returnPath,
   revealEndpoint,
   startCooldown,
 }: {
   store: InstancesStore;
   attempt: LoginAttempt;
+  // True while discovery hid the password section: no submit button is
+  // rendered, so an implicit submit must not POST empty credentials.
+  passwordHidden: boolean;
   returnPath: string | null;
   revealEndpoint: () => void;
   startCooldown: () => void;
@@ -296,6 +343,7 @@ function useLoginSubmit({
   const handleSubmit: NonNullable<ComponentProps<'form'>['onSubmit']> = async (e) => {
     e.preventDefault();
     setError('');
+    if (passwordHidden) return;
 
     const checked = checkEndpoint(attempt.endpoint, allowedOrigins, attempt.blocked);
     if ('error' in checked) {
@@ -323,6 +371,46 @@ function useLoginSubmit({
   return { error, isLoading, handleSubmit };
 }
 
+function useAuthMethodsDiscovery(endpoint: string, blocked: boolean) {
+  const checked = checkEndpoint(endpoint, appConfig.api.allowedOrigins, blocked);
+  const baseUrl = 'baseUrl' in checked ? checked.baseUrl : null;
+  const [discovered, setDiscovered] = useState<{
+    baseUrl: string;
+    methods: AuthMethodsResponse | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!baseUrl) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void getAuthMethods(baseUrl, controller.signal).then((methods) => {
+        if (!controller.signal.aborted) setDiscovered({ baseUrl, methods });
+      });
+    }, AUTH_METHODS_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [baseUrl]);
+
+  const methods = baseUrl && discovered?.baseUrl === baseUrl ? discovered.methods : null;
+  return { baseUrl, methods };
+}
+
+function useSsoFlow({
+  endpointField,
+  instances,
+  searchParams,
+}: {
+  endpointField: ReturnType<typeof useEndpointField>;
+  instances: Instance[];
+  searchParams: SearchParams;
+}) {
+  const { baseUrl, methods } = useAuthMethodsDiscovery(endpointField.endpoint, endpointField.blocked);
+  const ssoError = useSsoReturn({ instances, searchParams });
+  return { ssoBaseUrl: baseUrl, methods, ssoError };
+}
+
 function LoginForm() {
   const store = useInstances();
   const searchParams = useSearchParams();
@@ -340,38 +428,32 @@ function LoginForm() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cooldown, setCooldown] = useCooldown();
+  const bearerMode = mode === 'bearer';
+  const { ssoBaseUrl, methods, ssoError } = useSsoFlow({ endpointField, instances: store.instances, searchParams });
+  // Discovery reported no password login: the credential fields and the submit
+  // button are gone, so the form must not submit either.
+  const passwordLoginHidden = !bearerMode && methods?.password === false;
   const { error, isLoading, handleSubmit } = useLoginSubmit({
     store,
     attempt: { endpoint: endpointField.endpoint, blocked: endpointField.blocked, mode, username, password },
+    passwordHidden: passwordLoginHidden,
     returnPath: nextParam,
     revealEndpoint: endpointField.reveal,
     startCooldown: () => setCooldown(LOGIN_REFILL_PERIOD_SECONDS),
   });
-  const bearerMode = mode === 'bearer';
+  const fields = { bearerMode, username, password, onUsernameChange: setUsername, onPasswordChange: setPassword };
+  const submit = { isLoading, cooldown, blocked: endpointField.blocked };
 
   return (
     <Card className="w-full max-w-md">
       <LoginCardHeader bearerMode={bearerMode} />
       <CardContent>
-        {expired ? <SessionExpiredNotice /> : nextParam ? <SignInPrompt /> : null}
+        <LoginBanner expired={expired} nextParam={nextParam} />
         <form onSubmit={handleSubmit} className="space-y-4">
           <EndpointField {...endpointField.fieldProps} bearerMode={bearerMode} />
-
           {allowBearer && <AuthModeToggle mode={mode} onModeChange={setMode} />}
-
-          <CredentialFields
-            bearerMode={bearerMode}
-            username={username}
-            password={password}
-            onUsernameChange={setUsername}
-            onPasswordChange={setPassword}
-          />
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <LoginButton
-            isLoading={isLoading}
-            cooldown={cooldown}
-            blocked={endpointField.blocked}
-          />
+          <SsoSection baseUrl={ssoBaseUrl} methods={methods} next={nextParam} error={ssoError} />
+          {!passwordLoginHidden && <PasswordSection fields={fields} error={error} submit={submit} />}
         </form>
       </CardContent>
     </Card>

@@ -52,6 +52,8 @@ interface AuthContextType {
    * `password` as the token (`username` ignored); `disabled` is a no-op. Never rejects: see {@link LoginOutcome}.
    */
   login: (username: string, password: string) => Promise<LoginOutcome>;
+  /** Completes an OIDC return: probes `/auth/me` over the active instance's cookie session, then marks the user authed. Never rejects. */
+  completeSso: () => Promise<LoginOutcome>;
   logout: () => Promise<LogoutOutcome>;
   /**
    * Sign out of the *current* active instance and switch to `instanceId` in one
@@ -195,11 +197,20 @@ async function logoutActive({ queryClient, setOverride }: AuthSetters): Promise<
   return outcome;
 }
 
-/** login / logout / signOutAndSwitch / switchInstance, and the auth-expired listener, over the given override setter. */
+async function completeSsoSession(setters: AuthSetters): Promise<LoginOutcome> {
+  try {
+    markAuthed(setters, await probeAuthCookie());
+    return 'ok';
+  } catch (e) {
+    return classifyLoginFailure(e);
+  }
+}
+
+/** login / completeSso / logout / signOutAndSwitch / switchInstance, and the auth-expired listener, over the given override setter. */
 function useAuthActions(
   queryClient: QueryClient,
   setOverride: (override: AuthOverride) => void,
-): Pick<AuthContextType, 'login' | 'logout' | 'signOutAndSwitch' | 'switchInstance'> {
+): Pick<AuthContextType, 'login' | 'completeSso' | 'logout' | 'signOutAndSwitch' | 'switchInstance'> {
   const login = useCallback(
     async (username: string, password: string): Promise<LoginOutcome> => {
       if (authProbeDisabled) {
@@ -213,6 +224,13 @@ function useAuthActions(
     },
     [queryClient, setOverride],
   );
+
+  const completeSso = useCallback(async (): Promise<LoginOutcome> => {
+    if (authProbeDisabled) {
+      return 'ok';
+    }
+    return completeSsoSession({ queryClient, setOverride });
+  }, [queryClient, setOverride]);
 
   const switchInstance = useCallback(
     (instanceId: string) => {
@@ -247,7 +265,7 @@ function useAuthActions(
     return logoutActive({ queryClient, setOverride });
   }, [queryClient, setOverride]);
 
-  return { login, logout, signOutAndSwitch, switchInstance };
+  return { login, completeSso, logout, signOutAndSwitch, switchInstance };
 }
 
 /** [probed] without the auth layer's own `unreported` flag, which never reaches plugins (ADR-0059). */
@@ -272,7 +290,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const { status, user: probed } = resolveAuthState(override, query);
   const user = useMemo(() => publicUser(probed), [probed]);
-  const { login, logout, signOutAndSwitch, switchInstance } = useAuthActions(
+  const { login, completeSso, logout, signOutAndSwitch, switchInstance } = useAuthActions(
     queryClient,
     setOverride,
   );
@@ -284,6 +302,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         principalUnreported: probed?.unreported === true,
         login,
+        completeSso,
         logout,
         signOutAndSwitch,
         switchInstance,

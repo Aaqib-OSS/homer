@@ -7,8 +7,12 @@ import { renderWithProviders } from '@/test/render';
 
 const login = vi.fn();
 const push = vi.fn();
+const replace = vi.fn();
+const switchInstance = vi.fn();
+const completeSso = vi.fn();
 const upsertInstance = vi.fn();
 const setActiveInstance = vi.fn();
+const getAuthMethods = vi.fn();
 const searchParamsMock = vi.hoisted(() => vi.fn());
 // Mutable per-test auth config; default cookie-only (bearer off) matches prod default.
 const appConfigMock = vi.hoisted(() => ({
@@ -25,15 +29,21 @@ const instancesMock = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   useSearchParams: () => searchParamsMock(),
 }));
 vi.mock('@/lib/config/app-config', () => ({ appConfig: appConfigMock }));
-vi.mock('@/lib/auth/auth-context', () => ({ useAuth: () => ({ login }) }));
+vi.mock('@/lib/auth/auth-context', () => ({
+  useAuth: () => ({ login, switchInstance, completeSso }),
+}));
 vi.mock('@/lib/instances/use-instances', () => ({
   useInstances: () => ({ ...instancesMock, upsertInstance, setActiveInstance }),
 }));
+vi.mock('@/lib/api/client', () => ({
+  getAuthMethods: (baseUrl: string, signal?: AbortSignal) => getAuthMethods(baseUrl, signal),
+}));
 
+import { notifyAuthExpired } from '@/lib/auth/auth-expired-bus';
 import LoginPage from './page';
 
 function renderPage() {
@@ -75,11 +85,18 @@ describe('LoginPage', () => {
   beforeEach(() => {
     login.mockReset();
     push.mockReset();
+    replace.mockReset();
+    switchInstance.mockReset();
+    completeSso.mockReset();
     upsertInstance.mockReset();
     setActiveInstance.mockReset();
+    getAuthMethods.mockReset();
+    getAuthMethods.mockResolvedValue(null);
+    completeSso.mockResolvedValue('ok');
     searchParamsMock.mockReturnValue(new URLSearchParams(''));
     appConfigMock.auth.allowBearer = false;
     appConfigMock.api.allowedOrigins = [];
+    instancesMock.activeInstanceId = 'default';
     setActiveInstanceMode('cookie');
   });
 
@@ -576,5 +593,323 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /token/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the SSO button with the instance label when discovery offers OIDC', async () => {
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Company login' } });
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: 'Company login' })).toBeInTheDocument();
+    expect(getAuthMethods).toHaveBeenCalledWith('http://localhost:8080', expect.any(AbortSignal));
+  });
+
+  it.each([
+    ['discovery fails', null],
+    ['no provider is configured', { password: true, oidc: null }],
+  ])('shows no SSO button and no error when %s', async (_label, methods) => {
+    getAuthMethods.mockResolvedValue(methods);
+    renderPage();
+
+    await waitFor(() => expect(getAuthMethods).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: /sign in with sso/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/sign-in with sso failed/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^login$/i })).toBeInTheDocument();
+  });
+
+  it('hides password fields and their submit button when OIDC disables password in cookie mode', async () => {
+    getAuthMethods.mockResolvedValue({ password: false, oidc: { label: 'Sign in with SSO' } });
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^login$/i })).not.toBeInTheDocument();
+  });
+
+  it('does not submit when the password section is hidden, even on an implicit submit', async () => {
+    getAuthMethods.mockResolvedValue({ password: false, oidc: { label: 'Sign in with SSO' } });
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument();
+    // No submit button is rendered, but the endpoint field still sits in the
+    // form: an implicit submit (Enter) must not POST empty credentials.
+    const form = document.querySelector('form');
+    expect(form).not.toBeNull();
+    fireEvent.submit(form as HTMLFormElement);
+
+    expect(upsertInstance).not.toHaveBeenCalled();
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it('keeps the token form in bearer mode even when OIDC disables password', async () => {
+    appConfigMock.auth.allowBearer = true;
+    searchParamsMock.mockReturnValue(new URLSearchParams('mode=bearer'));
+    getAuthMethods.mockResolvedValue({ password: false, oidc: { label: 'SSO' } });
+    renderPage();
+
+    await waitFor(() => expect(getAuthMethods).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByLabelText(/^token$/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^login$/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+  });
+
+  it('clicking the SSO button saves the instance as cookie and redirects to the OIDC login', async () => {
+    const assign = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { origin: 'http://console.test', protocol: 'http:', assign },
+    });
+    searchParamsMock.mockReturnValue(new URLSearchParams('next=%2Fprocesses%2F1'));
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'SSO' } });
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'SSO' }));
+
+      const returnUrl = `http://console.test/login?${new URLSearchParams({
+        endpoint: 'http://localhost:8080',
+        next: '/processes/1',
+      })}`;
+      expect(upsertInstance).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'default', baseUrl: 'http://localhost:8080', mode: 'cookie' }),
+      );
+      expect(setActiveInstance).toHaveBeenCalledWith('default');
+      expect(assign).toHaveBeenCalledWith(
+        `http://localhost:8080/api/v1/auth/oidc/login?returnTo=${encodeURIComponent(returnUrl)}`,
+      );
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
+  });
+
+  it('completes sign-in on login=ok for a saved instance and routes to next', async () => {
+    searchParamsMock.mockReturnValue(
+      new URLSearchParams('login=ok&endpoint=http%3A%2F%2Flocalhost%3A8080&next=%2Fprocesses%2F1'),
+    );
+    renderPage();
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/processes/1'));
+    expect(switchInstance).toHaveBeenCalledWith('default');
+    expect(completeSso).toHaveBeenCalledTimes(1);
+    expect(switchInstance.mock.invocationCallOrder[0]).toBeLessThan(
+      completeSso.mock.invocationCallOrder[0],
+    );
+    expect(completeSso.mock.invocationCallOrder[0]).toBeLessThan(push.mock.invocationCallOrder[0]);
+    expect(replace).toHaveBeenCalledWith('/login?endpoint=http%3A%2F%2Flocalhost%3A8080&next=%2Fprocesses%2F1');
+  });
+
+  it('ignores login=ok for an unsaved endpoint and shows the trust prompt', async () => {
+    searchParamsMock.mockReturnValue(
+      new URLSearchParams(
+        'login=ok&endpoint=https%3A%2F%2Fattacker.example&next=%2Fprocesses',
+      ),
+    );
+    renderPage();
+
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(screen.getByText(/came from the page link/i)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /trust this endpoint/i })).toBeInTheDocument();
+    expect(switchInstance).not.toHaveBeenCalled();
+    expect(completeSso).not.toHaveBeenCalled();
+    expect(upsertInstance).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledWith(
+      '/login?endpoint=https%3A%2F%2Fattacker.example&next=%2Fprocesses',
+    );
+  });
+
+  it('shows the SSO failure message when completeSso fails', async () => {
+    completeSso.mockResolvedValue('error');
+    searchParamsMock.mockReturnValue(
+      new URLSearchParams('login=ok&endpoint=http%3A%2F%2Flocalhost%3A8080&next=%2Fprocesses'),
+    );
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        'Sign-in with SSO failed. Try again or contact your administrator.',
+      ),
+    ).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['access_denied', "Your account isn't allowed on this instance."],
+    ['login_failed', 'Sign-in with SSO failed. Try again or contact your administrator.'],
+    ['unexpected_probe', 'Sign-in with SSO failed. Try again or contact your administrator.'],
+  ])('shows the fixed message for error=%s and strips the param', async (value, expected) => {
+    searchParamsMock.mockReturnValue(
+      new URLSearchParams({ error: value, endpoint: 'http://localhost:8080' }),
+    );
+    renderPage();
+
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(value))).not.toBeInTheDocument();
+    expect(completeSso).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledWith('/login?endpoint=http%3A%2F%2Flocalhost%3A8080');
+  });
+
+  it.each([
+    'https://evil.test/x',
+    '//evil.test',
+    '/\\evil.test',
+  ])('falls back to the default path for a crafted next=%s after login=ok', async (next) => {
+    searchParamsMock.mockReturnValue(
+      new URLSearchParams({ login: 'ok', endpoint: 'http://localhost:8080', next }),
+    );
+    renderPage();
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/processes'));
+  });
+
+  it('debounces discovery and aborts the previous endpoint call on rapid edits', async () => {
+    instancesMock.instances = [
+      { id: 'a', label: 'a.example', baseUrl: 'http://a.example', mode: 'cookie' },
+      { id: 'b', label: 'b.example', baseUrl: 'http://b.example', mode: 'cookie' },
+      { id: 'c', label: 'c.example', baseUrl: 'http://c.example', mode: 'cookie' },
+    ];
+    instancesMock.activeInstanceId = 'a';
+    searchParamsMock.mockReturnValue(new URLSearchParams('endpoint=http%3A%2F%2Fa.example'));
+    const signals: AbortSignal[] = [];
+    getAuthMethods.mockImplementation((_url: string, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      renderPage();
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(getAuthMethods).toHaveBeenCalledTimes(1);
+      expect(getAuthMethods).toHaveBeenLastCalledWith('http://a.example', expect.any(AbortSignal));
+
+      fireEvent.click(screen.getByRole('button', { name: /change instance endpoint/i }));
+      const input = screen.getByLabelText(/instance endpoint/i);
+      fireEvent.change(input, { target: { value: 'http://b.example' } });
+      expect(signals[0].aborted).toBe(true);
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+      fireEvent.change(input, { target: { value: 'http://c.example' } });
+      await act(async () => {
+        vi.advanceTimersByTime(299);
+      });
+      expect(getAuthMethods).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(getAuthMethods).toHaveBeenCalledTimes(2);
+      expect(getAuthMethods).toHaveBeenLastCalledWith('http://c.example', expect.any(AbortSignal));
+      expect(signals[0].aborted).toBe(true);
+      expect(signals[1].aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not discover auth methods for an untrusted endpoint until trust is confirmed', async () => {
+    searchParamsMock.mockReturnValue(new URLSearchParams('endpoint=https://attacker.example'));
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Attacker SSO' } });
+    const user = userEvent.setup();
+    renderPage();
+
+    // The discovery call is unauthenticated and the endpoint is attacker-supplied:
+    // nothing may go out before the operator confirms trust (CWE-918).
+    await act(async () => {});
+    expect(getAuthMethods).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /trust this endpoint/i }));
+
+    await waitFor(() =>
+      expect(getAuthMethods).toHaveBeenCalledWith('https://attacker.example', expect.any(AbortSignal)),
+    );
+  });
+
+  it('does not discover auth methods for an endpoint outside the allowed origins', async () => {
+    appConfigMock.api.allowedOrigins = ['http://localhost:8080'];
+    searchParamsMock.mockReturnValue(new URLSearchParams('endpoint=https://off-allowlist.example'));
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Off-list SSO' } });
+    renderPage();
+
+    await act(async () => {});
+    expect(getAuthMethods).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+  });
+
+  it('does not discover auth methods for a saved instance outside the allowed origins', async () => {
+    setTwoInstances();
+    instancesMock.activeInstanceId = 'other';
+    appConfigMock.api.allowedOrigins = ['http://localhost:8080'];
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Off-list SSO' } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      renderPage();
+
+      // A saved instance is trusted, so the allowlist gate is what withholds discovery.
+      await act(async () => {});
+      expect(screen.queryByRole('checkbox', { name: /trust this endpoint/i })).not.toBeInTheDocument();
+      // Discovery is debounced: cross the window before asserting, so pending
+      // scheduling cannot stand in for the gate the row is about.
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(getAuthMethods).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a late discovery response for a superseded endpoint', async () => {
+    setTwoInstances();
+    let resolveDefault: (methods: unknown) => void = () => {};
+    getAuthMethods.mockImplementation((url: string) => {
+      if (url === 'http://localhost:8080') {
+        return new Promise((resolve) => {
+          resolveDefault = resolve;
+        });
+      }
+      return Promise.resolve({ password: true, oidc: { label: 'Other SSO' } });
+    });
+    renderPage();
+
+    // Discovery for the seeded endpoint is in flight and never answers…
+    await waitFor(() =>
+      expect(getAuthMethods).toHaveBeenCalledWith('http://localhost:8080', expect.any(AbortSignal)),
+    );
+
+    // …the operator switches endpoints before it arrives…
+    fireEvent.click(screen.getByRole('button', { name: /change instance endpoint/i }));
+    fireEvent.change(screen.getByLabelText(/instance endpoint/i), {
+      target: { value: 'http://other.example' },
+    });
+
+    // …and the stale answer lands: it must not render the old endpoint's button.
+    await act(async () => {
+      resolveDefault({ password: true, oidc: { label: 'Default SSO' } });
+    });
+    expect(screen.queryByRole('button', { name: 'Default SSO' })).not.toBeInTheDocument();
+
+    // The new endpoint's own discovery still lands.
+    expect(await screen.findByRole('button', { name: 'Other SSO' })).toBeInTheDocument();
+  });
+
+  it('shows the SSO button again for the active instance after a 401 expiry', async () => {
+    setTwoInstances();
+    instancesMock.activeInstanceId = 'other';
+    searchParamsMock.mockReturnValue(new URLSearchParams('next=%2Fprocesses&expired=1'));
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Sign in with SSO' } });
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument();
+    act(() => notifyAuthExpired('http-401'));
+    expect(screen.getByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument();
+    expect(getAuthMethods).toHaveBeenLastCalledWith('http://other.example', expect.any(AbortSignal));
   });
 });

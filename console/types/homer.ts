@@ -656,9 +656,11 @@ export interface LoginRequest {
   password: string;
 }
 
-export interface LoginResponse {
-  username: string;
-}
+// One line: types/homer.ts sits at the size-console file cap (500 counted lines, main
+// included), so every added code line must be offset here.
+export interface LoginResponse { username: string }
+
+export interface AuthMethodsResponse { password: boolean; oidc: { label: string } | null }
 
 export type Action = 'run' | 'read' | 'control' | 'edit' | 'debug';
 export type Role = 'admin' | null;

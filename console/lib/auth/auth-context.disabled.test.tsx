@@ -66,7 +66,7 @@ async function renderWithCurrentConfig() {
   resetInstancesStoreForTests();
 
   function Probe() {
-    const { status, user, login: doLogin, logout: doLogout, signOutAndSwitch } = useAuth();
+    const { status, user, login: doLogin, logout: doLogout, signOutAndSwitch, completeSso } = useAuth();
     return (
       <div>
         <div data-testid="status">{status}</div>
@@ -90,6 +90,15 @@ async function renderWithCurrentConfig() {
           do-logout
         </button>
         <button onClick={() => void signOutAndSwitch('other-instance')}>do-sign-out-and-switch</button>
+        <button
+          onClick={() =>
+            void completeSso().then((r) => {
+              loginResult = r;
+            })
+          }
+        >
+          do-complete-sso
+        </button>
       </div>
     );
   }
@@ -165,6 +174,20 @@ describe.each([
     expect(screen.getByTestId('status')).toHaveTextContent('authed');
     expect(logout).not.toHaveBeenCalled();
     expect(getActiveInstance().id).toBe('other-instance');
+  });
+
+  it('resolves completeSso to ok, stays authed, and probes nothing', async () => {
+    await renderWithCurrentConfig();
+    expect(screen.getByTestId('status')).toHaveTextContent('authed');
+
+    await act(async () => {
+      screen.getByText('do-complete-sso').click();
+    });
+
+    expect(loginResult).toBe('ok');
+    expect(screen.getByTestId('status')).toHaveTextContent('authed');
+    expect(getAuthMe).not.toHaveBeenCalled();
+    expect(getHeartbeat).not.toHaveBeenCalled();
   });
 
   it('resolves login to ok, stays authed, and probes nothing', async () => {

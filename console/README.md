@@ -631,6 +631,18 @@ toggle when `CONSOLE_ALLOW_BEARER=true`:
   and grants allow; against a server too old to report them, the token
   gets no admin pages and no grants. Use for transition only; CLI / MCP /
   webhook clients are the supported audience for bearer.
+- **SSO (OIDC)** — when the selected instance's backend has an OIDC provider
+  configured, the login screen discovers `GET /api/v1/auth/methods` and shows
+  the operator-configured label (default "Sign in with SSO") above the
+  credential form. Clicking it saves the instance in cookie mode and sends the
+  browser to the backend's OIDC login flow; the backend returns to
+  `/login?login=ok`, where the console probes `GET /api/v1/auth/me` over the
+  new cookie session and continues to the requested page. An unsaved endpoint
+  never auto-signs-in from `login=ok` — it still needs the trust confirmation.
+  When the provider disables password login (`password: false`), the
+  username/password form is hidden in cookie mode; the Token form stays when
+  `CONSOLE_ALLOW_BEARER=true`. Sign-in failures show a fixed message on the
+  login screen.
 
 Opening a console page without a session sends you to the login screen with
 the page you asked for and a neutral "Sign in to continue" prompt. The "Your
@@ -687,6 +699,11 @@ active one (one active at a time — not a merged dashboard).
   the normal login again. Switch to the instance first (removing it as the
   active one) if it should be signed out. Cookie sessions are per-origin in
   the browser, so switching back to an already-authed instance needs no re-login.
+- **Per-instance SSO** — the login screen asks the selected instance's
+  `/api/v1/auth/methods`; an instance with an OIDC provider shows its own SSO
+  button (labelled by the backend's configured `displayName`), and clicking it
+  saves and activates that instance in cookie mode before redirecting. If
+  discovery fails, no button appears and the password/token form stays usable.
 - **Per-instance tokens** — bearer tokens are namespaced per instance
   (`homer_auth_token::{instanceId}`) and deleted with the instance.
 - **Backend setup for cross-origin** — each instance must allow the console
@@ -1096,6 +1113,18 @@ warning.
   password. Clear the session cookie (`homer_session` unless `cookieName` is set) and log in again.
 - In `bearer` mode: check that your token is valid by testing against
   `/api/v1/heartbeat`. Clear localStorage and log in again.
+- For SSO: confirm the instance's backend has an OIDC provider configured and
+  that the provider allows the backend's redirect URI
+  (`<backend>/api/v1/auth/oidc/callback`). The backend's
+  `server.corsAllowedOrigins` must include this console's origin; it rejects a
+  `returnTo` whose origin is not on that list, and one longer than 2048
+  characters, with HTTP `400`. If `/api/v1/auth/methods` cannot be reached or
+  returns malformed data, the login screen shows no SSO message: no SSO button
+  appears and the password/token form remains usable — the console learns that
+  password login is disabled only from a successful discovery. If the provider
+  returns `access_denied`/`login_failed`, or the
+  post-return `/api/v1/auth/me` probe fails, the login screen shows a fixed SSO
+  message.
 
 ### Processes not updating
 

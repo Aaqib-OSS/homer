@@ -6,42 +6,41 @@ const login = vi.fn();
 const logout = vi.fn();
 const getHeartbeat = vi.fn();
 
-// Hoisted so the vi.mock factory (also hoisted) can reference it and tests can
-// construct instances that `instanceof` matches inside auth-context.
-const { HomerApiError } = vi.hoisted(() => {
-  class HomerApiError extends Error {
-    status?: number;
-    constructor(message: string, { status }: { status?: number } = {}) {
-      super(message);
-      this.status = status;
-      this.name = 'HomerApiError';
-    }
-  }
-  return { HomerApiError };
-});
-
-vi.mock('@/lib/api/client', () => ({
-  homerApi: {
-    getAuthMe: () => getAuthMe(),
-    login: (u: string, p: string) => login(u, p),
-    logout: () => logout(),
-    getHeartbeat: () => getHeartbeat(),
-  },
-  HomerApiError,
+const actualClient = vi.hoisted(() => ({
+  ref: null as null | typeof import('@/lib/api/client'),
 }));
+
+vi.mock('@/lib/api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api/client')>();
+  actualClient.ref = actual;
+  return {
+    ...actual,
+    homerApi: {
+      getAuthMe: () => getAuthMe(),
+      login: (u: string, p: string) => login(u, p),
+      logout: () => logout(),
+      getHeartbeat: () => getHeartbeat(),
+    },
+  };
+});
 
 vi.mock('@/lib/config/app-config', () => ({
   appConfig: {
+    api: { timeout: 5000, baseUrl: '' },
     auth: { enabled: true, mode: 'cookie', tokenKey: 'homer_auth_token' },
   },
 }));
 
 import { useAuth } from './auth-context';
 import { notifyAuthExpired } from './auth-expired-bus';
-import { LoginOutcomeProbe, StatusProbe, renderWithProvider } from './auth-test-utils';
+import { LoginOutcomeProbe, SsoProbe, StatusProbe, renderWithProvider } from './auth-test-utils';
+import { HomerApiError } from '@/lib/api/client';
+import { fakeApi, Reply } from '@/test/fake-api';
+import { admin } from '@/test/fixtures';
 import {
   getActiveInstance,
   resetInstancesStoreForTests,
+  setActiveInstance,
   upsertInstance,
 } from '@/lib/instances/store';
 
@@ -420,5 +419,105 @@ describe('AuthProvider (cookie mode)', () => {
     expect(screen.getByTestId('username')).toHaveTextContent('bob');
     expect(screen.getByTestId('role')).toHaveTextContent('');
     expect(screen.getByTestId('grant-count')).toHaveTextContent('1');
+  });
+
+  function ssoCapture() {
+    let outcome: string | undefined;
+    renderWithProvider(
+      <SsoProbe
+        onResult={(r) => {
+          outcome = r;
+        }}
+      />,
+    );
+    return async () => {
+      await act(async () => {
+        screen.getByText('do-complete-sso').click();
+      });
+      return outcome;
+    };
+  }
+
+  it('completeSso probes /auth/me once, seeds the cache, and lands authed', async () => {
+    getAuthMe.mockRejectedValue(new Error('401'));
+    const complete = ssoCapture();
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('anon'));
+
+    getAuthMe.mockReset();
+    getAuthMe.mockResolvedValue({ username: 'alice', role: 'admin', grants: [] });
+
+    expect(await complete()).toBe('ok');
+    expect(getAuthMe).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status')).toHaveTextContent('authed');
+    expect(screen.getByTestId('username')).toHaveTextContent('alice');
+  });
+
+  it.each([
+    ['invalid-credentials', () => new HomerApiError('Unauthorized', { status: 401 })],
+    ['error', () => new HomerApiError('Server Error', { status: 500 })],
+    ['error', () => new Error('Failed to fetch')],
+  ])('completeSso reports %s without retrying when /auth/me fails', async (expected, failure) => {
+    getAuthMe.mockRejectedValue(new Error('401'));
+    const complete = ssoCapture();
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('anon'));
+
+    getAuthMe.mockReset();
+    getAuthMe.mockRejectedValue(failure());
+
+    expect(await complete()).toBe(expected);
+    expect(getAuthMe).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status')).toHaveTextContent('anon');
+  });
+
+  function useRealCookieFetch(): void {
+    localStorage.clear();
+    resetInstancesStoreForTests();
+    upsertInstance({ id: 'real', label: 'Real', baseUrl: 'http://homer.test', mode: 'cookie' });
+    setActiveInstance('real');
+    getAuthMe.mockImplementation(() => actualClient.ref!.homerApi.getAuthMe());
+  }
+
+  it('completeSso probes /auth/me once over the cookie transport with X-Homer-CSRF and lands authed', async () => {
+    let authed = false;
+    const api = fakeApi({
+      'GET /api/v1/auth/me': () => (authed ? admin() : new Reply(401)),
+    });
+    useRealCookieFetch();
+
+    const complete = ssoCapture();
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('anon'));
+    const before = api.sent('GET', '/api/v1/auth/me').length;
+
+    authed = true;
+    expect(await complete()).toBe('ok');
+
+    const requests = api.sent('GET', '/api/v1/auth/me');
+    expect(requests).toHaveLength(before + 1);
+    const probe = requests[requests.length - 1];
+    expect(probe.origin).toBe('http://homer.test');
+    expect(probe.headers.get('X-Homer-CSRF')).toBe('1');
+    expect(api.unhandled).toEqual([]);
+    expect(screen.getByTestId('status')).toHaveTextContent('authed');
+    expect(screen.getByTestId('username')).toHaveTextContent('alice');
+  });
+
+  it.each([
+    ['invalid-credentials', 401],
+    ['error', 503],
+  ])('completeSso over the cookie transport reports %s for /auth/me %i without retrying', async (expected, status) => {
+    const api = fakeApi({ 'GET /api/v1/auth/me': new Reply(status) });
+    useRealCookieFetch();
+
+    const complete = ssoCapture();
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('anon'));
+    const before = api.sent('GET', '/api/v1/auth/me').length;
+
+    expect(await complete()).toBe(expected);
+
+    const requests = api.sent('GET', '/api/v1/auth/me');
+    expect(requests).toHaveLength(before + 1);
+    expect(requests[requests.length - 1].headers.get('X-Homer-CSRF')).toBe('1');
+    expect(api.unhandled).toEqual([]);
+    expect(screen.getByTestId('status')).toHaveTextContent('anon');
   });
 });
