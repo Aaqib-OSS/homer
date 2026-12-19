@@ -1119,9 +1119,11 @@ warning.
   `server.corsAllowedOrigins` must include this console's origin; it rejects a
   `returnTo` whose origin is not on that list, and one longer than 2048
   characters, with HTTP `400`. If `/api/v1/auth/methods` cannot be reached or
-  the provider returns `access_denied`/`login_failed`, the login screen shows a
-  fixed SSO message and the password/token form remains unless password login
-  is disabled.
+  returns malformed data, the login screen shows no SSO message: no SSO button
+  appears and the password/token form remains usable unless password login is
+  disabled. If the provider returns `access_denied`/`login_failed`, or the
+  post-return `/api/v1/auth/me` probe fails, the login screen shows a fixed SSO
+  message.
 
 ### Processes not updating
 
