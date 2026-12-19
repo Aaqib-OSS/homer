@@ -89,6 +89,7 @@ class RunnerDomainTokenValidationTest {
     private fun oidc(
         clientSecret: String,
         sessionSecret: String,
+        sessionSecretPrevious: String? = null,
     ) = AuthConfig.Oidc(
         issuer = "https://idp.example.com",
         clientId = "homer-client",
@@ -97,7 +98,28 @@ class RunnerDomainTokenValidationTest {
         access = OidcAccessRule("groups", listOf("member")),
         mappings = listOf(OidcMapping("groups", "member", role = "admin")),
         sessionSecret = sessionSecret,
+        sessionSecretPrevious = sessionSecretPrevious,
     )
+
+    @Test
+    fun `a domain token equal to the OIDC session secret fails startup (CWE-287)`() =
+        assertRefused(oidc("client-secret", "shared"), domain = "shared")
+
+    @Test
+    fun `a domain token equal to the previous OIDC session secret fails startup (CWE-287)`() =
+        assertRefused(oidc("client-secret", "current", sessionSecretPrevious = "shared"), domain = "shared")
+
+    @Test
+    fun `a combined bearer and oidc config refuses a domain token matching the OIDC session secret (CWE-287)`() =
+        assertRefused(
+            AuthConfig.Combined(schemes = listOf(bearer("ops-token"), oidc("client-secret", "shared"))),
+            domain = "shared",
+        )
+
+    @Test
+    fun `an oidc client secret equal to the domain token is not refused`() {
+        validateRunnerDomainTokens(config(oidc("shared", "session-secret"), domain = "shared"))
+    }
 
     @Test
     fun `a combined bearer and oidc config refuses a domain token matching the bearer token`() =
@@ -114,10 +136,5 @@ class RunnerDomainTokenValidationTest {
                 domain = "domain-token",
             ),
         )
-    }
-
-    @Test
-    fun `oidc alone contributes no runner-domain collision`() {
-        validateRunnerDomainTokens(config(oidc("client-secret", "shared"), domain = "shared"))
     }
 }

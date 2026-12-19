@@ -216,9 +216,9 @@ internal fun validateExplicitApiAuth(config: AppConfig) {
 }
 
 /**
- * Refuses a runner-domain token equal to any secret an `apiAuth` scheme accepts as proof (HMAC key secret,
- * session signing secret; not a password hash): the two are distinct principal classes (ADR-0066). The error
- * names the alias, never the value.
+ * Refuses a runner-domain token equal to any secret an `apiAuth` scheme accepts as proof (HMAC key secret, password
+ * or OIDC session signing secret, current or previous; not a password hash or OIDC client secret): the two are
+ * distinct principal classes (ADR-0066, ADR-0120). The error names the alias, never the value.
  */
 internal fun validateRunnerDomainTokens(config: AppConfig) {
     val apiAuthSecrets =
@@ -227,7 +227,7 @@ internal fun validateRunnerDomainTokens(config: AppConfig) {
                 is AuthConfig.Bearer -> scheme.tokens.values.map { it.token }
                 is AuthConfig.Hmac -> scheme.keys.values.map { it.secret }
                 is AuthConfig.Password -> listOfNotNull(scheme.sessionSecret, scheme.sessionSecretPrevious)
-                is AuthConfig.Oidc -> emptyList()
+                is AuthConfig.Oidc -> listOfNotNull(scheme.sessionSecret, scheme.sessionSecretPrevious)
                 is AuthConfig.Combined, is AuthConfig.Unsecured -> emptyList()
             }
         }
