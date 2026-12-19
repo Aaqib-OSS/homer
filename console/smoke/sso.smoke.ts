@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { failOnCspViolations } from './csp-guard';
-import { OIDC_API_URL } from './env';
+import { CONSOLE_URL, OIDC_API_URL } from './env';
+
+test.skip(new URL(CONSOLE_URL).port !== '3100', 'the SSO smoke needs console port 3100, the only returnTo origin app/e2e/fixtures/config-oidc allows (SMOKE_CONSOLE_PORT)');
 
 failOnCspViolations();
 

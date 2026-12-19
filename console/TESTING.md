@@ -203,7 +203,7 @@ docker compose -f ../docker-compose.e2e.yml down -v
 ```
 
 `SMOKE_API_URL` (default `http://127.0.0.1:18080`) and `SMOKE_CONSOLE_PORT`
-(default `3100`) move either end; the SSO tests need the defaults' console
+(default `3100`) move either end; the SSO tests skip on any other console
 port, since their config pins `http://127.0.0.1:3100` as the only allowed
 `returnTo` origin, and they run against fixed ports 18081 (Homer) and 18090
 (IdP), which the config's issuer and redirect URI name. Outside CI a console already listening on
