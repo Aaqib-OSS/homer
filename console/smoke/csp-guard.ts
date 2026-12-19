@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { isCspViolation } from './csp-violation';
 
 /** Registers hooks that fail each test of the calling file on any CSP violation its page logs. */
 export function failOnCspViolations(): void {
@@ -7,9 +8,7 @@ export function failOnCspViolations(): void {
   test.beforeEach(({ page }) => {
     cspViolations = [];
     page.on('console', (message) => {
-      if (message.type() === 'error' && message.text().includes('Content Security Policy')) {
-        cspViolations.push(message.text());
-      }
+      if (isCspViolation(message)) cspViolations.push(message.text());
     });
   });
 
