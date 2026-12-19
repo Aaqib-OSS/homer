@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { API_URL, CONSOLE_URL } from './smoke/env';
+import { API_URL, CONSOLE_URL, OIDC_API_URL } from './smoke/env';
 
 const PLUGIN = '/plugins/smoke-html.js';
 
@@ -24,7 +24,7 @@ export default defineConfig({
       CONSOLE_HOMER_API_URL: API_URL,
       CONSOLE_AUTH_ENABLED: 'true',
       CONSOLE_ALLOW_BEARER: 'true',
-      CONSOLE_ALLOWED_API_ORIGINS: new URL(API_URL).origin,
+      CONSOLE_ALLOWED_API_ORIGINS: `${new URL(API_URL).origin},${new URL(OIDC_API_URL).origin}`,
       CONSOLE_PLUGINS: PLUGIN,
     },
   },

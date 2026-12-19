@@ -241,8 +241,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 collides with the dev stack) runs the black-box E2E suite against the
 **production backend image**. Runbook and suite design:
 [`app/e2e/README.md`](app/e2e/README.md). The console's browser smoke starts
-only `homer-backend` from it
-([`console/TESTING.md`](console/TESTING.md#browser-smoke)).
+`homer-backend` from it, plus `homer-backend-oidc` and the mock IdP
+`mock-oidc` for its SSO tests
+([`console/TESTING.md`](console/TESTING.md#browser-smoke)). Those two are in the
+compose profile `sso-smoke`, so the commands below never build or start them.
 
 ```bash
 docker compose -f docker-compose.e2e.yml build

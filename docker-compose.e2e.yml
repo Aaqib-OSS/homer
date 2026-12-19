@@ -112,6 +112,49 @@ services:
       - HOMER_RUNNER_CONCURRENCY=1
       - HOMER_RUNNER_NAME=affinity-b
 
+  # SSO smoke only (console/TESTING.md, Browser smoke): profile-gated so the backend E2E job never builds or starts
+  # it. Fixed ports: the config's issuer and redirectUri name them, and the browser and Homer must see one issuer URL.
+  homer-backend-oidc:
+    profiles: [sso-smoke]
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+      target: runner
+    container_name: homer-e2e-backend-oidc
+    volumes:
+      - ./app/e2e/fixtures/config-oidc:/app/config:ro
+      - e2e-oidc-workspace:/app/workspace
+    environment:
+      - JAVA_OPTS=-Xmx512m -Xms256m
+      - CONFIG_PATH=config/config.json
+    ports:
+      - "127.0.0.1:18081:8080"
+      - "127.0.0.1:18090:18090"
+    healthcheck:
+      # Healthy only once IdP discovery succeeded: login answers 503 until then (ADR-0120).
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://localhost:8080/api/v1/livez >/dev/null &&
+          test "$$(curl -s -o /dev/null -w '%{http_code}'
+          'http://localhost:8080/api/v1/auth/oidc/login?returnTo=http%3A%2F%2F127.0.0.1%3A3100%2Flogin')" = 302
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+
+  # The mock IdP, in the backend's network namespace so the browser and Homer reach it at the same issuer URL.
+  mock-oidc:
+    profiles: [sso-smoke]
+    image: ghcr.io/navikt/mock-oauth2-server:8.1.0@sha256:67da92438a93d4a79d5b7104c3bca6c150a12c21d8f5de154269bec741a2d531
+    network_mode: "service:homer-backend-oidc"
+    depends_on:
+      homer-backend-oidc:
+        condition: service_started
+    environment:
+      - SERVER_PORT=18090
+      - 'JSON_CONFIG={"interactiveLogin":true}'
+
   # Started via `docker compose run --name homer-e2e-runner e2e-runner` (DOCKER.md, E2E test stack): `run`
   # propagates the exit code, and one-off containers ignore container_name.
   e2e-runner:
@@ -136,3 +179,4 @@ services:
 volumes:
   e2e-agents:
   e2e-workspace:
+  e2e-oidc-workspace:

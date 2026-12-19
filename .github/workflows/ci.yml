@@ -539,7 +539,7 @@ jobs:
         run: |
           echo "E2E_GRADLE_HOME=$RUNNER_TEMP/gradle-home" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/gradle-home/app" "$RUNNER_TEMP/gradle-home/e2e"
-      - run: docker compose up --build --detach --wait homer-backend
+      - run: docker compose up --build --detach --wait homer-backend homer-backend-oidc mock-oidc
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.3'
@@ -559,6 +559,10 @@ jobs:
           mkdir -p console/playwright-report/backend
           docker cp homer-e2e-backend:/app/workspace/app.log console/playwright-report/backend/ || true
           docker cp homer-e2e-backend:/app/workspace/api.log console/playwright-report/backend/ || true
+          mkdir -p console/playwright-report/backend-oidc
+          docker cp homer-e2e-backend-oidc:/app/workspace/app.log console/playwright-report/backend-oidc/ || true
+          docker cp homer-e2e-backend-oidc:/app/workspace/api.log console/playwright-report/backend-oidc/ || true
+          docker compose logs --no-color mock-oidc > console/playwright-report/backend-oidc/mock-oidc.log 2>&1 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import { failOnCspViolations } from './csp-guard';
 import { API_URL, TOKEN } from './env';
 
 let processId: number;
-let cspViolations: string[];
 
 test.beforeAll(async ({ request }) => {
   const response = await request.post(`${API_URL}/api/v1/agent/echo?message=smoke`, {
@@ -12,18 +12,7 @@ test.beforeAll(async ({ request }) => {
   processId = (await response.json()).processId;
 });
 
-test.beforeEach(({ page }) => {
-  cspViolations = [];
-  page.on('console', (message) => {
-    if (message.type() === 'error' && message.text().includes('Content Security Policy')) {
-      cspViolations.push(message.text());
-    }
-  });
-});
-
-test.afterEach(() => {
-  expect(cspViolations).toEqual([]);
-});
+failOnCspViolations();
 
 async function signIn(page: Page) {
   await page.goto('/login');
