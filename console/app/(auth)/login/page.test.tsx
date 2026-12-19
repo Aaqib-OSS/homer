@@ -842,6 +842,20 @@ describe('LoginPage', () => {
     expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
   });
 
+  it('does not discover auth methods for a saved instance outside the allowed origins', async () => {
+    setTwoInstances();
+    instancesMock.activeInstanceId = 'other';
+    appConfigMock.api.allowedOrigins = ['http://localhost:8080'];
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Off-list SSO' } });
+    renderPage();
+
+    // A saved instance is trusted, so the allowlist gate is what withholds discovery.
+    await act(async () => {});
+    expect(screen.queryByRole('checkbox', { name: /trust this endpoint/i })).not.toBeInTheDocument();
+    expect(getAuthMethods).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+  });
+
   it('ignores a late discovery response for a superseded endpoint', async () => {
     setTwoInstances();
     let resolveDefault: (methods: unknown) => void = () => {};
