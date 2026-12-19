@@ -847,13 +847,23 @@ describe('LoginPage', () => {
     instancesMock.activeInstanceId = 'other';
     appConfigMock.api.allowedOrigins = ['http://localhost:8080'];
     getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Off-list SSO' } });
-    renderPage();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      renderPage();
 
-    // A saved instance is trusted, so the allowlist gate is what withholds discovery.
-    await act(async () => {});
-    expect(screen.queryByRole('checkbox', { name: /trust this endpoint/i })).not.toBeInTheDocument();
-    expect(getAuthMethods).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+      // A saved instance is trusted, so the allowlist gate is what withholds discovery.
+      await act(async () => {});
+      expect(screen.queryByRole('checkbox', { name: /trust this endpoint/i })).not.toBeInTheDocument();
+      // Discovery is debounced: cross the window before asserting, so pending
+      // scheduling cannot stand in for the gate the row is about.
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(getAuthMethods).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores a late discovery response for a superseded endpoint', async () => {
