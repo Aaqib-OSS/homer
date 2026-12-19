@@ -1,0 +1,48 @@
+{
+  "agentsSearchPath": "/app/agents",
+  "workspaceRootPath": "/app/workspace/runs",
+  "databasePath": "/app/workspace/homer.db",
+  "server": {
+    "port": 8080,
+    "apiAuth": {
+      "type": "combined",
+      "schemes": [
+        {
+          "type": "bearer",
+          "tokens": {
+            "e2e": {
+              "token": "e2e-token-0123456789abcdef0123456789",
+              "role": "admin"
+            }
+          }
+        },
+        {
+          "type": "oidc",
+          "issuer": "http://127.0.0.1:18090/default",
+          "clientId": "homer-smoke",
+          "clientSecret": "smoke-client-secret-test-value",
+          "redirectUri": "http://127.0.0.1:18081/api/v1/auth/oidc/callback",
+          "access": {
+            "claim": "groups",
+            "anyOf": [
+              "homer-smoke"
+            ]
+          },
+          "mappings": [
+            {
+              "claim": "groups",
+              "value": "homer-smoke",
+              "role": "admin"
+            }
+          ],
+          "sessionSecret": "smoke-oidc-session-secret-0123456789abcdef",
+          "cookieSecure": false
+        }
+      ]
+    },
+    "corsAllowedOrigins": [
+      "http://127.0.0.1:3100"
+    ],
+    "shutdownDrainSec": 5
+  }
+}

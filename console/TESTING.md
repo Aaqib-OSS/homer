@@ -182,14 +182,20 @@ a running backend. It is not part of `npm test`: its files are
   opens;
 - a runtime plugin route: [`example/console-plugin-vanilla`](../example/console-plugin-vanilla/README.md),
   copied to `public/plugins/smoke-html.js` when the server starts, listing the
-  agents through the host's API client.
+  agents through the host's API client;
+- SSO sign-in (`smoke/sso.smoke.ts`): the login screen's "Sign in with SSO"
+  button through a mock OIDC IdP and back to the process list, and the
+  not-allowed message for a user outside the access group.
 
 The backend is the E2E stack's (`docker-compose.e2e.yml`), signed in to with
-its fixture token:
+its fixture token. The SSO tests use a second backend, `homer-backend-oidc`
+(config `app/e2e/fixtures/config-oidc/`), and the mock IdP `mock-oidc` in its
+network namespace; both are in the compose profile `sso-smoke`, so the backend
+E2E suite never starts them:
 
 ```bash
 # from the repo root
-docker compose -f docker-compose.e2e.yml up -d --build --wait homer-backend
+docker compose -f docker-compose.e2e.yml up -d --build --wait homer-backend homer-backend-oidc mock-oidc
 cd console
 npx playwright install chromium   # once
 npm run build && npm run test:smoke
@@ -197,9 +203,12 @@ docker compose -f ../docker-compose.e2e.yml down -v
 ```
 
 `SMOKE_API_URL` (default `http://127.0.0.1:18080`) and `SMOKE_CONSOLE_PORT`
-(default `3100`) move either end. Outside CI a console already listening on
+(default `3100`) move either end; the SSO tests skip on any other console
+port, since their config pins `http://127.0.0.1:3100` as the only allowed
+`returnTo` origin, and they run against fixed ports 18081 (Homer) and 18090
+(IdP), which the config's issuer and redirect URI name. Outside CI a console already listening on
 that port is reused. A failed CI run uploads the Playwright report, traces and
-the backend logs as artifact `console-smoke`. Config:
+the backends' and mock IdP's logs as artifact `console-smoke`. Config:
 [`playwright.config.ts`](playwright.config.ts).
 
 ## Manual Testing Checklist

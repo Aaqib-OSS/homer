@@ -241,8 +241,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 collides with the dev stack) runs the black-box E2E suite against the
 **production backend image**. Runbook and suite design:
 [`app/e2e/README.md`](app/e2e/README.md). The console's browser smoke starts
-only `homer-backend` from it
-([`console/TESTING.md`](console/TESTING.md#browser-smoke)).
+`homer-backend` from it, plus `homer-backend-oidc` and the mock IdP
+`mock-oidc` for its SSO tests
+([`console/TESTING.md`](console/TESTING.md#browser-smoke)). Those two are in the
+compose profile `sso-smoke`, so the commands below never build or start them.
 
 ```bash
 docker compose -f docker-compose.e2e.yml build
@@ -262,7 +264,7 @@ directory `E2E_GRADLE_HOME` names. A local run leaves it out, and its builds
 start from an empty Gradle home
 ([ADR-0084](docs/adr/0084-github-actions-ci-on-hosted-runners.md)).
 
-**Topology** — seven services:
+**Topology** — nine services, two of them only in the compose profile `sso-smoke`:
 
 | Service | Image | Role |
 |---------|-------|------|
@@ -272,16 +274,22 @@ start from an empty Gradle home
 | `homer-runner` | `app/Dockerfile --target homer-runner` | Pull-mode runner instance `e2e-runner` (tag `e2e-external`, concurrency 2) for `ExternalRunnerTest`; `network_mode: "service:homer-backend"` because homer-runner refuses plain `http://` except to loopback, and the stack has no TLS |
 | `homer-runner-crash` | `app/Dockerfile --target homer-runner` | Instance `e2e-crash-runner` (tag `e2e-crash`) that the crash test kills; same shared network namespace, `init: true` because the kernel does not deliver `SIGKILL` from inside a PID namespace to its PID 1 (the image `exec`s java), `restart: "no"` so it stays dead |
 | `homer-runner-affinity-a`, `homer-runner-affinity-b` | `app/Dockerfile --target homer-runner` | Two named instances of the `e2e-affinity` domain (instances `affinity-a` and `affinity-b`, tag `e2e-affinity`, concurrency 1 each) for `RunnerAffinityTest`; same shared network namespace, and distinct names because one live instance of a domain holds a name |
+| `homer-backend-oidc` (profile `sso-smoke`) | `app/Dockerfile --target runner` | The console SSO smoke's backend, config from `app/e2e/fixtures/config-oidc/` (bearer `e2e` token plus `oidc`); healthy only once its login route answers `302`, i.e. after IdP discovery succeeded |
+| `mock-oidc` (profile `sso-smoke`) | `ghcr.io/navikt/mock-oauth2-server` (pinned by digest) | Mock OIDC IdP with interactive login on port 18090; `network_mode: "service:homer-backend-oidc"`, so the browser and Homer reach it at the same issuer URL |
 
 **Volumes** — `e2e-agents` is a *named volume* (not a bind mount) because the
 agent CRUD tests write to `/app/agents` at runtime: a `:ro` bind would make
 those writes 500 and a `:rw` bind would dirty the checkout. `e2e-workspace`
-holds the SQLite database, run workspaces, and logs. `down -v` drops both —
-every run starts pristine.
+holds the SQLite database, run workspaces, and logs; `e2e-oidc-workspace` is
+the same for `homer-backend-oidc`. `down -v` drops all three — every run starts
+pristine.
 
 **Ports** — the backend is published on loopback only,
 `127.0.0.1:18080 → 8080` (override with `E2E_BACKEND_PORT`), so it never
-clashes with a dev server on 8080.
+clashes with a dev server on 8080. The `sso-smoke` profile adds
+`127.0.0.1:18081 → 8080` (`homer-backend-oidc`) and `127.0.0.1:18090 → 18090`
+(`mock-oidc`, through the backend's namespace); both are fixed, because the
+smoke config's issuer and redirect URI name them.
 
 **Logs** — `docker logs homer-e2e-backend` shows the application log; Homer
 also writes it, with the access log, into the workspace volume:
