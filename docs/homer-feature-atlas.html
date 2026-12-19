@@ -3623,7 +3623,10 @@ HOMER_LOG_DIR=/app/workspace</code></pre>
             instance. Sign-in itself is on only with
             <code>CONSOLE_AUTH_ENABLED=true</code>. An optional allowlist pins which backends may
             be entered at all (and the CSP <code>connect-src</code> with it). Opening a page without a session
-            prompts you to sign in (no &ldquo;session expired&rdquo; wording) and returns you to that page afterwards.</p>
+            prompts you to sign in (no &ldquo;session expired&rdquo; wording) and returns you to that page afterwards.
+            An instance whose backend offers an OIDC provider shows its own SSO button on the login screen
+            (labelled by the backend); clicking it saves the instance in cookie mode and starts the backend&rsquo;s
+            OIDC sign-in, returning to the console&rsquo;s login page.</p>
           <pre><code>Login → "Change" → add instance
 CONSOLE_AUTH_ENABLED=true     # sign-in on (default false)
 CONSOLE_ALLOW_BEARER=true     # also offer Token sign-in (default false: cookie-only)

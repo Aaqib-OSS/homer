@@ -38,7 +38,7 @@ vi.mock('@/lib/config/app-config', () => ({
 
 import { useAuth } from './auth-context';
 import { notifyAuthExpired } from './auth-expired-bus';
-import { LoginOutcomeProbe, StatusProbe, renderWithProvider } from './auth-test-utils';
+import { LoginOutcomeProbe, SsoProbe, StatusProbe, renderWithProvider } from './auth-test-utils';
 import {
   getActiveInstance,
   resetInstancesStoreForTests,
@@ -420,5 +420,53 @@ describe('AuthProvider (cookie mode)', () => {
     expect(screen.getByTestId('username')).toHaveTextContent('bob');
     expect(screen.getByTestId('role')).toHaveTextContent('');
     expect(screen.getByTestId('grant-count')).toHaveTextContent('1');
+  });
+
+  function ssoCapture() {
+    let outcome: string | undefined;
+    renderWithProvider(
+      <SsoProbe
+        onResult={(r) => {
+          outcome = r;
+        }}
+      />,
+    );
+    return async () => {
+      await act(async () => {
+        screen.getByText('do-complete-sso').click();
+      });
+      return outcome;
+    };
+  }
+
+  it('completeSso probes /auth/me once, seeds the cache, and lands authed', async () => {
+    getAuthMe.mockRejectedValue(new Error('401'));
+    const complete = ssoCapture();
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('anon'));
+
+    getAuthMe.mockReset();
+    getAuthMe.mockResolvedValue({ username: 'alice', role: 'admin', grants: [] });
+
+    expect(await complete()).toBe('ok');
+    expect(getAuthMe).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status')).toHaveTextContent('authed');
+    expect(screen.getByTestId('username')).toHaveTextContent('alice');
+  });
+
+  it.each([
+    ['invalid-credentials', () => new HomerApiError('Unauthorized', { status: 401 })],
+    ['error', () => new HomerApiError('Server Error', { status: 500 })],
+    ['error', () => new Error('Failed to fetch')],
+  ])('completeSso reports %s without retrying when /auth/me fails', async (expected, failure) => {
+    getAuthMe.mockRejectedValue(new Error('401'));
+    const complete = ssoCapture();
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('anon'));
+
+    getAuthMe.mockReset();
+    getAuthMe.mockRejectedValue(failure());
+
+    expect(await complete()).toBe(expected);
+    expect(getAuthMe).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('status')).toHaveTextContent('anon');
   });
 });

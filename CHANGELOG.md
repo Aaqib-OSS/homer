@@ -11,6 +11,7 @@
 
 ### Console
 
+- **Added: Sign in with SSO** — The login screen offers single sign-on for instances configured with an OIDC provider.
 - **Security: the console image moves to Node.js 24.24.0** — The image's Node.js runtime and its Alpine 3.25 base pick up the fixes for their known advisories.
 - **Changed: large workflow graphs stay readable** — Exit nodes are drawn next to each source, untaken routes are dimmed on run graphs, and the graph can be zoomed. See [ADR-0073](docs/adr/0073-langgraph-topology-is-structured-data.md).
 - **Fixed: workflow graph edges cut off at the canvas edge** — The SVG viewBox now covers every node, edge, label and self-loop.

@@ -656,9 +656,10 @@ export interface LoginRequest {
   password: string;
 }
 
-export interface LoginResponse {
-  username: string;
-}
+export interface LoginResponse { username: string }
+
+// Auth-method discovery — mirrors AuthMethodsResponse in app/SERVER.md.
+export interface AuthMethodsResponse { password: boolean; oidc: { label: string } | null }
 
 export type Action = 'run' | 'read' | 'control' | 'edit' | 'debug';
 export type Role = 'admin' | null;

@@ -45,6 +45,20 @@ export function LoginOutcomeProbe({
   );
 }
 
+/**
+ * A probe whose completeSso() outcome the test reads back, for the OIDC return cases.
+ */
+export function SsoProbe({ onResult }: { onResult: (outcome: string) => void }) {
+  const { status, user, completeSso } = useAuth();
+  return (
+    <div>
+      <div data-testid="status">{status}</div>
+      <div data-testid="username">{user?.username ?? ''}</div>
+      <button onClick={() => void completeSso().then(onResult)}>do-complete-sso</button>
+    </div>
+  );
+}
+
 export function renderWithProvider(probe: React.ReactElement = <StatusProbe />) {
   return renderWithProviders(probe, { auth: true });
 }
