@@ -107,7 +107,9 @@ lib/api/sse.ts  (invalidates cache)   components read via hooks
 ```
 
 - **One API client** — `homerApi` (singleton from `lib/api/client.ts`).
-  Every backend call goes through it. Centralizes: base URL, auth-header
+  Every backend call goes through it, except `getAuthMethods`
+  (`lib/api/auth-methods.ts`), a standalone pre-instance discovery
+  call. Centralizes: base URL, auth-header
   injection, timeout, error wrapping in `HomerApiError`. Base URL, auth
   mode, and bearer token are **not** frozen at construction — they come
   from the active instance (`lib/instances/store`) per request, so
