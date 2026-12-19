@@ -605,8 +605,6 @@ function agentFilePath(agentName: string, path: string): string {
 }
 
 export const homerApi = new HomerApiClient();
-
-
 export { HomerApiError };
 export {
   AUTH_METHODS_TIMEOUT_MS,

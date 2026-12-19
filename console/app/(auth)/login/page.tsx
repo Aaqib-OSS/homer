@@ -39,13 +39,9 @@ function normalizeMode(raw: string | null | undefined): InstanceMode | null {
 function initialMode(
   allowBearer: boolean,
   raw: string | null | undefined,
-  active: Instance | undefined,
+  saved: InstanceMode | undefined,
 ): InstanceMode {
-  return allowBearer ? (normalizeMode(raw) ?? active?.mode ?? 'bearer') : 'cookie';
-}
-
-function searchParam(searchParams: SearchParams, name: string): string | null {
-  return searchParams?.get(name) ?? null;
+  return allowBearer ? (normalizeMode(raw) ?? saved ?? 'bearer') : 'cookie';
 }
 
 // The backend's default `server.loginRateLimit.refillPeriod` (ADR-0011); a cross-origin 429's
@@ -320,20 +316,23 @@ interface LoginAttempt {
 
 // The form's submit handler with its error and in-flight state: checks the
 // endpoint, activates its instance, then logs in.
-function useLoginSubmit(
-  store: InstancesStore,
-  {
-    attempt,
-    returnPath,
-    revealEndpoint,
-    startCooldown,
-  }: {
-    attempt: LoginAttempt;
-    returnPath: string | null;
-    revealEndpoint: () => void;
-    startCooldown: () => void;
-  },
-) {
+function useLoginSubmit({
+  store,
+  attempt,
+  passwordHidden,
+  returnPath,
+  revealEndpoint,
+  startCooldown,
+}: {
+  store: InstancesStore;
+  attempt: LoginAttempt;
+  // True while discovery hid the password section: no submit button is
+  // rendered, so an implicit submit must not POST empty credentials.
+  passwordHidden: boolean;
+  returnPath: string | null;
+  revealEndpoint: () => void;
+  startCooldown: () => void;
+}) {
   const { login } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -344,6 +343,7 @@ function useLoginSubmit(
   const handleSubmit: NonNullable<ComponentProps<'form'>['onSubmit']> = async (e) => {
     e.preventDefault();
     setError('');
+    if (passwordHidden) return;
 
     const checked = checkEndpoint(attempt.endpoint, allowedOrigins, attempt.blocked);
     if ('error' in checked) {
@@ -414,29 +414,33 @@ function useSsoFlow({
 function LoginForm() {
   const store = useInstances();
   const searchParams = useSearchParams();
-  const expired = searchParam(searchParams, 'expired') === '1';
-  const nextParam = searchParam(searchParams, 'next');
+  const expired = searchParams?.get('expired') === '1';
+  const nextParam = searchParams?.get('next') ?? null;
 
   // Off: ignore any bearer request and never offer the toggle (ADR-0011).
   const allowBearer = appConfig.auth.allowBearer;
   const active = store.instances.find((i) => i.id === store.activeInstanceId);
-  const endpointParam = searchParam(searchParams, 'endpoint');
+  const endpointParam = searchParams?.get('endpoint') ?? null;
   const endpointField = useEndpointField(store.instances, endpointParam, active);
   const [mode, setMode] = useState<InstanceMode>(
-    initialMode(allowBearer, searchParam(searchParams, 'mode'), active),
+    initialMode(allowBearer, searchParams?.get('mode'), active?.mode),
   );
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [cooldown, setCooldown] = useCooldown();
-  const { error, isLoading, handleSubmit } = useLoginSubmit(store, {
+  const bearerMode = mode === 'bearer';
+  const { ssoBaseUrl, methods, ssoError } = useSsoFlow({ endpointField, instances: store.instances, searchParams });
+  // Discovery reported no password login: the credential fields and the submit
+  // button are gone, so the form must not submit either.
+  const passwordLoginHidden = !bearerMode && methods?.password === false;
+  const { error, isLoading, handleSubmit } = useLoginSubmit({
+    store,
     attempt: { endpoint: endpointField.endpoint, blocked: endpointField.blocked, mode, username, password },
+    passwordHidden: passwordLoginHidden,
     returnPath: nextParam,
     revealEndpoint: endpointField.reveal,
     startCooldown: () => setCooldown(LOGIN_REFILL_PERIOD_SECONDS),
   });
-  const bearerMode = mode === 'bearer';
-  const { ssoBaseUrl, methods, ssoError } = useSsoFlow({ endpointField, instances: store.instances, searchParams });
-  const passwordLoginHidden = !bearerMode && methods?.password === false;
   const fields = { bearerMode, username, password, onUsernameChange: setUsername, onPasswordChange: setPassword };
   const submit = { isLoading, cooldown, blocked: endpointField.blocked };
 

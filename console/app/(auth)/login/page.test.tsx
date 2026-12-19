@@ -628,6 +628,21 @@ describe('LoginPage', () => {
     expect(screen.queryByRole('button', { name: /^login$/i })).not.toBeInTheDocument();
   });
 
+  it('does not submit when the password section is hidden, even on an implicit submit', async () => {
+    getAuthMethods.mockResolvedValue({ password: false, oidc: { label: 'Sign in with SSO' } });
+    renderPage();
+
+    expect(await screen.findByRole('button', { name: 'Sign in with SSO' })).toBeInTheDocument();
+    // No submit button is rendered, but the endpoint field still sits in the
+    // form: an implicit submit (Enter) must not POST empty credentials.
+    const form = document.querySelector('form');
+    expect(form).not.toBeNull();
+    fireEvent.submit(form as HTMLFormElement);
+
+    expect(upsertInstance).not.toHaveBeenCalled();
+    expect(login).not.toHaveBeenCalled();
+  });
+
   it('keeps the token form in bearer mode even when OIDC disables password', async () => {
     appConfigMock.auth.allowBearer = true;
     searchParamsMock.mockReturnValue(new URLSearchParams('mode=bearer'));
@@ -795,6 +810,70 @@ describe('LoginPage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('does not discover auth methods for an untrusted endpoint until trust is confirmed', async () => {
+    searchParamsMock.mockReturnValue(new URLSearchParams('endpoint=https://attacker.example'));
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Attacker SSO' } });
+    const user = userEvent.setup();
+    renderPage();
+
+    // The discovery call is unauthenticated and the endpoint is attacker-supplied:
+    // nothing may go out before the operator confirms trust (CWE-918).
+    await act(async () => {});
+    expect(getAuthMethods).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /trust this endpoint/i }));
+
+    await waitFor(() =>
+      expect(getAuthMethods).toHaveBeenCalledWith('https://attacker.example', expect.any(AbortSignal)),
+    );
+  });
+
+  it('does not discover auth methods for an endpoint outside the allowed origins', async () => {
+    appConfigMock.api.allowedOrigins = ['http://localhost:8080'];
+    searchParamsMock.mockReturnValue(new URLSearchParams('endpoint=https://off-allowlist.example'));
+    getAuthMethods.mockResolvedValue({ password: true, oidc: { label: 'Off-list SSO' } });
+    renderPage();
+
+    await act(async () => {});
+    expect(getAuthMethods).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /sso/i })).not.toBeInTheDocument();
+  });
+
+  it('ignores a late discovery response for a superseded endpoint', async () => {
+    setTwoInstances();
+    let resolveDefault: (methods: unknown) => void = () => {};
+    getAuthMethods.mockImplementation((url: string) => {
+      if (url === 'http://localhost:8080') {
+        return new Promise((resolve) => {
+          resolveDefault = resolve;
+        });
+      }
+      return Promise.resolve({ password: true, oidc: { label: 'Other SSO' } });
+    });
+    renderPage();
+
+    // Discovery for the seeded endpoint is in flight and never answers…
+    await waitFor(() =>
+      expect(getAuthMethods).toHaveBeenCalledWith('http://localhost:8080', expect.any(AbortSignal)),
+    );
+
+    // …the operator switches endpoints before it arrives…
+    fireEvent.click(screen.getByRole('button', { name: /change instance endpoint/i }));
+    fireEvent.change(screen.getByLabelText(/instance endpoint/i), {
+      target: { value: 'http://other.example' },
+    });
+
+    // …and the stale answer lands: it must not render the old endpoint's button.
+    await act(async () => {
+      resolveDefault({ password: true, oidc: { label: 'Default SSO' } });
+    });
+    expect(screen.queryByRole('button', { name: 'Default SSO' })).not.toBeInTheDocument();
+
+    // The new endpoint's own discovery still lands.
+    expect(await screen.findByRole('button', { name: 'Other SSO' })).toBeInTheDocument();
   });
 
   it('shows the SSO button again for the active instance after a 401 expiry', async () => {

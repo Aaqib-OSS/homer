@@ -106,7 +106,6 @@ describe('loginHref', () => {
   });
 });
 
-
 describe('ssoReturnUrl', () => {
   it('puts the endpoint and next on the console login URL, encoded', () => {
     expect(ssoReturnUrl('http://console.test', 'http://homer.test', '/processes/1')).toBe(

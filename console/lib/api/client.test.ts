@@ -1202,7 +1202,6 @@ describe('HomerApiClient — artifact view cap', () => {
   });
 });
 
-
 describe('getAuthMethods', () => {
   const originalFetch = globalThis.fetch;
   const fetchMock = () => globalThis.fetch as ReturnType<typeof vi.fn>;
@@ -1258,8 +1257,8 @@ describe('getAuthMethods', () => {
   });
 
   it.each([
-    ['a 5xx response', () => jsonResponse({ error: 'boom' }, 500)],
-    ['a 404 response', () => jsonResponse({ error: 'missing' }, 404)],
+    ['a 5xx response', () => jsonResponse({ password: true, oidc: null }, 500)],
+    ['a 404 response', () => jsonResponse({ password: true, oidc: null }, 404)],
     ['a network failure', () => Promise.reject(new Error('network down'))],
     ['malformed JSON', () => jsonResponse('{not json')],
   ])('returns null on %s', async (_label, answer) => {
@@ -1287,7 +1286,10 @@ describe('getAuthMethods', () => {
   });
 
   it('returns null when the body exceeds the byte cap even if the JSON shape is valid', async () => {
-    const body = JSON.stringify({ password: true, oidc: { label: 'SSO' }, padding: 'a'.repeat(MAX_AUTH_METHODS_BYTES) });
+    // Padded past the cap with trailing whitespace, so the capped text still
+    // parses: only the truncation guard can fail this body.
+    const body =
+      JSON.stringify({ password: true, oidc: { label: 'SSO' } }) + ' '.repeat(MAX_AUTH_METHODS_BYTES + 1);
     fetchMock().mockResolvedValue(jsonResponse(body));
 
     await expect(getAuthMethods('http://homer.test')).resolves.toBeNull();
