@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Runs the `homer_langgraph inspect` subprocess for one LangGraph command; the port
@@ -54,6 +56,7 @@ class LangGraphInspectService(
     private val timeout: Duration = 15.seconds,
     maxConcurrentInspects: Int = 4,
     private val maxQueueWait: Duration = 5.seconds,
+    private val requestBudget: Duration = 30.seconds,
 ) {
     // Bounds the interpreters across requests, with a bounded wait; independent of
     // LangGraphRunStatusService's budget. See ADR-0027, ADR-0047 rules 4–5.
@@ -74,37 +77,55 @@ class LangGraphInspectService(
             return commands.map { LangGraphGraphInfo(label = it.label, module = it.module, error = BUSY_MESSAGE) }
         }
         return try {
-            commands.map { cmd ->
-                when (val result = runner.run(cmd.python, cmd.module, agent.env, timeout)) {
-                    is GraphInspectResult.Ok -> {
-                        graphInfo(cmd, result.json)
-                    }
-
-                    is GraphInspectResult.Err -> {
-                        LangGraphGraphInfo(label = cmd.label, module = cmd.module, error = result.message)
-                    }
-                }
-            }
+            val budgetStart = TimeSource.Monotonic.markNow()
+            commands.map { cmd -> inspectCommand(cmd, agent.env, budgetStart) }
         } finally {
             inspectSlots.release()
         }
     }
 
+    // The remaining budget rides the subprocess timeout, whose wait is one blocking waitFor,
+    // so a coroutine timeout would not stop it. See ADR-0027, ADR-0073.
+    private suspend fun inspectCommand(
+        cmd: Command.LangGraph,
+        env: Map<String, String>,
+        budgetStart: TimeMark,
+    ): LangGraphGraphInfo {
+        val remaining = requestBudget - budgetStart.elapsedNow()
+        if (remaining <= Duration.ZERO) return failed(cmd, BUDGET_MESSAGE)
+        return when (val result = runner.run(cmd.python, cmd.module, env, minOf(timeout, remaining))) {
+            is GraphInspectResult.Ok -> {
+                graphInfo(cmd, result.json)
+            }
+
+            is GraphInspectResult.Err -> {
+                failed(cmd, result.message)
+            }
+        }
+    }
+
+    private fun failed(
+        cmd: Command.LangGraph,
+        message: String,
+    ): LangGraphGraphInfo = LangGraphGraphInfo(label = cmd.label, module = cmd.module, error = message)
+
     private fun graphInfo(
         cmd: Command.LangGraph,
         raw: String,
     ): LangGraphGraphInfo {
-        fun failed(message: String) = LangGraphGraphInfo(label = cmd.label, module = cmd.module, error = message)
         val output =
             runCatching { json.decodeFromString<InspectOutput>(raw) }
-                .getOrElse { return failed("unparseable inspect output: ${it.message}") }
-        val topology = output.topology ?: return failed("inspect output has no graph topology")
-        LangGraphTopologyLimits.violation(topology)?.let { return failed(it) }
+                .getOrElse { return failed(cmd, "unparseable inspect output: ${it.message}") }
+        val topology = output.topology ?: return failed(cmd, "inspect output has no graph topology")
+        LangGraphTopologyLimits.violation(topology)?.let { return failed(cmd, it) }
         return LangGraphGraphInfo(label = cmd.label, module = cmd.module, topology = topology, mermaid = output.mermaid)
     }
 
     companion object {
         /** Reported per command when no inspect slot came free in time; retrying is safe. */
         const val BUSY_MESSAGE = "graph inspection is busy (too many concurrent requests) — retry"
+
+        /** Reported per command the request budget did not reach; retrying is safe. */
+        const val BUDGET_MESSAGE = "graph inspection budget exceeded — retry"
     }
 }
