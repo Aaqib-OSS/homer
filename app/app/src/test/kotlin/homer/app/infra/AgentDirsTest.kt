@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.invariantSeparatorsPathString
@@ -729,5 +730,37 @@ class AgentDirsTest {
         assertFalse("crowd/b" in found, "a/ spent the whole budget before b/")
         assertEquals(1, warnings.size, "the agent past the cap was dropped silently")
         assertTrue("[crowd]" in warnings.single(), warnings.single())
+    }
+
+    @Test
+    fun `definition-like names are case and trailing dot or space variants of the canonical names`() {
+        for (leaf in listOf("agent.yaml", "agent.json", "Agent.yaml", "AGENT.JSON", "agent.yaml.", "agent.yaml ", "agent.json..")) {
+            assertTrue(AgentDirs.isDefinitionLikeName(leaf), "'$leaf' is definition-like")
+        }
+        for (leaf in listOf("agent.yml", "Agent.yaml.bak", "xagent.yaml", "", "agent.yam")) {
+            assertFalse(AgentDirs.isDefinitionLikeName(leaf), "'$leaf' is not definition-like")
+        }
+    }
+
+    @Test
+    fun `only non-canonical definition-like names are refused`() {
+        for (leaf in listOf("Agent.yaml", "AGENT.JSON", "agent.yaml.", "agent.yaml ", "agent.json..")) {
+            assertTrue(AgentDirs.isNonCanonicalDefinitionName(leaf), "'$leaf' must be refused")
+        }
+        for (leaf in listOf("agent.yaml", "agent.json", "agent.yml", "Agent.yaml.bak", "xagent.yaml")) {
+            assertFalse(AgentDirs.isNonCanonicalDefinitionName(leaf), "'$leaf' must not be refused")
+        }
+    }
+
+    @Test
+    fun `the definition-like rule ignores the default locale`() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr"))
+            assertTrue(AgentDirs.isDefinitionLikeName("AGENT.YAML"))
+            assertTrue(AgentDirs.isNonCanonicalDefinitionName("AGENT.YAML"))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }
