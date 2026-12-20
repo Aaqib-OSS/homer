@@ -25,6 +25,12 @@ internal sealed interface DerivedTargetCheck {
     data object NotOptedIn : DerivedTargetCheck
 }
 
+/** The target's secret snapshot captured at registration: envNames (v16) and paramNames (v17). ADR-0052. */
+internal data class RegistrationSecretSnapshot(
+    val envNames: Set<String> = emptySet(),
+    val paramNames: Set<String>? = null,
+)
+
 /**
  * The start paths a server derives the parent for: the re-check of a claimed record's target, the origin
  * inputs a fire inherits (ADR-0101), the flow-root gate on the owner (CWE-200, ADR-0058) and the start
@@ -74,10 +80,18 @@ internal class DerivedRunStarter(
         params: Map<String, String>,
         payloadParam: String,
         payload: suspend () -> String,
-        secretInputKeys: Set<String>,
+        secretSnapshot: RegistrationSecretSnapshot,
         source: String,
         label: String,
     ): Int {
+        // Translate the paramName snapshot through the target's current definition and add it to
+        // the literal envName snapshot, never replacing it. ADR-0052 (CWE-200).
+        val repointedSecretEnvNames =
+            agent.effectiveInputs
+                .orEmpty()
+                .filter { it.paramName in secretSnapshot.paramNames.orEmpty() }
+                .map { it.envName }
+                .toSet()
         // With `inheritInputs`, the origin run's stored inputs ride under the params, so a resumed
         // segment keeps its lock-key subject and fromInputs tags. See ADR-0101.
         val inherited = inheritedOriginInputs(origin, agent, label, logger)
@@ -101,7 +115,7 @@ internal class DerivedRunStarter(
                     ) + reservedControlParams(inputParams)
                 },
             ),
-            extraSecretInputKeys = secretInputKeys + inherited.secretInputKeys,
+            extraSecretInputKeys = secretSnapshot.envNames + inherited.secretInputKeys + repointedSecretEnvNames,
             // The origin asked for this start: while it is `WORKING` the start is admitted and
             // skips the maintenance queue. ADR-0092.
             serverDerivedParent = true,

@@ -1125,6 +1125,79 @@ class DispatchServiceTest {
             }
         }
 
+    // The input was secret at registration and now maps a non-secret envName; the paramName
+    // snapshot keeps the new envName secret beside the literal envName snapshot. ADR-0052, CWE-200.
+    @Test
+    fun `a re-pointed secret paramName stays in the fired run's secret keys`() =
+        runTest {
+            val agent = mockk<Agent>(relaxed = true)
+            every { agent.dispatch } returns AgentDispatchConfig(enabled = true)
+            every { agent.effectiveInputs } returns
+                listOf(
+                    Param(paramName = "token", envName = "OTHER", src = ParamSource.QUERY, type = ParamType.ANY),
+                    Param(paramName = "plain", envName = "PLAIN", src = ParamSource.QUERY, type = ParamType.ANY),
+                )
+            every { agents.agents } returns mapOf("h" to agent)
+            coEvery { repo.findByQuestionId("q1") } returns
+                Dispatch(
+                    5,
+                    "q1",
+                    DispatchStatus.PENDING,
+                    "h",
+                    "reply",
+                    mapOf("token" to "tok-value", "plain" to "plain-value"),
+                    7,
+                    "asker",
+                    null,
+                    1,
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = setOf("token"),
+                )
+            coEvery { repo.claim(5) } returns true
+            val secretKeys = slot<Set<String>>()
+            coEvery {
+                runStarter.start(any(), extraAttributes = any(), extraSecretInputKeys = capture(secretKeys), serverDerivedParent = any())
+            } returns 99
+
+            service().fire(questionId = "q1", answer = "us-east")
+
+            assertEquals(setOf("API_TOKEN", "OTHER"), secretKeys.captured)
+        }
+
+    @Test
+    fun `a null paramName snapshot on a dispatch fire keeps the envName snapshot only`() =
+        runTest {
+            val agent = mockk<Agent>(relaxed = true)
+            every { agent.dispatch } returns AgentDispatchConfig(enabled = true)
+            every { agent.effectiveInputs } returns
+                listOf(Param(paramName = "token", envName = "OTHER", src = ParamSource.QUERY, type = ParamType.ANY))
+            every { agents.agents } returns mapOf("h" to agent)
+            coEvery { repo.findByQuestionId("q1") } returns
+                Dispatch(
+                    5,
+                    "q1",
+                    DispatchStatus.PENDING,
+                    "h",
+                    "reply",
+                    mapOf("token" to "tok-value"),
+                    7,
+                    "asker",
+                    null,
+                    1,
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = null,
+                )
+            coEvery { repo.claim(5) } returns true
+            val secretKeys = slot<Set<String>>()
+            coEvery {
+                runStarter.start(any(), extraAttributes = any(), extraSecretInputKeys = capture(secretKeys), serverDerivedParent = any())
+            } returns 99
+
+            service().fire(questionId = "q1", answer = "us-east")
+
+            assertEquals(setOf("API_TOKEN"), secretKeys.captured)
+        }
+
     // ── grouped ask-and-dispatch (ADR-0109) ──────────────────────────────────────────
 
     /** A PENDING GROUP row as [DispatchRepository.findByQuestionId] resolves one of its members. */
