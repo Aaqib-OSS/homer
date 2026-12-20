@@ -388,6 +388,7 @@ class ContinuationFireServiceTest {
                     secretParamNames = setOf("token"),
                 ),
             )
+            coVerify(exactly = 2) { repo.markDispatched(5, 99, 1000L) }
             assertEquals(setOf("API_TOKEN", "OTHER"), secretKeys.captured)
         }
 
@@ -449,6 +450,7 @@ class ContinuationFireServiceTest {
                     secretParamNames = setOf("token"),
                 ),
             )
+            coVerify(exactly = 2) { repo.markDispatched(5, 99, 1000L) }
 
             val joinServed = redactInputParams(resolved.orEmpty(), target, target.secretEnvNames + secretKeys.captured)
             assertEquals("***", joinServed.getValue("OTHER"))
