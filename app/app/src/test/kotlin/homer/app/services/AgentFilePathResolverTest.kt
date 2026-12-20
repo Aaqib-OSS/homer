@@ -78,6 +78,30 @@ class AgentFilePathResolverTest {
     }
 
     @Test
+    fun `CWE-178 a case-variant definition name is refused before any disk touch`() {
+        for (rel in listOf("Agent.yaml", "AGENT.JSON", "sub/Agent.yaml")) {
+            val bad = assertIs<FileOpResult.BadRequest>(error(rel))
+            assertEquals("Definition file name must be exactly agent.yaml or agent.json: $rel", bad.msg)
+        }
+        assertFalse(Files.exists(root.resolve("my_agent/sub")), "a refused definition must create nothing")
+    }
+
+    @Test
+    fun `CWE-41 a definition name with a trailing dot or space is refused`() {
+        for (rel in listOf("agent.yaml.", "agent.yaml ", "agent.json..")) {
+            val bad = assertIs<FileOpResult.BadRequest>(error(rel))
+            assertEquals("Definition file name must be exactly agent.yaml or agent.json: $rel", bad.msg)
+        }
+    }
+
+    @Test
+    fun `canonical definition names still resolve`() {
+        for (rel in listOf("agent.yaml", "agent.json", "./agent.yaml", "sub/agent.yaml")) {
+            assertIs<ResolveOk>(resolver.resolveSafe(name, rel), "'$rel' must resolve")
+        }
+    }
+
+    @Test
     fun `definition-name predicates match after normalization`() {
         assertTrue(isAgentDef("./agent.yaml"))
         assertTrue(isAgentDef("x/../agent.json"))

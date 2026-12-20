@@ -89,8 +89,7 @@ describe('generateAgentCurlCommand', () => {
   });
 
   it('always emits the auth placeholder header regardless of auth mode', () => {
-    // No auth token is ever passed in (formerly the cookie-mode path where
-    // getAuthToken() returned null and the header was dropped entirely).
+    // No auth token is ever passed in.
     const cmd = generateAgentCurlCommand('foo', { queryParams: { id: '42' } });
     expect(cmd).toContain('-H "Authorization: Bearer $HOMER_AUTH_TOKEN"');
   });

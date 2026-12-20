@@ -474,6 +474,7 @@ describe('useProcessLogStream', () => {
     openStreamMock.mockReset();
     cancelAnimationFrameMock.mockClear();
     frames.clear();
+    activeInstance.id = 'a';
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       frames.set(++lastFrameId, cb);
       return lastFrameId;
@@ -661,6 +662,24 @@ describe('useProcessLogStream', () => {
     render(<Harness enabled onState={() => {}} />);
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes/1/logs?cmd=0&stream=out');
+  });
+
+  it('closes its stream and re-subscribes when the active instance changes', () => {
+    const closes: ReturnType<typeof vi.fn>[] = [];
+    openStreamMock.mockImplementation(() => {
+      const close = vi.fn();
+      closes.push(close);
+      return { close, reconnect: () => {} };
+    });
+    const onState = () => {};
+    const { rerender } = render(<Harness enabled onState={onState} />);
+    expect(openStreamMock).toHaveBeenCalledTimes(1);
+
+    activeInstance.id = 'b';
+    rerender(<Harness enabled onState={onState} />);
+
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+    expect(openStreamMock).toHaveBeenCalledTimes(2);
   });
 });
 

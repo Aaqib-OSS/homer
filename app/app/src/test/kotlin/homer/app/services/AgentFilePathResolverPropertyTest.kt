@@ -5,6 +5,7 @@ import homer.app.fixtures.TestFixtures
 import homer.app.infra.AgentDirs
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.bind
+import io.kotest.property.arbitrary.boolean
 import io.kotest.property.arbitrary.element
 import io.kotest.property.arbitrary.int
 import io.kotest.property.arbitrary.list
@@ -126,6 +127,35 @@ class AgentFilePathResolverPropertyTest {
         runTest {
             checkAll(50, overDeep) { rel ->
                 assertIs<ResolveError>(resolver.resolveSafe(name, rel))
+            }
+        }
+    }
+
+    /** A case-randomised definition name with 0–3 trailing dots/spaces, optionally under `sub/`. */
+    private val definitionSpellings: Arb<Pair<String, Boolean>> =
+        Arb.bind(
+            Arb.element("agent.yaml", "agent.json"),
+            Arb.list(Arb.boolean(), 10..10),
+            Arb.list(Arb.element('.', ' '), 0..3),
+            Arb.element("", "sub/"),
+        ) { base, upper, trailing, prefix ->
+            val leaf =
+                base.mapIndexed { i, c -> if (upper[i]) c.uppercaseChar() else c }.joinToString("") +
+                    trailing.joinToString("")
+            (prefix + leaf) to (leaf == "agent.yaml" || leaf == "agent.json")
+        }
+
+    @Test
+    fun `every non-canonical spelling of a definition name is refused`() {
+        runTest {
+            checkAll(200, definitionSpellings) { (rel, canonical) ->
+                val resolved = resolver.resolveSafe(name, rel)
+                if (canonical) {
+                    assertIs<ResolveOk>(resolved, "'$rel' must resolve")
+                } else {
+                    val error = assertIs<ResolveError>(resolved, "'$rel' must be refused")
+                    assertIs<AgentFilesService.FileOpResult.BadRequest>(error.result, "'$rel' must be a bad request")
+                }
             }
         }
     }

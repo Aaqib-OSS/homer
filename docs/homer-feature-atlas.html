@@ -680,6 +680,8 @@ curl "http://localhost:8080/api/v1/artifacts?processId=1&amp;path=report.txt"</c
             Names stay one flat namespace and a parent's file API and remote upload cannot reach a nested agent.
             The file API refuses to write a definition discovery would never load — one deeper than the walk's
             depth cap, or under a hidden directory — so it cannot leave a subtree it then answers <code>404</code> for.
+            A non-canonical definition file name — a case variant, or a trailing dot or space, of <code>agent.yaml</code>
+            or <code>agent.json</code> — is refused with <code>400</code>.
             The <code>name</code> field must match <code>^[a-zA-Z0-9_-]+$</code>.
             An optional <code>group</code> labels the agent for the console: at most 64 characters, non-blank and
             free of control characters, and returned by <code>GET /api/v1/agents</code> and by every process response

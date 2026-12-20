@@ -609,6 +609,28 @@ describe('HomerApiClient — auth headers and error mapping', () => {
     expect(sentCredentials()).toBe('include');
   });
 
+  it("authorizationHeaderFor uses the given instance's token and mode, not the active one's", () => {
+    useBearerInstance('tok-b');
+    const cookie = { id: 'a', label: 'A', baseUrl: 'http://a.test', mode: 'cookie' as const };
+    const bearer = { id: 'b', label: 'B', baseUrl: 'http://b.test', mode: 'bearer' as const };
+    const other = { id: 'c', label: 'C', baseUrl: 'http://c.test', mode: 'bearer' as const };
+    expect(homerApi.authorizationHeaderFor(cookie)).toEqual({});
+    expect(homerApi.authorizationHeaderFor(bearer)).toEqual({ Authorization: 'Bearer tok-b' });
+    expect(homerApi.authorizationHeaderFor(other)).toEqual({});
+  });
+
+  it('authorizationHeaderFor stays empty when auth is disabled', () => {
+    useBearerInstance('tok-b');
+    appConfig.auth.enabled = false;
+    try {
+      expect(
+        homerApi.authorizationHeaderFor({ id: 'b', label: 'B', baseUrl: 'http://b.test', mode: 'bearer' }),
+      ).toEqual({});
+    } finally {
+      appConfig.auth.enabled = true;
+    }
+  });
+
   it('maps an aborted request to a timeout error', async () => {
     fetchMock().mockRejectedValue(Object.assign(new Error('aborted'), { name: 'AbortError' }));
     await expect(homerApi.listAgentFiles('a')).rejects.toMatchObject({ message: 'Request timeout', failure: 'timeout' });
@@ -887,15 +909,6 @@ describe('HomerApiClient — session expiry and token gating', () => {
     useBearer();
     await homerApi.getCosts();
     expect(sentHeaders()['Authorization']).toBeUndefined();
-  });
-
-  it('getAuthToken returns the token only in bearer mode', () => {
-    useBearer('tok');
-    expect(homerApi.getAuthToken()).toBe('tok');
-    upsertInstance({ id: 'c', label: 'C', baseUrl: 'http://c.test', mode: 'cookie' });
-    setActiveInstance('c');
-    setActiveToken('stale');
-    expect(homerApi.getAuthToken()).toBeNull();
   });
 });
 

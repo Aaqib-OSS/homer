@@ -4,7 +4,7 @@ import {
   type EventSourceMessage,
 } from '@microsoft/fetch-event-source';
 import { appConfig } from '@/lib/config/app-config';
-import { activeBaseUrl, activeMode } from '@/lib/instances/store';
+import { getActiveInstance, getInstance, type Instance } from '@/lib/instances/store';
 import { CSRF_HEADER, homerApi } from './client';
 import { notifyAuthExpired } from '@/lib/auth/auth-expired-bus';
 
@@ -52,13 +52,20 @@ interface StreamContext {
 }
 
 // SSE GETs are session-authenticated too, so they must carry the CSRF header
-// (ADR-0016); rebuilt per open so a rotated token is current.
-function streamHeaders(lastEventId: string | undefined): Record<string, string> {
+// (ADR-0016); rebuilt per open for the bound instance so a rotated token is current.
+function streamHeaders(instance: Instance, lastEventId: string | undefined): Record<string, string> {
   return {
     [CSRF_HEADER]: '1',
-    ...homerApi.authorizationHeader(),
+    ...homerApi.authorizationHeaderFor(instance),
     ...(lastEventId ? { 'last-event-id': lastEventId } : {}),
   };
+}
+
+// The instance an open stream is bound to, only while that id is still present
+// and active; a switch or removal fails closed (CWE-522, ADR-0047).
+function activeInstanceById(id: string): Instance | undefined {
+  const instance = getInstance(id);
+  return instance && getActiveInstance().id === id ? instance : undefined;
 }
 
 async function handleOpen(res: Response, ctx: StreamContext): Promise<void> {
@@ -122,8 +129,12 @@ function armLifecycle(reconnect: () => void): () => void {
 }
 
 export function openStream(path: string, handlers: SseHandlers): StreamHandle {
-  const url = `${activeBaseUrl()}${path}`;
+  // A stream is bound to the instance it opened on; a switch or removal closes it
+  // instead of sending one instance's URL with another's credentials (CWE-522, ADR-0047).
+  const bound = getActiveInstance();
+  const url = `${bound.baseUrl}${path}`;
   let controller: AbortController | null = null;
+  let unarm: () => void = () => {};
   let state: StreamState = 'open';
   let closed = false;
   let lastOpenAt = 0;
@@ -142,13 +153,17 @@ export function openStream(path: string, handlers: SseHandlers): StreamHandle {
     lastEventId: undefined,
   };
 
+  const close = () => { closed = true; unarm(); controller?.abort(); };
+
   const connect = () => {
+    const instance = activeInstanceById(bound.id);
+    if (!instance) return close();
     controller = new AbortController();
     const { signal } = controller;
     ctx.retry.attempt = 0;
     void fetchEventSource(url, {
-      headers: streamHeaders(ctx.lastEventId),
-      credentials: activeMode() === 'cookie' ? 'include' : undefined,
+      headers: streamHeaders(instance, ctx.lastEventId),
+      credentials: instance.mode === 'cookie' ? 'include' : undefined,
       signal,
       openWhenHidden: true,
       onopen: (res) => handleOpen(res, ctx),
@@ -163,6 +178,7 @@ export function openStream(path: string, handlers: SseHandlers): StreamHandle {
 
   const reconnect = () => {
     if (closed || ctx.fatal || state !== 'dead') return;
+    if (!activeInstanceById(bound.id)) return close();
     if (Date.now() - lastOpenAt < REARM_MIN_INTERVAL_MS) return;
     lastOpenAt = Date.now();
     controller?.abort();
@@ -170,17 +186,10 @@ export function openStream(path: string, handlers: SseHandlers): StreamHandle {
     connect();
   };
 
-  const unarm = armLifecycle(reconnect);
+  unarm = armLifecycle(reconnect);
   lastOpenAt = Date.now();
   handlers.onStateChange?.('open', { reconnectable: true });
   connect();
 
-  return {
-    close: () => {
-      closed = true;
-      unarm();
-      controller?.abort();
-    },
-    reconnect,
-  };
+  return { close, reconnect };
 }

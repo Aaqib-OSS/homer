@@ -5,6 +5,7 @@
 ### Homer
 
 - **Security: a fired dispatch or continuation keeps masked an input that was secret at registration** — An input the target was edited to map to a different, non-secret env name is still redacted on the fired run. See [ADR-0052](docs/adr/0052-redaction-metadata-is-captured-with-the-run.md).
+- **Security: the agent-file API refuses non-canonical definition file names** — A case variant, or a trailing dot or space, of agent.yaml or agent.json is refused, so it cannot create an agent without the create-agent grant.
 
 ## [1.49.0] - 2026-12-20
 
@@ -19,6 +20,7 @@
 
 ### Console
 
+- **Security: live streams never send one instance's token to another** — A log or LLM-event stream opened on one instance is closed when the active instance changes instead of reconnecting with the new instance's credentials.
 - **Added: Sign in with SSO** — The login screen offers single sign-on for instances configured with an OIDC provider.
 - **Security: the console image moves to Node.js 24.24.0** — The image's Node.js runtime and its Alpine 3.25 base pick up the fixes for their known advisories.
 - **Changed: large workflow graphs stay readable** — Exit nodes are drawn next to each source, untaken routes are dimmed on run graphs, and the graph can be zoomed. See [ADR-0073](docs/adr/0073-langgraph-topology-is-structured-data.md).
