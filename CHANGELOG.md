@@ -8,6 +8,7 @@
 - **Fixed: `homer-runner` no longer loses connection slots when sessions close** — About one session in 40 held a slot for good, until every request timed out and runs failed with no reason. See [ADR-0066](docs/adr/0066-external-pull-runners-and-unified-claim-queue.md).
 - **Fixed: empty parent folders left after a workspace purge** — Nested workspace paths now lose their now-empty parent folders up to the workspace root. See [ADR-0048](docs/adr/0048-split-record-retention-from-workspace-purge.md).
 - **Added: OIDC browser login** — New `!<oidc>` auth scheme signs users in with any OpenID Connect provider and maps their group and role claims to Homer roles and grants. See [ADR-0120](docs/adr/0120-oidc-browser-login.md).
+- **Fixed: Kubernetes uploads no longer send one websocket frame per byte** — Workspace, env-file and stdin writes to a pod reach the exec channel as whole buffers again. See [ADR-0103](docs/adr/0103-a-lost-exec-channel-kills-and-fails-without-reattach.md).
 
 ### Console
 
