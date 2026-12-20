@@ -8,7 +8,8 @@ const { fetchEventSourceMock, notifyAuthExpiredMock, authHeaderMock, storeMock }
   return {
     fetchEventSourceMock: vi.fn(),
     notifyAuthExpiredMock: vi.fn(),
-    authHeaderMock: vi.fn<(instance: { id: string }) => { Authorization: string }>(),
+    authHeaderMock:
+      vi.fn<(instance: { id: string; mode: 'cookie' | 'bearer' }) => Record<string, string>>(),
     storeMock: {
       a,
       b,
@@ -31,7 +32,10 @@ vi.mock('@/lib/config/app-config', () => ({
 }));
 
 vi.mock('./client', () => ({
-  homerApi: { authorizationHeaderFor: (instance: { id: string }) => authHeaderMock(instance) },
+  homerApi: {
+    authorizationHeaderFor: (instance: { id: string; mode: 'cookie' | 'bearer' }) =>
+      authHeaderMock(instance),
+  },
   CSRF_HEADER: 'X-Homer-CSRF',
 }));
 
@@ -635,7 +639,7 @@ describe('openStream', () => {
         'http://b.test/api/v1/stream/processes',
       ]);
       for (const call of calls) {
-        if (call.url.startsWith('http://a.test')) {
+        if (call.url.startsWith('http://a.test/')) {
           expect(call.credentials).toBe('include');
           expect(call.headers['Authorization']).toBe('Bearer a-token');
         } else {
@@ -643,6 +647,67 @@ describe('openStream', () => {
           expect(call.headers['Authorization']).toBe('Bearer b-token');
         }
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a reconnect re-reads the bound instance by id, so a cookie-to-bearer rotation re-opens in bearer mode', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      authHeaderMock.mockImplementation((instance: {
+        id: string;
+        mode: 'cookie' | 'bearer';
+      }): Record<string, string> =>
+        instance.mode === 'bearer' ? { Authorization: `Bearer ${instance.id}-rotated` } : {},
+      );
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      const handle = open('/api/v1/stream/processes', { onEvent: () => {} });
+      expect(opts[0].credentials).toBe('include');
+      driveToDead(opts[0]);
+
+      // The login screen can upsert the active id with a flipped mode while the
+      // stream stays open: same id, a different object than the one captured at open.
+      storeMock.instances = [{ ...storeMock.a, mode: 'bearer' }, storeMock.b];
+      vi.setSystemTime(Date.now() + 60_000);
+      handle.reconnect();
+
+      expect(opts[1].credentials).toBeUndefined();
+      expect(opts[1].headers['Authorization']).toBe('Bearer a-rotated');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a reconnect re-reads the bound instance by id, so a bearer-to-cookie rotation re-opens in cookie mode', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      storeMock.activeInstanceId = 'b';
+      authHeaderMock.mockImplementation((instance: {
+        id: string;
+        mode: 'cookie' | 'bearer';
+      }): Record<string, string> =>
+        instance.mode === 'bearer' ? { Authorization: `Bearer ${instance.id}-rotated` } : {},
+      );
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      const handle = open('/api/v1/stream/processes', { onEvent: () => {} });
+      expect(opts[0].credentials).toBeUndefined();
+      driveToDead(opts[0]);
+
+      storeMock.instances = [storeMock.a, { ...storeMock.b, mode: 'cookie' }];
+      vi.setSystemTime(Date.now() + 60_000);
+      handle.reconnect();
+
+      expect(opts[1].credentials).toBe('include');
+      expect(opts[1].headers['Authorization']).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

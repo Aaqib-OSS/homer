@@ -113,7 +113,8 @@ lib/api/sse.ts  (invalidates cache)   components read via hooks
   injection, timeout, error wrapping in `HomerApiError`. Base URL, auth
   mode, and bearer token are **not** frozen at construction — they come
   from the active instance (`lib/instances/store`) per request, so
-  switching it retargets every call.
+  switching it retargets every REST call; a bound SSE stream keeps its
+  opening instance's URL and credentials and closes on a switch instead.
 - **One React Query registry** — `queryKeys` in `lib/api/queries.ts`.
   When invalidating caches from SSE handlers or mutations, reach for
   these keys; don't hard-code strings.
@@ -293,8 +294,9 @@ nonce its own scripts.
 
 - Auth is scoped to the **active instance** (`lib/instances/store`):
   base URL and mode (`cookie` | `bearer`) come from it, not from frozen
-  `appConfig`. `appConfig.auth.enabled` stays the deployment-wide master
-  switch.
+  `appConfig`; a bound SSE stream instead keeps its opening instance's
+  credentials and closes on a switch. `appConfig.auth.enabled` stays the
+  deployment-wide master switch.
 - Bearer tokens live in `localStorage` namespaced per instance
   (`homer_auth_token::{instanceId}`).
 - `AuthProvider` probes the active instance's `/auth/me` on mount in both

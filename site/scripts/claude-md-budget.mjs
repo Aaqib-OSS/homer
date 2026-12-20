@@ -7,7 +7,7 @@ export const CAPS = {
   'app/app/src/main/kotlin/homer/app/runners/CLAUDE.md': 13112,
   'app/app/src/main/kotlin/homer/app/services/persistence/CLAUDE.md': 21483,
   'clients/python/homer_langgraph/CLAUDE.md': 4110,
-  'console/CLAUDE.md': 34607,
+  'console/CLAUDE.md': 34836,
 }
 
 /** Slack a cap may sit above the current size: 5% of the cap, rounded up, at least 1. */

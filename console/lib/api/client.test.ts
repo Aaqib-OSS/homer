@@ -910,15 +910,6 @@ describe('HomerApiClient — session expiry and token gating', () => {
     await homerApi.getCosts();
     expect(sentHeaders()['Authorization']).toBeUndefined();
   });
-
-  it('getAuthToken returns the token only in bearer mode', () => {
-    useBearer('tok');
-    expect(homerApi.getAuthToken()).toBe('tok');
-    upsertInstance({ id: 'c', label: 'C', baseUrl: 'http://c.test', mode: 'cookie' });
-    setActiveInstance('c');
-    setActiveToken('stale');
-    expect(homerApi.getAuthToken()).toBeNull();
-  });
 });
 
 describe('HomerApiClient — artifacts', () => {

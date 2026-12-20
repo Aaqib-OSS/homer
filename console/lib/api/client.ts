@@ -3,7 +3,6 @@ import {
   activeBaseUrl,
   activeMode,
   getActiveInstance,
-  getActiveToken,
   getInstanceToken,
   type Instance,
 } from '@/lib/instances/store';
@@ -160,12 +159,6 @@ class HomerApiClient {
    */
   private get baseUrl(): string {
     return activeBaseUrl();
-  }
-
-  public getAuthToken(): string | null {
-    if (typeof window === 'undefined') return null;
-    if (activeMode() !== 'bearer') return null;
-    return getActiveToken();
   }
 
   /**

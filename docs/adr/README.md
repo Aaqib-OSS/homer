@@ -211,3 +211,4 @@ Neither key is a status: `status:` stays one of the four values above.
 | [0117](0117-code-says-what-adrs-say-why.md) | Code says what, ADRs say why | accepted |
 | [0119](0119-runner-protocol-module.md) | A `:runner-protocol` module between `:app` and `:homer-runner` | accepted |
 | [0120](0120-oidc-browser-login.md) | OIDC browser login — Homer as confidential client, Nimbus, encrypted refresh cookie | accepted |
+| [0121](0121-console-sse-streams-are-bound-to-their-opening-instance.md) | A console SSE stream is bound to the instance it opened on; a switch closes it | accepted |
