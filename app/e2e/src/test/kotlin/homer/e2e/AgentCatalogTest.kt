@@ -233,6 +233,12 @@ class AgentCatalogTest : E2eTestBase() {
                 HomerApi.putFile(name, ".hidden/tool/notes.txt", "scratch\n").status,
                 "the refusal is definition-only: a plain file under a hidden directory is still writable",
             )
+
+            // A non-canonical spelling of the definition name is refused through the real HTTP stack,
+            // and the refused write leaves no file discovery could load (ADR-0068, CWE-178).
+            assertEquals(HttpStatusCode.BadRequest, HomerApi.putFile(name, "Agent.yaml", validDef).status)
+            val after: FileList = HomerApi.decode(E2e.client.get("/api/v1/agents/$name/files"))
+            assertFalse(after.entries.any { it.path == "Agent.yaml" }, "a refused variant write must create no file")
         }
 
     @Test

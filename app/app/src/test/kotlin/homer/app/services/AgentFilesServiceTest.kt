@@ -527,6 +527,25 @@ class AgentFilesServiceTest {
     }
 
     @Test
+    fun `a variant definition file already on disk is refused on read write and delete (CWE-178 CWE-41)`() {
+        // Intended: the refusal keys on the requested name, not the file's existence — a variant
+        // file left by an older build is never served, rewritten or removed through the file API.
+        val name = loadedName()
+        val variant = root.resolve("my_agent/Agent.yaml")
+        Files.write(variant, AgentFixtures.validAgentYaml().toByteArray())
+
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.read(name, "Agent.yaml"))
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.read(name, "agent.yaml."))
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.read(name, "agent.yaml "))
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.write(name, "Agent.yaml", AgentFixtures.validAgentYaml()))
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.delete(name, "Agent.yaml"))
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.delete(name, "agent.yaml."))
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(service.delete(name, "agent.yaml "))
+        assertTrue(Files.exists(variant), "a refused read, write or delete must not touch the variant file")
+        assertEquals(AgentFixtures.validAgentYaml(), Files.readString(variant))
+    }
+
+    @Test
     fun `canonical sub agent yaml still passes the create-agent gate`() {
         val name = loadedName()
         val denied =

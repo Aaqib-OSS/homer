@@ -70,8 +70,8 @@ internal class AgentFilePathResolver(
         realDir: Path,
         landing: Path,
     ): ResolveError? {
-        // A non-canonical spelling discovery still reads as a definition on some filesystems would
-        // skip the grant gate; refused before any create, write, reload or directory (ADR-0068, CWE-178, CWE-41).
+        // A non-canonical spelling that discovery still reads as a definition on some filesystems would
+        // skip the grant gate; refused before any create, write, reload or directory creation (ADR-0068, CWE-178, CWE-41).
         if (AgentDirs.isNonCanonicalDefinitionName(landing.name)) {
             return ResolveError(
                 AgentFilesService.FileOpResult.BadRequest(
