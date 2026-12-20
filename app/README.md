@@ -734,9 +734,13 @@ Response: array of
 Each command's graph is rendered by a short-lived Python subprocess on the server
 host. The number running at once is capped: under concurrent load a request waits
 briefly for a slot rather than adding another interpreter, and if none frees up in
-time each entry comes back with a `busy` `error` instead. Retrying is safe.
+time each entry comes back with a `busy` `error` instead. Retrying is safe. One
+request's inspection is also time-bounded (30 s): a command it does not reach
+within that budget reports `graph inspection budget exceeded — retry` with a null
+`topology`, which is equally safe to retry.
 Exactly one of `topology` / `error` is non-null per element (`error` when graph
-introspection failed, e.g. an import error); both keys are always present.
+introspection failed, e.g. an import error, or when the request's time budget did
+not reach the command); both keys are always present.
 `mermaid` is deprecated and will be removed; a topology over 200 nodes, 1000
 edges or 200-character ids/labels is reported as `error`. A command whose
 `python` carries a `homer_langgraph` without `inspect --json` reports that as
