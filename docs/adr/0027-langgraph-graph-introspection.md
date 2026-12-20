@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-06-19
 deciders: Lukáš Vlk
-amended: 2026-09-30, 2026-10-02, 2026-10-09, 2026-11-20
+amended: 2026-09-30, 2026-10-02, 2026-10-09, 2026-11-20, 2026-12-20
 ---
 # ADR-0027: Read-only LangGraph graph introspection
 
@@ -89,6 +89,27 @@ suspension point between the two, and read afterwards: `withTimeoutOrNull` can
 report `null` even when the permit was taken (it cancels at the boundary), and
 trusting its return value alone leaks that permit permanently. See ADR-0047
 rules 4–5.
+
+## Amendment (2026-12-20): one request's permit hold is time-bounded
+
+The 2026-09-30 amendment fixes the permit's scope — one permit per request — but
+not how long a request may hold it. Each command can take up to its 15 s
+`timeout`, and an agent may declare any number of commands, so a request could
+hold its permit for N × 15 s and starve inspection for every other agent
+(CWE-400, CWE-770; ADR-0047 rule 4).
+
+**A request budget bounds the hold.** `LangGraphInspectService` takes
+`requestBudget` (30 s, two worst-case commands), measured from right after the
+permit is acquired with `TimeSource.Monotonic`. Each command's subprocess is
+given `minOf(timeout, remaining budget)` as its timeout — the budget has to reach
+the blocking `waitFor` (AR-07; ADR-0073), so a coroutine `withTimeout` around the
+loop would not stop it. Once the remaining budget is under one second — below the
+whole-second granularity of that `waitFor`, so a freshly started command would be
+reaped at once — no further command starts; every command the request did not
+reach is returned with
+`error = "graph inspection budget exceeded — retry"`, the existing per-command
+error shape. The permit scope, the permit-leak flag and the shed are unchanged
+(ADR-0047 rules 4–5).
 
 ## Amendment (2026-11-20): the subprocess gets an allowlisted environment, not the server's
 

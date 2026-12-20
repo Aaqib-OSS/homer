@@ -67,6 +67,12 @@ private class TimedStdin(
     source: OutputStream,
     private val probe: ExecEndingProbe,
 ) : FilterOutputStream(source) {
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) = out.write(b, off, len)
+
     override fun close() {
         runCatching { probe.stdinClosed() }
         super.close()
