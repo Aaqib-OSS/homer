@@ -182,14 +182,6 @@ different envName since registration. Rows registered before v17 hold `NULL` for
 new column and keep exactly the coverage the envName-only union already provided —
 the same accepted-residual framing as pre-v16 rows above, bounded by the same TTL.
 
-The paramName snapshot also feeds the fired run's secret set. `DerivedRunStarter.startInheriting`
-takes the row's `secretParamNames` beside `secretInputKeys`, translates them to envNames through
-the target's current `effectiveInputs`, and **adds** them to `extraSecretInputKeys` — the literal
-envName snapshot stays in the set. A target edited so a formerly secret `paramName` maps to a
-different, non-secret envName therefore cannot reopen the door at fire time, for a dispatch or a
-continuation (join included). A `NULL` snapshot (a pre-v17 row) adds nothing and keeps the
-pre-v17 behaviour.
-
 **Still open:** `dispatchNow` fires immediately with caller-supplied parameters, so
 it has no stored history to honour and needs no snapshot.
 
@@ -215,3 +207,13 @@ The snapshot has a third consumer on a replay path. The run's workspace secret n
 values in span input and output and in the live log stream, are built from `secretInputKeys` (the
 snapshot plus `extraSecretInputKeys`), never from a fresh read of the agent's current flags.
 Recomputing them there let a historically secret value reach those sinks unmasked.
+
+## Amendment (2026-12-20): the paramName snapshot also feeds the fired run's secret set
+
+The snapshot gains a fourth consumer: the fire of a dispatch or continuation itself.
+`DerivedRunStarter.startInheriting` takes the row's `secretParamNames` beside `secretInputKeys`,
+translates them to envNames through the target's current `effectiveInputs`, and **adds** them to
+`extraSecretInputKeys` — the literal envName snapshot stays in the set. A target edited so a
+formerly secret `paramName` maps to a different, non-secret envName therefore cannot reopen the
+door at fire time, for a dispatch or a continuation (join included). A `NULL` snapshot (a pre-v17
+row) adds nothing and keeps the pre-v17 behaviour.

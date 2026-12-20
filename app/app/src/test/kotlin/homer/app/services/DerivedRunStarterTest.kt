@@ -261,8 +261,8 @@ class DerivedRunStarterTest {
                 "Dispatch",
             )
 
-            assertTrue("OTHER" in secretKeys.captured)
-            assertTrue("API_TOKEN" in secretKeys.captured)
+            // Exact, not membership: an implementation that over-masks every input must fail here.
+            assertEquals(setOf("API_TOKEN", "OTHER"), secretKeys.captured)
         }
 
     // A snapshot paramName absent from the target's definition is ignored without error, and the
