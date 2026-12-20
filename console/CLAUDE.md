@@ -299,8 +299,8 @@ nonce its own scripts.
   (`homer_auth_token::{instanceId}`).
 - `AuthProvider` probes the active instance's `/auth/me` on mount in both
   modes (ADR-0059; a token an old server can't answer: `/heartbeat`, no grants). `switchInstance(id)` repoints the
-  active id, clears the React Query cache, and re-probes; global SSE streams
-  reconnect on the active-instance id change.
+  active id, clears the React Query cache, and re-probes; every SSE stream is
+  bound to the instance it was opened against and closes on an active-instance switch.
 - The login screen carries the **endpoint URL** + mode toggle: on submit it
   upserts + activates the instance, then runs the normal login. The mode toggle
   (cookie/bearer) is shown **only** when `appConfig.auth.allowBearer` is on

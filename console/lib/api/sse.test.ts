@@ -2,12 +2,21 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 // Mock fetch-event-source before importing sse.ts; vi.hoisted defines the mock
 // functions before vi.mock's hoisted call.
-const { fetchEventSourceMock, notifyAuthExpiredMock, authHeaderMock, activeModeMock } = vi.hoisted(() => ({
-  fetchEventSourceMock: vi.fn(),
-  notifyAuthExpiredMock: vi.fn(),
-  authHeaderMock: vi.fn(() => ({ Authorization: 'Bearer fake-bearer' })),
-  activeModeMock: vi.fn(() => 'cookie' as 'cookie' | 'bearer'),
-}));
+const { fetchEventSourceMock, notifyAuthExpiredMock, authHeaderMock, storeMock } = vi.hoisted(() => {
+  const a = { id: 'a', label: 'Instance A', baseUrl: 'http://a.test', mode: 'cookie' as const };
+  const b = { id: 'b', label: 'Instance B', baseUrl: 'http://b.test', mode: 'bearer' as const };
+  return {
+    fetchEventSourceMock: vi.fn(),
+    notifyAuthExpiredMock: vi.fn(),
+    authHeaderMock: vi.fn<(instance: { id: string }) => { Authorization: string }>(),
+    storeMock: {
+      a,
+      b,
+      instances: [a, b] as Array<{ id: string; label: string; baseUrl: string; mode: 'cookie' | 'bearer' }>,
+      activeInstanceId: 'a',
+    },
+  };
+});
 
 vi.mock('@microsoft/fetch-event-source', () => ({
   fetchEventSource: fetchEventSourceMock,
@@ -22,7 +31,7 @@ vi.mock('@/lib/config/app-config', () => ({
 }));
 
 vi.mock('./client', () => ({
-  homerApi: { authorizationHeader: () => authHeaderMock() },
+  homerApi: { authorizationHeaderFor: (instance: { id: string }) => authHeaderMock(instance) },
   CSRF_HEADER: 'X-Homer-CSRF',
 }));
 
@@ -30,10 +39,15 @@ vi.mock('@/lib/auth/auth-expired-bus', () => ({
   notifyAuthExpired: (...args: unknown[]) => notifyAuthExpiredMock(...args),
 }));
 
-vi.mock('@/lib/instances/store', () => ({
-  activeBaseUrl: () => 'http://test',
-  activeMode: () => activeModeMock(),
-}));
+vi.mock('@/lib/instances/store', () => {
+  const active = () =>
+    storeMock.instances.find((i) => i.id === storeMock.activeInstanceId) ?? storeMock.instances[0];
+  return {
+    getActiveInstance: () => active(),
+    getInstance: (id: string) => storeMock.instances.find((i) => i.id === id),
+    activeBaseUrl: () => active().baseUrl,
+  };
+});
 
 import { openStream, type SseHandlers, type StreamHandle, type StreamState } from './sse';
 
@@ -69,7 +83,8 @@ describe('openStream', () => {
     fetchEventSourceMock.mockReset();
     notifyAuthExpiredMock.mockReset();
     authHeaderMock.mockReset().mockReturnValue({ Authorization: 'Bearer fake-bearer' });
-    activeModeMock.mockReset().mockReturnValue('cookie');
+    storeMock.instances = [storeMock.a, storeMock.b];
+    storeMock.activeInstanceId = 'a';
   });
 
   afterEach(() => {
@@ -541,7 +556,7 @@ describe('openStream', () => {
   it('sends no credentials in bearer mode, on the first open or a reconnect', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      activeModeMock.mockReturnValue('bearer');
+      storeMock.activeInstanceId = 'b';
       const opts: CapturedOpts[] = [];
       fetchEventSourceMock.mockImplementation((_url, o) => {
         opts.push(o as CapturedOpts);
@@ -555,6 +570,134 @@ describe('openStream', () => {
       expect(opts[0].credentials).toBeUndefined();
       expect(opts[1].credentials).toBeUndefined();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("CWE-522 a dead stream opened against A is not re-opened with B's token after the active instance switches to B", () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      const handle = open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+      authHeaderMock.mockReturnValue({ Authorization: 'Bearer fake-b-token' });
+
+      storeMock.activeInstanceId = 'b';
+      vi.setSystemTime(Date.now() + 60_000);
+      handle.reconnect();
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('online'));
+
+      expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a stream never pairs one instance's URL with another instance's credentials mode", () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      authHeaderMock.mockImplementation((instance: { id: string }) => ({
+        Authorization: `Bearer ${instance.id}-token`,
+      }));
+      const opts: CapturedOpts[] = [];
+      const calls: {
+        url: string;
+        headers: Record<string, string>;
+        credentials: RequestCredentials | undefined;
+      }[] = [];
+      fetchEventSourceMock.mockImplementation((url: string, o) => {
+        const captured = o as CapturedOpts;
+        opts.push(captured);
+        calls.push({ url, headers: captured.headers, credentials: captured.credentials });
+        return Promise.resolve();
+      });
+
+      const onA = open('/api/v1/stream/processes', { onEvent: () => {} });
+      storeMock.activeInstanceId = 'b';
+      const onB = open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+      driveToDead(opts[1]);
+
+      vi.setSystemTime(Date.now() + 60_000);
+      onA.reconnect();
+      onB.reconnect();
+
+      expect(calls.map((c) => c.url)).toEqual([
+        'http://a.test/api/v1/stream/processes',
+        'http://b.test/api/v1/stream/processes',
+        'http://b.test/api/v1/stream/processes',
+      ]);
+      for (const call of calls) {
+        if (call.url.startsWith('http://a.test')) {
+          expect(call.credentials).toBe('include');
+          expect(call.headers['Authorization']).toBe('Bearer a-token');
+        } else {
+          expect(call.credentials).toBeUndefined();
+          expect(call.headers['Authorization']).toBe('Bearer b-token');
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a stream whose instance was removed is closed with no request', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      const handle = open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+      storeMock.instances = storeMock.instances.filter((i) => i.id !== 'a');
+      storeMock.activeInstanceId = 'b';
+
+      vi.setSystemTime(Date.now() + 60_000);
+      handle.reconnect();
+      window.dispatchEvent(new Event('online'));
+
+      expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a stream closed by an instance switch does not re-open on later online events', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const removeDoc = vi.spyOn(document, 'removeEventListener');
+    const removeWin = vi.spyOn(window, 'removeEventListener');
+    try {
+      const opts: CapturedOpts[] = [];
+      fetchEventSourceMock.mockImplementation((_url, o) => {
+        opts.push(o as CapturedOpts);
+        return Promise.resolve();
+      });
+      open('/api/v1/stream/processes', { onEvent: () => {} });
+      driveToDead(opts[0]);
+      storeMock.activeInstanceId = 'b';
+
+      vi.setSystemTime(Date.now() + 60_000);
+      window.dispatchEvent(new Event('online'));
+
+      expect(removeDoc).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+      expect(removeWin).toHaveBeenCalledWith('online', expect.any(Function));
+
+      vi.setSystemTime(Date.now() + 60_000);
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
+    } finally {
+      removeDoc.mockRestore();
+      removeWin.mockRestore();
       vi.useRealTimers();
     }
   });

@@ -1,5 +1,12 @@
 import { appConfig } from '@/lib/config/app-config';
-import { activeBaseUrl, activeMode, getActiveToken } from '@/lib/instances/store';
+import {
+  activeBaseUrl,
+  activeMode,
+  getActiveInstance,
+  getActiveToken,
+  getInstanceToken,
+  type Instance,
+} from '@/lib/instances/store';
 import { notifyAuthExpired } from '@/lib/auth/auth-expired-bus';
 import type {
   AnswerQuestionRequest,
@@ -166,8 +173,16 @@ class HomerApiClient {
    * Spread it last into a request's headers so a caller cannot override it.
    */
   public authorizationHeader(): Record<string, string> {
-    const token = this.getAuthToken();
-    return appConfig.auth.enabled && activeMode() === 'bearer' && token
+    return this.authorizationHeaderFor(getActiveInstance());
+  }
+
+  /**
+   * `{ Authorization: 'Bearer …' }` for the given instance's mode and token,
+   * else empty. Lets a bound SSE stream carry its own instance's credentials.
+   */
+  public authorizationHeaderFor(instance: Instance): Record<string, string> {
+    const token = instance.mode === 'bearer' ? getInstanceToken(instance.id) : null;
+    return appConfig.auth.enabled && instance.mode === 'bearer' && token
       ? { Authorization: `Bearer ${token}` }
       : {};
   }

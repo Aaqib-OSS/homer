@@ -18,6 +18,11 @@ vi.mock('./sse', () => ({
   openStream: (...args: unknown[]) => openStreamMock(...args),
 }));
 
+const activeInstance = vi.hoisted(() => ({ id: 'a' }));
+vi.mock('@/lib/instances/use-instances', () => ({
+  useActiveInstanceId: () => activeInstance.id,
+}));
+
 function capturedHandlers(): CapturedHandlers {
   return openStreamMock.mock.calls[openStreamMock.mock.calls.length - 1][1] as CapturedHandlers;
 }
@@ -81,6 +86,7 @@ describe('useLlmEventStream', () => {
     // RTL's auto-cleanup unmounts each test's hooks; without this, stale close
     // calls carry over and an assertion on the spy passes vacuously.
     closeMock.mockClear();
+    activeInstance.id = 'a';
   });
 
   it('appends frames in order and dedupes a replayed frame', async () => {
@@ -913,6 +919,17 @@ describe('useLlmEventStream', () => {
     renderHook(() => useLlmEventStream(7, 0, true));
 
     expect(openStreamMock.mock.calls[0][0]).toBe('/api/v1/stream/processes/7/llm-events?cmd=0');
+  });
+
+  it('closes its stream and re-subscribes when the active instance changes', () => {
+    const { rerender } = renderHook(() => useLlmEventStream(7, 0, true));
+    expect(openStreamMock).toHaveBeenCalledTimes(1);
+
+    activeInstance.id = 'b';
+    rerender();
+
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    expect(openStreamMock).toHaveBeenCalledTimes(2);
   });
 });
 
