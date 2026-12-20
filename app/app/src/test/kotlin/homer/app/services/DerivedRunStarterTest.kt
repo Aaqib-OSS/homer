@@ -1,5 +1,7 @@
 package homer.app.services
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import homer.app.exceptions.ServerDrainingException
 import homer.app.fixtures.AgentFixtures
 import homer.app.infra.AgentInputResolver
@@ -28,6 +30,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 class DerivedRunStarterTest {
     private val agents = mockk<AgentsService>()
@@ -262,26 +265,40 @@ class DerivedRunStarterTest {
             assertTrue("API_TOKEN" in secretKeys.captured)
         }
 
+    // A snapshot paramName absent from the target's definition is ignored without error, and the
+    // value stored under it never reaches the exception or log text. ADR-0052, CWE-200.
     @Test
     fun `an absent paramName snapshot entry adds no secret key`() =
         runTest {
             coEvery { processManager.getProcessInfo(7) } returns
                 ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker")
             val secretKeys = slot<Set<String>>()
-            coEvery { runStarter.start(any(), any(), capture(secretKeys), any()) } returns 99
+            val request = slot<RunStartRequest>()
+            coEvery { runStarter.start(capture(request), any(), capture(secretKeys), any()) } returns 99
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            val logback = logger as LogbackLogger
+            logback.addAppender(appender)
+            try {
+                val target = rePointedTarget()
+                starter(AgentInputResolver()).startInheriting(
+                    OriginRun(7, "asker", null) { processManager.getProcessInfo(7) },
+                    target.copy(inputs = target.inputs?.map { it.copy(required = false) }),
+                    mapOf("gone" to "sekret-value"),
+                    "p",
+                    { "{}" },
+                    RegistrationSecretSnapshot(paramNames = setOf("gone")),
+                    "dispatch",
+                    "Dispatch",
+                )
 
-            starter().startInheriting(
-                OriginRun(7, "asker", null) { processManager.getProcessInfo(7) },
-                rePointedTarget(),
-                emptyMap(),
-                "p",
-                { "{}" },
-                RegistrationSecretSnapshot(paramNames = setOf("gone")),
-                "dispatch",
-                "Dispatch",
-            )
+                val resolved = request.captured.resolveInputs.invoke()
+                assertTrue(resolved.values.none { "sekret-value" in it })
+            } finally {
+                logback.detachAppender(appender)
+            }
 
             assertEquals(emptySet(), secretKeys.captured)
+            assertTrue(appender.list.none { "sekret-value" in it.formattedMessage })
         }
 
     @Test
