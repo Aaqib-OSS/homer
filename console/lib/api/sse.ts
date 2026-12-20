@@ -62,7 +62,7 @@ function streamHeaders(instance: Instance, lastEventId: string | undefined): Rec
 }
 
 // The instance an open stream is bound to, only while that id is still present
-// and active; a switch or removal fails closed (CWE-522, ADR-0121).
+// and active; a switch or removal fails closed (CWE-522, ADR-0047).
 function activeInstanceById(id: string): Instance | undefined {
   const instance = getInstance(id);
   return instance && getActiveInstance().id === id ? instance : undefined;
@@ -130,7 +130,7 @@ function armLifecycle(reconnect: () => void): () => void {
 
 export function openStream(path: string, handlers: SseHandlers): StreamHandle {
   // A stream is bound to the instance it opened on; a switch or removal closes it
-  // instead of sending one instance's URL with another's credentials (CWE-522, ADR-0121).
+  // instead of sending one instance's URL with another's credentials (CWE-522, ADR-0047).
   const bound = getActiveInstance();
   const url = `${bound.baseUrl}${path}`;
   let controller: AbortController | null = null;
