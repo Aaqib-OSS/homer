@@ -212,7 +212,11 @@ internal class DispatchService(
             params = dispatch.params,
             payloadParam = dispatch.answerParam,
             payload = { answer },
-            secretInputKeys = dispatch.secretInputKeys.orEmpty(),
+            secretSnapshot =
+                RegistrationSecretSnapshot(
+                    envNames = dispatch.secretInputKeys.orEmpty(),
+                    paramNames = dispatch.secretParamNames,
+                ),
             source = "dispatch",
             label = "Dispatch",
         )

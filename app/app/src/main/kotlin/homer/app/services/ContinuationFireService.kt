@@ -126,7 +126,11 @@ internal class ContinuationFireService(
                     params = continuation.params,
                     payloadParam = continuation.resumeParam,
                     payload = payload,
-                    secretInputKeys = continuation.secretInputKeys.orEmpty(),
+                    secretSnapshot =
+                        RegistrationSecretSnapshot(
+                            envNames = continuation.secretInputKeys.orEmpty(),
+                            paramNames = continuation.secretParamNames,
+                        ),
                     source = "continuation",
                     label = label,
                 )

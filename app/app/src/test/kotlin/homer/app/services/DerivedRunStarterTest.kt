@@ -1,5 +1,7 @@
 package homer.app.services
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import homer.app.exceptions.ServerDrainingException
 import homer.app.fixtures.AgentFixtures
 import homer.app.infra.AgentInputResolver
@@ -27,6 +29,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 class DerivedRunStarterTest {
     private val agents = mockk<AgentsService>()
@@ -95,7 +99,7 @@ class DerivedRunStarterTest {
                 emptyMap(),
                 "HMR_LG_RESUME",
                 { "{}" },
-                emptySet(),
+                RegistrationSecretSnapshot(),
                 "continuation",
                 "Continuation",
             )
@@ -131,7 +135,7 @@ class DerivedRunStarterTest {
                 emptyMap(),
                 "p",
                 { "{}" },
-                emptySet(),
+                RegistrationSecretSnapshot(),
                 "dispatch",
                 "Dispatch",
             )
@@ -146,7 +150,7 @@ class DerivedRunStarterTest {
                 emptyMap(),
                 "p",
                 { "{}" },
-                emptySet(),
+                RegistrationSecretSnapshot(),
                 "dispatch",
                 "Dispatch",
             )
@@ -195,7 +199,7 @@ class DerivedRunStarterTest {
                 emptyMap(),
                 "p",
                 { "{}" },
-                emptySet(),
+                RegistrationSecretSnapshot(),
                 "continuation",
                 "Continuation",
             )
@@ -217,11 +221,106 @@ class DerivedRunStarterTest {
                     emptyMap(),
                     "p",
                     { "{}" },
-                    emptySet(),
+                    RegistrationSecretSnapshot(),
                     "dispatch",
                     "Dispatch",
                 )
             }
+        }
+
+    private fun rePointedTarget(): Agent =
+        Agent(
+            name = "h",
+            commands = dispatchable.commands,
+            inputs =
+                listOf(
+                    Param(paramName = "token", envName = "OTHER", src = ParamSource.QUERY, type = ParamType.ANY),
+                    Param(paramName = "plain", envName = "PLAIN", src = ParamSource.QUERY, type = ParamType.ANY),
+                ),
+            dispatch = AgentDispatchConfig(enabled = true),
+        )
+
+    // A paramName secret re-pointed to a non-secret envName before the fire still joins the
+    // fired run's secret set beside the literal envName snapshot. ADR-0052, CWE-200.
+    @Test
+    fun `a paramName secret at registration stays secret after the target re-points it to a non-secret envName (CWE-200)`() =
+        runTest {
+            coEvery { processManager.getProcessInfo(7) } returns
+                ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker")
+            val secretKeys = slot<Set<String>>()
+            coEvery { runStarter.start(any(), any(), capture(secretKeys), any()) } returns 99
+
+            starter().startInheriting(
+                OriginRun(7, "asker", null) { processManager.getProcessInfo(7) },
+                rePointedTarget(),
+                emptyMap(),
+                "p",
+                { "{}" },
+                RegistrationSecretSnapshot(setOf("API_TOKEN"), setOf("token")),
+                "dispatch",
+                "Dispatch",
+            )
+
+            // Exact, not membership: an implementation that over-masks every input must fail here.
+            assertEquals(setOf("API_TOKEN", "OTHER"), secretKeys.captured)
+        }
+
+    // A snapshot paramName absent from the target's definition is ignored without error, and the
+    // value stored under it never reaches the exception or log text. ADR-0052, CWE-200.
+    @Test
+    fun `an absent paramName snapshot entry adds no secret key`() =
+        runTest {
+            coEvery { processManager.getProcessInfo(7) } returns
+                ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker")
+            val secretKeys = slot<Set<String>>()
+            val request = slot<RunStartRequest>()
+            coEvery { runStarter.start(capture(request), any(), capture(secretKeys), any()) } returns 99
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            val logback = logger as LogbackLogger
+            logback.addAppender(appender)
+            try {
+                val target = rePointedTarget()
+                starter(AgentInputResolver()).startInheriting(
+                    OriginRun(7, "asker", null) { processManager.getProcessInfo(7) },
+                    target.copy(inputs = target.inputs?.map { it.copy(required = false) }),
+                    mapOf("gone" to "sekret-value"),
+                    "p",
+                    { "{}" },
+                    RegistrationSecretSnapshot(paramNames = setOf("gone")),
+                    "dispatch",
+                    "Dispatch",
+                )
+
+                val resolved = request.captured.resolveInputs.invoke()
+                assertTrue(resolved.values.none { "sekret-value" in it })
+            } finally {
+                logback.detachAppender(appender)
+            }
+
+            assertEquals(emptySet(), secretKeys.captured)
+            assertTrue(appender.list.none { "sekret-value" in it.formattedMessage })
+        }
+
+    @Test
+    fun `a null paramName snapshot hands over only the literal envName snapshot`() =
+        runTest {
+            coEvery { processManager.getProcessInfo(7) } returns
+                ProcessInfo(id = 7, status = ProcessStatus.WORKING, agentName = "asker")
+            val secretKeys = slot<Set<String>>()
+            coEvery { runStarter.start(any(), any(), capture(secretKeys), any()) } returns 99
+
+            starter().startInheriting(
+                OriginRun(7, "asker", null) { processManager.getProcessInfo(7) },
+                rePointedTarget(),
+                emptyMap(),
+                "p",
+                { "{}" },
+                RegistrationSecretSnapshot(setOf("API_TOKEN")),
+                "dispatch",
+                "Dispatch",
+            )
+
+            assertEquals(setOf("API_TOKEN"), secretKeys.captured)
         }
 
     @Test

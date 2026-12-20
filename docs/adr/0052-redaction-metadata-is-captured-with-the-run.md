@@ -3,7 +3,7 @@ status: accepted
 date: 2026-08-24
 deciders: Lukáš Vlk
 consulted: SAST (MR !6)
-amended: 2026-11-20
+amended: 2026-11-20, 2026-12-20
 ---
 # ADR-0052: Input-redaction metadata is captured with the run, not re-derived from the agent
 
@@ -207,3 +207,13 @@ The snapshot has a third consumer on a replay path. The run's workspace secret n
 values in span input and output and in the live log stream, are built from `secretInputKeys` (the
 snapshot plus `extraSecretInputKeys`), never from a fresh read of the agent's current flags.
 Recomputing them there let a historically secret value reach those sinks unmasked.
+
+## Amendment (2026-12-20): the paramName snapshot also feeds the fired run's secret set
+
+The snapshot gains a fourth consumer: the fire of a dispatch or continuation itself.
+`DerivedRunStarter.startInheriting` takes the row's `secretParamNames` beside `secretInputKeys`,
+translates them to envNames through the target's current `effectiveInputs`, and **adds** them to
+`extraSecretInputKeys` — the literal envName snapshot stays in the set. A target edited so a
+formerly secret `paramName` maps to a different, non-secret envName therefore cannot reopen the
+door at fire time, for a dispatch or a continuation (join included). A `NULL` snapshot (a pre-v17
+row) adds nothing and keeps the pre-v17 behaviour.

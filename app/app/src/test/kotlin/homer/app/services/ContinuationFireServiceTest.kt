@@ -15,6 +15,7 @@ import homer.app.models.ProcessInfo
 import homer.app.models.ProcessStatus
 import homer.app.models.RunStartRequest
 import homer.app.models.Transformer
+import homer.app.redactInputParams
 import homer.app.services.persistence.ContinuationRepository
 import io.mockk.CapturingSlot
 import io.mockk.coEvery
@@ -346,6 +347,131 @@ class ContinuationFireServiceTest {
             every { agents.agents } returns mapOf("h" to inheritingAgent())
             fires.fire(pending().copy(originAgentName = "other"), ProcessStatus.FINISHED)
             assertNull(params.captured["ticket"], "another origin agent must not inherit")
+        }
+
+    /** A target whose formerly secret `token` paramName now maps to the non-secret `OTHER` envName. */
+    private fun rePointedAgent(): Agent =
+        mockk<Agent>(relaxed = true).also {
+            every { it.name } returns "h"
+            every { it.dispatch } returns AgentDispatchConfig(enabled = true)
+            every { it.continuation } returns null
+            every { it.effectiveInputs } returns
+                listOf(
+                    Param(paramName = "token", envName = "OTHER", src = ParamSource.QUERY, type = ParamType.ANY),
+                    Param(paramName = "plain", envName = "PLAIN", src = ParamSource.QUERY, type = ParamType.ANY),
+                )
+        }
+
+    // The paramName snapshot still names the re-pointed input secret at fire time, for a single
+    // watch and a JOIN alike, beside the literal envName snapshot. ADR-0052, CWE-200.
+    @Test
+    fun `a re-pointed secret paramName reaches the fired run's secret keys for a single fire and a join`() =
+        runTest {
+            resolvedParams(rePointedAgent())
+            coEvery { processManager.getProcessStatus(10) } returns ProcessStatus.FINISHED
+            fires.fire(
+                pending().copy(
+                    targetAgentName = "h",
+                    params = mapOf("token" to "tok-value", "plain" to "plain-value"),
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = setOf("token"),
+                ),
+                ProcessStatus.FINISHED,
+            )
+            assertEquals(setOf("API_TOKEN", "OTHER"), secretKeys.captured)
+
+            fires.fireJoin(
+                pending(ContinuationKind.JOIN, listOf(JoinWatch(10, "int-a"))).copy(
+                    targetAgentName = "h",
+                    params = mapOf("token" to "tok-value"),
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = setOf("token"),
+                ),
+            )
+            coVerify(exactly = 2) { repo.markDispatched(5, 99, 1000L) }
+            assertEquals(setOf("API_TOKEN", "OTHER"), secretKeys.captured)
+        }
+
+    // The masking the fired run's row really serves: real resolution plus the params API's
+    // redaction, from the stored secret keys, single fire and join. ADR-0052, CWE-200.
+    @Test
+    fun `a re-pointed secret paramName is masked in the fired run's stored params for a single fire and a join`() =
+        runTest {
+            // A real definition, so the fire's resolution and the redaction read real inputs.
+            val target =
+                Agent(
+                    name = "h",
+                    commands = listOf(Command.Cmd(cmd = listOf("true"), timeout = 60)),
+                    inputs =
+                        listOf(
+                            Param(paramName = "token", envName = "OTHER", src = ParamSource.QUERY, type = ParamType.ANY),
+                            Param(paramName = "plain", envName = "PLAIN", src = ParamSource.QUERY, type = ParamType.ANY),
+                        ),
+                    dispatch = AgentDispatchConfig(enabled = true),
+                )
+            every { agents.agents } returns mapOf("h" to target)
+            coEvery { repo.claim(5) } returns true
+            coEvery { processManager.getProcessStatus(10) } returns ProcessStatus.FINISHED
+            val realFires = firesWith(AgentInputResolver())
+            val resolve = slot<RunStartRequest>()
+            var resolved: Map<String, String>? = null
+            coEvery {
+                runStarter.start(
+                    capture(resolve),
+                    extraAttributes = any(),
+                    extraSecretInputKeys = capture(secretKeys),
+                    serverDerivedParent = true,
+                )
+            } coAnswers
+                {
+                    resolved = resolve.captured.resolveInputs.invoke()
+                    99
+                }
+
+            realFires.fire(
+                pending().copy(
+                    params = mapOf("token" to "tok-value", "plain" to "plain-value"),
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = setOf("token"),
+                ),
+                ProcessStatus.FINISHED,
+            )
+
+            // The fired row's secret keys are the target's current flags plus the handed-over set,
+            // as the run captures them; the params API redacts through that union.
+            val singleServed = redactInputParams(resolved.orEmpty(), target, target.secretEnvNames + secretKeys.captured)
+            assertEquals("***", singleServed.getValue("OTHER"))
+            assertEquals("plain-value", singleServed.getValue("PLAIN"))
+
+            realFires.fireJoin(
+                pending(ContinuationKind.JOIN, listOf(JoinWatch(10, "int-a"))).copy(
+                    params = mapOf("token" to "tok-value", "plain" to "plain-value"),
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = setOf("token"),
+                ),
+            )
+            coVerify(exactly = 2) { repo.markDispatched(5, 99, 1000L) }
+
+            val joinServed = redactInputParams(resolved.orEmpty(), target, target.secretEnvNames + secretKeys.captured)
+            assertEquals("***", joinServed.getValue("OTHER"))
+            assertEquals("plain-value", joinServed.getValue("PLAIN"))
+        }
+
+    @Test
+    fun `a null paramName snapshot on a continuation fire keeps the envName snapshot only`() =
+        runTest {
+            resolvedParams(rePointedAgent())
+
+            fires.fire(
+                pending().copy(
+                    targetAgentName = "h",
+                    params = mapOf("token" to "tok-value"),
+                    secretInputKeys = setOf("API_TOKEN"),
+                    secretParamNames = null,
+                ),
+                ProcessStatus.FINISHED,
+            )
+            assertEquals(setOf("API_TOKEN"), secretKeys.captured)
         }
 
     @Test
