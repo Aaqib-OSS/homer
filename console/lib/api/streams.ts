@@ -255,6 +255,7 @@ export function useProcessLogStream({
   stream: 'out' | 'err';
   enabled: boolean;
 }): LogStreamState {
+  const activeInstanceId = useActiveInstanceId();
   const [state, setState] = useState<LogStreamState>(EMPTY_LOG_STREAM);
 
   useEffect(() => {
@@ -279,7 +280,7 @@ export function useProcessLogStream({
       buffer.dispose();
       handle.close();
     };
-  }, [processId, cmd, stream, enabled]);
+  }, [processId, cmd, stream, enabled, activeInstanceId]);
 
   return state;
 }
@@ -432,6 +433,7 @@ function createLlmEventBuffer(publish: (state: LlmEventStreamState) => void): Ll
  * State publishes at most once per animation frame (CWE-400, ADR-0070).
  */
 export function useLlmEventStream(processId: number, cmd: number, enabled: boolean): LlmEventStreamState {
+  const activeInstanceId = useActiveInstanceId();
   const [state, setState] = useState<LlmEventStreamState>({ events: [], ended: false, truncated: false });
 
   useEffect(() => {
@@ -460,7 +462,7 @@ export function useLlmEventStream(processId: number, cmd: number, enabled: boole
       buffer.dispose();
       handle.close();
     };
-  }, [processId, cmd, enabled]);
+  }, [processId, cmd, enabled, activeInstanceId]);
 
   return state;
 }

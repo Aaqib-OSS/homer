@@ -124,6 +124,11 @@ export function getActiveInstance(): Instance {
   return s.instances.find((i) => i.id === s.activeInstanceId) ?? s.instances[0];
 }
 
+/** Instance with the given id, or `undefined` when it is unknown or removed. */
+export function getInstance(id: string): Instance | undefined {
+  return getState().instances.find((i) => i.id === id);
+}
+
 /** Active instance's base URL — read per request by the API client / SSE. */
 export function activeBaseUrl(): string {
   return getActiveInstance().baseUrl;

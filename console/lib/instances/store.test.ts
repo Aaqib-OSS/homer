@@ -6,6 +6,7 @@ import {
   activeMode,
   getActiveInstance,
   getActiveToken,
+  getInstance,
   getInstanceToken,
   getInstances,
   getSnapshot,
@@ -66,6 +67,14 @@ describe('instances store', () => {
     expect(found).toHaveLength(1);
     expect(found[0].label).toBe('Renamed');
     expect(found[0].mode).toBe('cookie');
+  });
+
+  it('getInstance returns a known instance and undefined for an unknown or removed id', () => {
+    upsertInstance(remote);
+    expect(getInstance('remote')).toEqual(remote);
+    expect(getInstance('ghost')).toBeUndefined();
+    removeInstance('remote');
+    expect(getInstance('remote')).toBeUndefined();
   });
 
   it('setActiveInstance ignores an unknown id', () => {
