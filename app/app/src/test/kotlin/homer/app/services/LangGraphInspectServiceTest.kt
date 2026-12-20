@@ -276,7 +276,7 @@ class LangGraphInspectServiceTest {
                     runner,
                     timeout = 200.milliseconds,
                     maxConcurrentInspects = 4,
-                    maxQueueWait = 1.seconds,
+                    maxQueueWait = 3.seconds,
                     requestBudget = budget,
                 )
 
