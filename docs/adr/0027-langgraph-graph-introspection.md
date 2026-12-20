@@ -103,8 +103,10 @@ hold its permit for N × 15 s and starve inspection for every other agent
 permit is acquired with `TimeSource.Monotonic`. Each command's subprocess is
 given `minOf(timeout, remaining budget)` as its timeout — the budget has to reach
 the blocking `waitFor` (AR-07; ADR-0073), so a coroutine `withTimeout` around the
-loop would not stop it. Once the remaining budget is zero or negative, no further
-command starts; every command the request did not reach is returned with
+loop would not stop it. Once the remaining budget is under one second — below the
+whole-second granularity of that `waitFor`, so a freshly started command would be
+reaped at once — no further command starts; every command the request did not
+reach is returned with
 `error = "graph inspection budget exceeded — retry"`, the existing per-command
 error shape. The permit scope, the permit-leak flag and the shed are unchanged
 (ADR-0047 rules 4–5).

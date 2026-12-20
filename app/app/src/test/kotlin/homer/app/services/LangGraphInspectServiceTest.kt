@@ -250,7 +250,7 @@ class LangGraphInspectServiceTest {
     @Test
     fun `CWE-400 a request whose commands outrun the budget returns within it and releases its permit`() =
         runBlocking {
-            val budget = 300.milliseconds
+            val budget = 1600.milliseconds
             val slowAgent =
                 mockk<Agent> {
                     every { commands } returns
@@ -317,7 +317,7 @@ class LangGraphInspectServiceTest {
                 LangGraphInspectService(
                     runner,
                     timeout = 200.milliseconds,
-                    requestBudget = 300.milliseconds,
+                    requestBudget = 1600.milliseconds,
                 )
 
             val result = service.inspect(agent)
@@ -353,16 +353,90 @@ class LangGraphInspectServiceTest {
             val service =
                 LangGraphInspectService(
                     runner,
-                    timeout = 200.milliseconds,
-                    requestBudget = 300.milliseconds,
+                    timeout = 2.seconds,
+                    requestBudget = 4.seconds,
                 )
 
             service.inspect(agent)
 
             assertEquals(2, timeouts.size)
-            assertEquals(200.milliseconds, timeouts[0])
+            assertEquals(2.seconds, timeouts[0])
             assertTrue(timeouts[1] > Duration.ZERO)
-            assertTrue(timeouts[1] < 200.milliseconds, "second timeout was ${timeouts[1]}")
+            assertTrue(timeouts[1] < 2.seconds, "second timeout was ${timeouts[1]}")
+        }
+
+    @Test
+    fun `a request budget below the timeout clamps the first command`() =
+        runBlocking {
+            val agent =
+                mockk<Agent> {
+                    every { commands } returns listOf(langGraphCmd)
+                    every { env } returns emptyMap()
+                }
+            val timeouts = mutableListOf<Duration>()
+            val runner =
+                GraphInspectRunner { _, _, _, timeout ->
+                    timeouts += timeout
+                    delay(timeout.inWholeMilliseconds)
+                    GraphInspectResult.Ok(okJson)
+                }
+
+            val result =
+                LangGraphInspectService(runner, timeout = 3.seconds, requestBudget = 1500.milliseconds).inspect(agent)
+
+            // The remaining slice is a hair under the budget, so the clamp is an upper bound, not an equality.
+            assertTrue(timeouts.single() <= 1500.milliseconds, "first timeout was ${timeouts.single()}")
+            assertTrue(timeouts.single() > Duration.ZERO)
+            assertNull(result[0].error)
+        }
+
+    @Test
+    fun `a queued request's budget starts when its permit arrives`() =
+        runBlocking {
+            val holderAgent =
+                mockk<Agent> {
+                    every { commands } returns listOf(Command.LangGraph(module = "pkg.holder"))
+                    every { env } returns emptyMap()
+                }
+            val queuedAgent =
+                mockk<Agent> {
+                    every { commands } returns listOf(langGraphCmd)
+                    every { env } returns emptyMap()
+                }
+            val holding = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val timeouts = mutableListOf<Duration>()
+            val runner =
+                GraphInspectRunner { _, module, _, timeout ->
+                    if (module == "pkg.holder") {
+                        if (holding.complete(Unit)) release.await()
+                        GraphInspectResult.Ok(okJson)
+                    } else {
+                        timeouts += timeout
+                        delay(timeout.inWholeMilliseconds)
+                        GraphInspectResult.Ok(okJson)
+                    }
+                }
+            val service =
+                LangGraphInspectService(
+                    runner,
+                    timeout = 2.seconds,
+                    maxConcurrentInspects = 1,
+                    requestBudget = 2500.milliseconds,
+                )
+
+            val occupier = launch(Dispatchers.Default) { service.inspect(holderAgent) }
+            holding.await()
+            val queued = async(Dispatchers.Default) { service.inspect(queuedAgent) }
+            // The queue wait must cost the queued request nothing: its budget starts at the permit (ADR-0027).
+            delay(1.seconds)
+            release.complete(Unit)
+
+            val result = queued.await()
+            occupier.join()
+
+            assertEquals(2.seconds, timeouts.single())
+            assertNull(result[0].error)
         }
 
     @Test

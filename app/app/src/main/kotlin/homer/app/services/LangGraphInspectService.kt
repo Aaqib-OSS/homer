@@ -92,7 +92,9 @@ class LangGraphInspectService(
         budgetStart: TimeMark,
     ): LangGraphGraphInfo {
         val remaining = requestBudget - budgetStart.elapsedNow()
-        if (remaining <= Duration.ZERO) return failed(cmd, BUDGET_MESSAGE)
+        // A slice under one second cannot run the interpreter: the subprocess wait floors to whole
+        // seconds (ADR-0073), so it is spent already. ADR-0027, ADR-0047 rule 4.
+        if (remaining < minCommandSlice) return failed(cmd, BUDGET_MESSAGE)
         return when (val result = runner.run(cmd.python, cmd.module, env, minOf(timeout, remaining))) {
             is GraphInspectResult.Ok -> {
                 graphInfo(cmd, result.json)
@@ -127,5 +129,8 @@ class LangGraphInspectService(
 
         /** Reported per command the request budget did not reach; retrying is safe. */
         const val BUDGET_MESSAGE = "graph inspection budget exceeded — retry"
+
+        /** Smallest remaining budget that still starts a command: the subprocess wait floors to whole seconds (ADR-0073). */
+        private val minCommandSlice = 1.seconds
     }
 }
