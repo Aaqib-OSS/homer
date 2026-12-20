@@ -479,6 +479,68 @@ class AgentFilesServiceTest {
     }
 
     @Test
+    fun `CWE-863 writing Agent json beside a root agent yaml creates no file and leaves the agent unchanged`() {
+        val dir = root.resolve("yaml_agent")
+        Files.createDirectories(dir)
+        Files.write(dir.resolve("agent.yaml"), AgentFixtures.validAgentYaml().toByteArray())
+        agentsService.reload()
+        val name = "test_agent_yaml"
+        val agentBefore = agentsService.agents.getValue(name)
+        val definitionBefore = Files.readString(dir.resolve("agent.yaml"))
+        var grantChecks = 0
+
+        val res =
+            service.write(
+                name,
+                "Agent.json",
+                """{"name":"hijacked","commands":[{"type":"cmd","cmd":"echo hi","timeout":60}]}""",
+                authorizeCreateAgent = {
+                    grantChecks++
+                    true
+                },
+            )
+
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(res)
+        assertFalse(Files.exists(dir.resolve("Agent.json")), "a non-canonical definition name must create no file")
+        assertEquals(definitionBefore, Files.readString(dir.resolve("agent.yaml")), "the root definition must be unchanged")
+        assertEquals(agentBefore, agentsService.agents.getValue(name), "the agent catalog must be unchanged")
+        assertEquals(0, grantChecks, "the grant callback must not be invoked for a refused name")
+    }
+
+    @Test
+    fun `CWE-863 writing Agent yaml under sub creates no nested agent`() {
+        val name = loadedName()
+        val keysBefore = agentsService.agents.keys.toSet()
+
+        val res =
+            service.write(name, "sub/Agent.yaml", AgentFixtures.validAgentYaml(), authorizeCreateAgent = { true })
+
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(res)
+        assertFalse(root.resolve("my_agent/sub").exists(), "a refused nested definition must create no directory")
+        assertEquals(keysBefore, agentsService.agents.keys, "no nested agent may appear in the catalog")
+    }
+
+    @Test
+    fun `deleting Agent yaml is refused with 400`() {
+        val res = service.delete(loadedName(), "Agent.yaml")
+        assertIs<AgentFilesService.FileOpResult.BadRequest>(res)
+    }
+
+    @Test
+    fun `canonical sub agent yaml still passes the create-agent gate`() {
+        val name = loadedName()
+        val denied =
+            service.write(name, "sub/agent.yaml", AgentFixtures.validAgentYaml(), authorizeCreateAgent = { false })
+        assertIs<AgentFilesService.FileOpResult.NotFound>(denied)
+        assertFalse(root.resolve("my_agent/sub").exists(), "a denied create-by-write must not create the directory")
+
+        val allowed =
+            service.write(name, "sub/agent.yaml", AgentFixtures.validAgentYaml(), authorizeCreateAgent = { true })
+        assertIs<AgentFilesService.FileOpResult.Ok<Unit>>(allowed)
+        assertTrue(Files.exists(root.resolve("my_agent/sub/agent.yaml")))
+    }
+
+    @Test
     fun `delete removes a file and reloads`() {
         val name = loadedName()
         Files.write(root.resolve("my_agent/scratch.txt"), "x".toByteArray())

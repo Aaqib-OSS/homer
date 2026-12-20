@@ -64,12 +64,21 @@ internal class AgentFilePathResolver(
         return landingShapeError(relPath, realDir, landing) ?: ResolveOk(resolved, realDir, landingAbsolute)
     }
 
-    /** The depth and discovery-reach gates on a request's [landing] below [realDir]; null when it passes both. */
+    /** The definition-name, depth and discovery-reach gates on a request's [landing] below [realDir]; null when it passes them. */
     private fun landingShapeError(
         relPath: String,
         realDir: Path,
         landing: Path,
     ): ResolveError? {
+        // A non-canonical spelling discovery still reads as a definition on some filesystems would
+        // skip the grant gate; refused before any create, write, reload or directory (ADR-0068, CWE-178, CWE-41).
+        if (AgentDirs.isNonCanonicalDefinitionName(landing.name)) {
+            return ResolveError(
+                AgentFilesService.FileOpResult.BadRequest(
+                    "Definition file name must be exactly agent.yaml or agent.json: $relPath",
+                ),
+            )
+        }
         // A deep path is the walk's entry cap pointed at the disk: bound the caller-supplied depth
         // before any disk touch, since the directories a write creates are real (ADR-0047 rule 4, CWE-400).
         if (AgentDirs.isTooDeep(landing)) {
@@ -124,7 +133,7 @@ internal data class ResolveError(
 /** True when [relPath] is the agent's own root definition file. */
 internal fun isAgentDef(relPath: String): Boolean {
     val normalized = runCatching { Path.of(relPath).normalize().toString() }.getOrNull() ?: return false
-    return normalized == "agent.yaml" || normalized == "agent.json"
+    return normalized in AgentDirs.DEFINITION_FILE_NAMES
 }
 
 // Any definition file at any depth: reload() loads it as an agent the moment its directory holds it

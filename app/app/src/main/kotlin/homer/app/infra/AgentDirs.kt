@@ -46,6 +46,16 @@ internal object AgentDirs {
     /** The recognized definition-file names, `agent.json` first so it wins. */
     val DEFINITION_FILE_NAMES: List<String> = listOf("agent.json", "agent.yaml")
 
+    /** True when [leaf] spells a definition file up to case and trailing dots/spaces, which
+     * case-insensitive and normalising filesystems resolve to [DEFINITION_FILE_NAMES] (CWE-178, CWE-41). */
+    fun isDefinitionLikeName(leaf: String): Boolean {
+        val trimmed = leaf.trimEnd('.', ' ')
+        return DEFINITION_FILE_NAMES.any { trimmed.equals(it, ignoreCase = true) }
+    }
+
+    /** True when [leaf] is [isDefinitionLikeName] but not byte-identical to a [DEFINITION_FILE_NAMES] entry. */
+    fun isNonCanonicalDefinitionName(leaf: String): Boolean = isDefinitionLikeName(leaf) && leaf !in DEFINITION_FILE_NAMES
+
     /** True when [dir] is itself an agent directory. The definition must be a real file inside it
      * (`NOFOLLOW_LINKS`): a symlinked `agent.yaml` read through to its target would bypass
      * [resolveSafe]'s deny (CWE-59). The walk refuses a symlinked directory before this runs. */

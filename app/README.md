@@ -769,7 +769,9 @@ default) continue to come from the URL query string. See
 The file-editing endpoints reject path traversal (`..`, absolute
 paths, symlinks escaping the agent directory) with 400 and refuse
 writes when the agent's filesystem entry is not writable — reflected
-by `writable: false` on the entries returned by `/api/v1/agents`. The
+by `writable: false` on the entries returned by `/api/v1/agents`. A
+non-canonical definition file name — a case variant, or a trailing dot
+or space, of `agent.yaml` or `agent.json` — is refused with 400. The
 probe uses `Files.isWritable`, which is POSIX-semantics on Linux/macOS
 and ACL-semantics on Windows; behavior on exotic filesystems (NFS,
 stacked bind mounts) may be surprising. See
