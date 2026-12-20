@@ -1106,7 +1106,7 @@
       "description": "Trust domain for pull-mode runner instances (homer-runner). Instances register with this token and announce their own tags and concurrency. See ADR-0066.",
       "properties": {
         "type": { "const": "external" },
-        "token": { "type": "string", "minLength": 1, "description": "Shared secret instances present as Authorization: Bearer on /api/v1/runner/*. Supports @SYSENV:VAR. At least 32 characters after @SYSENV resolution; generate with e.g. openssl rand -hex 32. Must differ from every apiAuth credential — bearer token, HMAC key secret or password session signing secret (current or rotated-out; the OIDC secrets are not compared) — and from every other domain's token." },
+        "token": { "type": "string", "minLength": 1, "description": "Shared secret instances present as Authorization: Bearer on /api/v1/runner/*. Supports @SYSENV:VAR. At least 32 characters after @SYSENV resolution; generate with e.g. openssl rand -hex 32. Must differ from every apiAuth credential — bearer token, HMAC key secret or password or OIDC session signing secret (current or rotated-out) — and from every other domain's token." },
         "homerApiUrl": { "type": ["string", "null"], "description": "Homer URL reachable from the instances; injected into runs as HMR_API_URL. Must be https://, or http:// to a loopback host, without embedded credentials (runs send their callback token there)." },
         "allowedTags": {
           "type": ["array", "null"],

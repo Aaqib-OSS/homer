@@ -3779,8 +3779,7 @@ its own credential class: it works only on `/api/v1/runner/*` and is `401`
 anywhere else; an `apiAuth` credential is `401` on `/api/v1/runner/*`.
 Startup fails if a domain token is shorter than 32 characters or equals any
 `apiAuth` secret — a bearer token, an HMAC key secret, or a current or
-rotated-out password session signing secret; the OIDC scheme's secrets are
-not compared.
+rotated-out password or OIDC session signing secret.
 
 Tags are routing, not a security boundary: an instance may announce a tag it
 cannot honour and the run fails inside a domain the operator already trusted
@@ -3869,7 +3868,7 @@ register, so this entry has neither.
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `type` | const | Yes | - | Must be `external`. |
-| `token` | `String` | Yes | - | Shared secret instances send as `Authorization: Bearer`. Supports `@SYSENV:VAR`. Must be at least 32 characters (checked after `@SYSENV` resolution) and differ from every `apiAuth` credential — bearer token, HMAC key secret or password session signing secret (current or rotated-out; the OIDC secrets are not compared) — and from every other domain's token; startup fails otherwise. Generate with e.g. `openssl rand -hex 32`. Never logged. |
+| `token` | `String` | Yes | - | Shared secret instances send as `Authorization: Bearer`. Supports `@SYSENV:VAR`. Must be at least 32 characters (checked after `@SYSENV` resolution) and differ from every `apiAuth` credential — bearer token, HMAC key secret or password or OIDC session signing secret (current or rotated-out) — and from every other domain's token; startup fails otherwise. Generate with e.g. `openssl rand -hex 32`. Never logged. |
 | `homerApiUrl` | `String?` | No | `null` | Homer URL reachable from the instances; injected into runs as `HMR_API_URL`, like the ssh/kubernetes `homerApiUrl`. Must be `https://`, or `http://` to a loopback host, without embedded credentials, since runs send their callback token there; startup fails otherwise. |
 | `allowedTags` | `List<String>?` | No | `null` | Tags an instance may announce; `null` = any. Registration with a tag outside the list is `422`. A typo guard, not a security gate: an instance may still announce a tag it cannot honour. |
 | `heartbeatTimeoutSec` | `Long` | No | `60` | An instance whose claim/next polls stop for longer is dropped; each of its runs fails. Must be at least 35 (the 30 s long-poll window, `pollSec`, plus 5 s slack); startup fails otherwise. |
